@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { careNeedValues, expectedTreatmentTimeValues } from '../report/patientIntent.js'
 import { professionalParsedFileSchema, professionalUploadedFileSchema } from './professionalReportSubmission.js'
 
-const supportedLocales = ['zh', 'en', 'id', 'ru', 'mn'] as const
+const supportedLocales = ['zh', 'en', 'id', 'ms', 'pt', 'ru', 'mn'] as const
 const genders = ['male', 'female', 'other'] as const
 const idTypes = ['passport', 'id_card', 'driving_license', 'other'] as const
 

@@ -123,6 +123,22 @@ const advancedCareSchema = z.object({
   disclaimer: z.string().min(1),
 })
 
+const freePlanTimelineSchema = z.array(z.object({
+  title: z.string().trim().min(1).max(120),
+  description: z.string().trim().min(1).max(600),
+  time: z.string().trim().min(1).max(120).optional(),
+})).min(1).max(6)
+
+const freePlanPreparationSchema = z.array(z.object({
+  title: z.string().trim().min(1).max(160),
+  description: z.string().trim().min(1).max(500).optional(),
+})).min(1).max(8)
+
+export const freePlanDetailsSchema = z.object({
+  timeline: freePlanTimelineSchema.optional(),
+  preparation: freePlanPreparationSchema.optional(),
+})
+
 export const generatedReportSchema = z.object({
   id: z.string(),
   date: z.string(),
@@ -150,6 +166,7 @@ export const generatedReportSchema = z.object({
       cost: z.string(),
     })).min(1),
     costBreakdown: detailedCostBreakdownSchema.optional(),
+    ...freePlanDetailsSchema.shape,
   }),
   packages: z.array(z.object({
     name: z.string(),
@@ -173,6 +190,8 @@ export const generatedReportSchema = z.object({
   layoutSections: z.array(reportLayoutSectionSchema).optional(),
   disclaimer: z.string(),
   generatedBy: z.enum(['llm', 'rules']),
+  freeAssessmentVersion: z.literal(1).optional(),
+  generatedAt: z.string().datetime().optional(),
 })
 
 export type GeneratedReport = z.infer<typeof generatedReportSchema>

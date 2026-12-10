@@ -19,7 +19,7 @@ import { collectMedicalFactBundle, summarizeMedicalFactBundle, type MedicalDocum
 import { requestMedicalChatCompletion, type MedicalLlmMessage } from './medicalLlmProvider.js'
 import { getCareNeedLabel, getExpectedTreatmentTimeLabel, getPatientIntentSummary } from './patientIntent.js'
 import { sanitizeReportText } from './textSanitizer.js'
-import { generatedReportSchema, type GeneratedReport } from './types.js'
+import { freePlanDetailsSchema, generatedReportSchema, type GeneratedReport } from './types.js'
 
 type FreeReportPatch = Partial<Pick<
   GeneratedReport,
@@ -1608,10 +1608,23 @@ const buildFreeLayoutSections = (report: GeneratedReport, context: ReportContext
   ]
 }
 
-const withFreeLayoutSections = (report: GeneratedReport, context: ReportContext): GeneratedReport => ({
-  ...report,
-  layoutSections: buildFreeLayoutSections(report, context),
-})
+const withFreeLayoutSections = (report: GeneratedReport, context: ReportContext): GeneratedReport => {
+  const plan = {
+    ...report.plan,
+    preparation: report.plan.preparation || context.personalization.requiredMaterials
+      .slice(0, 8).map((title) => ({ title })),
+  }
+  // Product entitlements and prices come from the service catalog. The
+  // model can explain why a tier suits this case, but cannot change the offer.
+  const result: GeneratedReport = {
+    ...report,
+    plan,
+    packages: report.generatedBy === 'llm' ? report.packages : packages,
+    freeAssessmentVersion: 1,
+    generatedAt: new Date().toISOString(),
+  }
+  return { ...result, layoutSections: buildFreeLayoutSections(result, context) }
+}
 
 const buildRuleReport = (context: ReportContext): GeneratedReport => {
   const { disease, diseaseKey, input, personalization, selectedRegionItems, submissionNo, dateLabel } = context
@@ -1710,10 +1723,21 @@ const truncateForPrompt = (text: string, maxLength: number) => {
   return `${text.slice(0, maxLength)}...`
 }
 
+const medicalInputForFreePrompt = (input: ReportSubmissionInput) => {
+  const {
+    gender, dateOfBirth, nationality, city, preferredLanguage, visitPurpose,
+    careNeed, careNeedOther, expectedTreatmentTime, chiefComplaint,
+  } = input.basicInfo
+  return {
+    gender, birthYear: dateOfBirth.slice(0, 4), nationality, city, preferredLanguage,
+    visitPurpose, careNeed, careNeedOther, expectedTreatmentTime, chiefComplaint,
+  }
+}
+
 const compactPatientInputForPrompt = (input: ReportSubmissionInput) => ({
   locale: input.locale,
   basicInfo: {
-    ...input.basicInfo,
+    ...medicalInputForFreePrompt(input),
     careNeedLabel: getCareNeedLabel(input.basicInfo.careNeed, input.basicInfo.careNeedOther),
     expectedTreatmentTimeLabel: getExpectedTreatmentTimeLabel(input.basicInfo.expectedTreatmentTime),
     chiefComplaint: truncateForPrompt(input.basicInfo.chiefComplaint, 700),
@@ -1813,6 +1837,14 @@ const compactRuleReportForPrompt = (report: GeneratedReport) => ({
   generatedBy: report.generatedBy,
 })
 
+const freeAssessmentOutputRules = [
+  '结果页的摘要使用 treatment 与 plan.duration；treatment 优先用一段话给出当前可行方向、关键条件和最大不确定性。',
+  'plan.direction 必须返回为一个字符串，描述至少四个有前置条件的行动，并写成不少于24个汉字的连贯文字。plan.timeline 是独立的可选数组，按实际顺序返回适用阶段，每项写 title 和 description，有依据时再写 time。无依据的周次、手术和预约时间不得编造。',
+  'plan.preparation 是可选数组，按优先顺序给出可用资料或需要由医生确认的检查；每项写 title 与 description，解释为什么需要。不得把额外检查写成已开立的医嘱。',
+  '医院、排名、等待时间、病例量、费用、疗效或生存率仅能用输入提供的证据。证据不足用待预审或暂无数据，不生成出处、真人审核状态、审阅人字段或个人预后数字。',
+  '费用应给可解释范围，区分医疗、生活和配套服务；没有可比地区、治疗范围和计价依据时不可输出节省比例。套餐价格与权益按给定档位保持一致。',
+]
+
 const buildPatchPrompt = (
   context: ReportContext,
   ruleReport: GeneratedReport,
@@ -1828,6 +1860,7 @@ const buildPatchPrompt = (
       content: [
         '/no_think',
         '你是寰宇云医简易预审报告的医学内容生成助手。',
+        ...freeAssessmentOutputRules,
         '请根据用户全部输入和页面展示字段需求，直接返回简易报告结构化 JSON 数据。',
         '页面需要展示的医学判断、医院推荐、服务包说明和行动建议都应由你生成；后端只做字段兼容、金额格式化、确定性求和和缺项重试。',
         '用户选择的就医方向只是输入信息之一，不要被后端规则模板限制；请结合主诉、诉求、期望时间、地区偏好和资料摘要自行判断表达方式。',
@@ -1843,7 +1876,7 @@ const buildPatchPrompt = (
       content: `/no_think\n${JSON.stringify({
         task: '按页面展示需求生成简易报告结构化 JSON',
         previousError: previousError
-          ? `上一次输出未通过质量校验：${previousError}。请重新输出完整主报告 JSON，尤其补齐 disease、treatment、advantages、concerns、hospitals、packages、highlights、plan。`
+          ? `上一次输出未通过质量校验：${previousError}。请重新输出完整主报告 JSON，尤其补齐 disease、treatment、advantages、concerns、hospitals、highlights、plan。`
           : '',
         requiredTopLevelKeys: [
           'disease',
@@ -1852,7 +1885,6 @@ const buildPatchPrompt = (
           'advantages',
           'concerns',
           'hospitals',
-          'packages',
           'highlights',
           'plan',
           'paymentAndInsurance',
@@ -1870,12 +1902,13 @@ const buildPatchPrompt = (
           'advantages',
           'concerns',
           'hospitals',
-          'packages',
           'highlights',
           'plan.direction',
           'plan.duration',
           'plan.totalCost',
           'plan.breakdown',
+          'plan.timeline',
+          'plan.preparation',
           'paymentAndInsurance',
         ],
         outputSchema: {
@@ -1890,67 +1923,16 @@ const buildPatchPrompt = (
             '必须同时返回用于前端展开详情的字段：',
             '{englishName,department,matchScore,rankLabel,tags,internationalPatients,waitTime,detailItems,preparation}。',
             'matchScore 必须是0-100整数，表达当前病例适配度而不是医院绝对排名。',
-            '不要轻易省略匹配数据；能基于病种、主诉、地区和通用专科能力给出审慎区间判断时，matchScore、waitTime、internationalPatients 应尽量返回，并用“约/通常/需预审确认”标注不确定性。',
-            '数据要有决策价值，不能过度宽泛；matchScore 要体现医院之间的相对适配差异，waitTime/internationalPatients 能给量级或区间就不要只写“需确认”。',
-            'rankLabel/tags 可写专科优势、中心资质、区域优势或能力标签；internationalPatients/waitTime 可给区间、量级或“需预审确认”，不要编造精确数字。',
+            'matchScore 只用于说明病例方向的适配程度；没有足够信息时填 0。waitTime、internationalPatients 和排名仅使用提供的证据；缺少证据填“需预审确认”。',
             'detailItems 用于展开详情，至少4项，必须包含“适配理由、建议科室、预审重点、需准备资料”；不要编造医生姓名、确切手术量、保乳率或号源承诺。',
           ].join(' '),
-          packages: [{
-            name: '基础评估包 / Basic',
-            subtitle: '结合当前病例的短句，非空',
-            price: '$xx',
-            originalPrice: '￥xx',
-            icon: 'FileText',
-            highlight: false,
-            features: ['恰好3条短摘要', '每条不超过18字', '必须结合病例'],
-            featureDetails: [
-              { label: '至少6项明细', status: 'included' },
-              { label: '治疗路径初步判断', status: 'included' },
-              { label: '医院方向建议', status: 'included' },
-              { label: '费用区间提示', status: 'included' },
-              { label: '不含视频面诊', status: 'excluded' },
-              { label: '不含指定专家预约', status: 'excluded' },
-            ],
-            footnote: '结合当前病例的脚注，非空',
-          }, {
-            name: '标准面诊包 / Standard',
-            subtitle: '结合当前病例的短句，非空',
-            price: '$xx',
-            originalPrice: '￥xx',
-            icon: 'Video',
-            highlight: true,
-            features: ['恰好3条短摘要', '每条不超过18字', '必须结合病例'],
-            featureDetails: [
-              { label: '专家视频面诊', status: 'emphasis' },
-              { label: '病历资料整理', status: 'included' },
-              { label: '医院匹配建议', status: 'included' },
-              { label: '费用与时间线复核', status: 'included' },
-              { label: '面诊后答疑', status: 'emphasis' },
-              { label: '不含MDT多学科会诊', status: 'excluded' },
-            ],
-            footnote: '结合当前病例的脚注，非空',
-          }, {
-            name: '深度面诊包 / Premium',
-            subtitle: '结合当前病例的短句，非空',
-            price: '$xx',
-            originalPrice: '￥xx',
-            icon: 'MessageSquare',
-            highlight: false,
-            features: ['恰好3条短摘要', '每条不超过18字', '必须结合病例'],
-            featureDetails: [
-              { label: 'MDT多学科会诊', status: 'emphasis' },
-              { label: '多医院方案比较', status: 'included' },
-              { label: '指定专家预约协调', status: 'included' },
-              { label: 'VIP号源预留评估', status: 'included' },
-              { label: '治疗路径深度分析', status: 'included' },
-              { label: '出行前资料清单', status: 'included' },
-            ],
-            footnote: '结合当前病例的脚注，非空',
-          }],
+          packages: '可选。按 Basic、Standard、Premium 档位返回 name、icon 和一句病例相关的 subtitle。套餐价格与权益由平台配置提供。',
           highlights: '必填，4-7条简短要点',
           plan: {
             direction: '必填，检查/复核/转诊/管理路径，至少4个步骤',
             duration: '必填，在华停留或远程预审周期，需审慎表达',
+            timeline: [{ title: '阶段', description: '动作和前置条件', time: '可选时间区间' }],
+            preparation: [{ title: '资料或待核对检查', description: '原因和用途' }],
             totalCost: '必填，中国方案预估总费用，可先给美元或人民币区间；后续费用明细会由医疗大模型单独细化并覆盖总价展示',
             breakdown: '必填，4-8项，每项 {item,cost}，作为医疗大模型后续费用细化的依据；不要输出 plan.costBreakdown',
           },
@@ -1959,7 +1941,7 @@ const buildPatchPrompt = (
         patientInput: {
           locale: input.locale,
           basicInfo: {
-            ...input.basicInfo,
+            ...medicalInputForFreePrompt(input),
             careNeedLabel,
             expectedTreatmentTimeLabel,
             chiefComplaint: truncateForPrompt(input.basicInfo.chiefComplaint, 700),
@@ -2007,8 +1989,7 @@ const buildPatchPrompt = (
           '需要补充的影像、病理、检测、既往治疗记录应放在 concerns.solution、plan.direction 或 highlights 中，不能替代核心诊疗判断。',
           '国家对比、医院推荐和费用摘要要围绕当前主诉、就医诉求和期望时间生成，不能照抄通用模板。',
           'hospitals 必须一次性返回可展开详情字段，非牙科3家医院每家必须有 matchScore、department、internationalPatients、waitTime、preparation、detailItems>=4。',
-          'packages 必须恰好3项：Basic、Standard、Premium；每档 features 恰好3条，featureDetails 至少6项，且 subtitle/footnote 必须结合当前病例。',
-          'Basic 必须有“不含视频面诊”的 excluded 明细；Standard 必须有视频面诊/跟进答疑 emphasis；Premium 必须有 MDT/多学科会诊 emphasis。',
+          '套餐不生成收费金额、服务承诺或权益；可解释各档位与当前病例的关系。',
           '本次主 patch 不需要输出 plan.costBreakdown 或 advancedCare；它们会由并行医疗模型补充任务按当前病例生成。',
           diseaseKey === 'dental' ? `牙科方向只允许围绕${dentalPartner.name}和牙科主诉表达，不要新增其他口腔医院。` : '',
         ].filter(Boolean),
@@ -2032,8 +2013,9 @@ const buildCorePatchPrompt = (
       content: [
         '/no_think',
         '你是寰宇云医简易预审报告的核心内容修复助手。',
+        ...freeAssessmentOutputRules,
         '只根据用户输入和页面字段需求返回一个严格 JSON 对象，不输出 Markdown，不解释。',
-        '本次补齐核心报告字段、推荐医院展开详情和专业评估服务包，不输出 costBreakdown 或 advancedCare。',
+        '本次补齐核心报告字段和推荐医院展开详情，不输出 costBreakdown 或 advancedCare。',
         '如果用户已提供明确诊断、症状、检查线索或治疗诉求，不能把核心字段写成“资料不足”“待医生确认”“暂不生成”。',
         '资料限制应写在 concerns、plan.direction、highlights 中，核心段落必须给出基于现有信息的审慎预审方向。',
         '不得编造检查数值、上传报告内容、确定诊断、医生姓名、疗效承诺或具体处方。',
@@ -2053,7 +2035,6 @@ const buildCorePatchPrompt = (
           'advantages',
           'concerns',
           'hospitals',
-          'packages',
           'highlights',
           'plan',
           'paymentAndInsurance',
@@ -2065,11 +2046,13 @@ const buildCorePatchPrompt = (
           advantages: '必填，3-5项，每项 {label,value}，体现中国方案价值和当前病例适配点',
           concerns: '必填，4-7项，每项 {concern,solution}，包含资料补充、急症排除、费用波动和治疗连续性',
           hospitals: '必填，非牙科3项；牙科1项。每项包含 city/name/reason/department/matchScore/internationalPatients/waitTime/preparation/detailItems；detailItems至少4项；不编造医生姓名、确切号源或疗效。',
-          packages: '必填，恰好3项 Basic/Standard/Premium，每项包含 name/subtitle/price/originalPrice/icon/highlight/features/featureDetails/footnote；features恰好3条，featureDetails至少6项',
+          packages: '可选。可按 Basic、Standard、Premium 档位返回 name、icon 和一条病例相关 subtitle。',
           highlights: '必填，4-7条，必须结合当前病例',
           plan: {
             direction: '必填，至少4个步骤，用 -> 串联或一句话描述',
             duration: '必填，远程预审/来华评估/治疗停留周期',
+            timeline: [{ title: '阶段', description: '动作和前置条件', time: '可选时间区间' }],
+            preparation: [{ title: '资料或待核对检查', description: '原因和用途' }],
             totalCost: '必填，可给中国方案初步总费用区间；详细费用由另一请求生成',
             breakdown: '必填，4-8项，每项 {item,cost}，不要输出 costBreakdown',
           },
@@ -2078,7 +2061,7 @@ const buildCorePatchPrompt = (
         patientInput: {
           locale: input.locale,
           basicInfo: {
-            ...input.basicInfo,
+            ...medicalInputForFreePrompt(input),
             careNeedLabel,
             expectedTreatmentTimeLabel,
             chiefComplaint: truncateForPrompt(input.basicInfo.chiefComplaint, 900),
@@ -2116,7 +2099,7 @@ const buildCorePatchPrompt = (
           '不得输出 costBreakdown、advancedCare、task、outputSchema、qualityRules 等说明字段。',
           'hospitals 必须一次性返回可展开详情字段；非牙科3家医院每家必须有 matchScore、department、internationalPatients、waitTime、preparation、detailItems>=4。',
           '不得把“需补充资料”作为 disease/treatment/plan.direction 的主体内容；可以在 concerns 和 next-step 中说明需要补充哪些资料。',
-          'packages 三档服务包必须按当前病例重写，不能只返回档位名称。',
+          '若提供套餐适用说明，只描述与当前病例的关系，保留平台档位。',
         ].filter(Boolean),
       })}`,
     },
@@ -2141,7 +2124,7 @@ const buildHospitalDetailsPrompt = (
         '你只补充推荐医院 Top3 的结构化详情，不输出完整报告，不输出 Markdown。',
         '所有信息必须基于用户基础信息、病种方向、主诉、地区偏好、给定知识摘要和通用医院专科能力做审慎判断。',
         '不得编造医生姓名、确切号源、床位、真实接诊承诺、精确年患者量或治疗效果。',
-        '能给区间、量级或需预审确认时不要留空；只有完全无法支撑时才写“需预审确认”。',
+        '等待时间、患者量和排名须由给定证据支撑，缺少证据填“需预审确认”。',
       ].join('\n'),
     },
     {
@@ -2175,14 +2158,14 @@ const buildHospitalDetailsPrompt = (
             : '非牙科必须输出3项医院。',
           '每项必须包含 matchScore、department、internationalPatients、waitTime、detailItems、preparation。',
           'matchScore 要体现相对适配差异，不能三家都一样；如果无法支撑，matchScore=0 并在 reason/preparation 说明需补充资料。',
-          'internationalPatients 和 waitTime 可以是区间、量级或需预审确认，但不能空。',
+          'internationalPatients 和 waitTime 有给定依据才填写具体数字，否则填“需预审确认”。',
           'detailItems 至少4项，必须用于前端展开详情；每项 label/value 都非空。',
           '不要输出医生姓名、精确患者量、确定号源、保证入院或治疗承诺。',
         ],
         patientInput: {
           locale: input.locale,
           basicInfo: {
-            ...input.basicInfo,
+            ...medicalInputForFreePrompt(input),
             careNeedLabel,
             expectedTreatmentTimeLabel,
             chiefComplaint: truncateForPrompt(input.basicInfo.chiefComplaint, 700),
@@ -2208,100 +2191,6 @@ const buildHospitalDetailsPrompt = (
             totalCost: patch.plan?.totalCost || ruleReport.plan.totalCost,
           },
         },
-      })}`,
-    },
-  ]
-}
-
-const buildPackagePrompt = (
-  context: ReportContext,
-  ruleReport: GeneratedReport,
-  patch: FreeReportPatch,
-  previousError?: string,
-): MedicalLlmMessage[] => {
-  const { input, disease, diseaseKey, personalization, medicalFacts, documentKnowledge } = context
-  const careNeedLabel = getCareNeedLabel(input.basicInfo.careNeed, input.basicInfo.careNeedOther)
-  const expectedTreatmentTimeLabel = getExpectedTreatmentTimeLabel(input.basicInfo.expectedTreatmentTime)
-
-  return [
-    {
-      role: 'system',
-      content: [
-        '/no_think',
-        '你是寰宇云医简易预审报告的专业评估服务包内容生成助手。',
-        '你只生成适合当前病例的 packages JSON，不输出 Markdown，不解释。',
-        '不要推理，不要解释，直接输出严格 JSON。',
-        '所有权益、包含/不包含、脚注和 CTA 都必须根据用户主诉、资料完整度、就医诉求和预期时间生成。',
-        '不得承诺治愈、指定专家一定预约成功、VIP号源一定保留或保险一定报销。',
-      ].join('\n'),
-    },
-    {
-      role: 'user',
-      content: `/no_think\n${JSON.stringify({
-        task: '只生成简易报告的专业评估服务包 packages',
-        previousError: previousError ? `上一次输出未通过校验：${previousError}。请重新输出完整 packages，保持短句，确保三档各有 features 数组、featureDetails 数组且每档至少6项。` : '',
-        outputSchema: {
-          packages: {
-            description: '必填数组，必须恰好3项，由医疗大模型返回，不由系统补全。',
-            itemShape: '{name,subtitle,price,originalPrice?,badge?,cta,icon,highlight,features,featureDetails,footnote}',
-            tierRules: [
-              '第1项 name 必须是“基础评估包 / Basic”：适合已有资料、先获取书面方向判断；必须有 excluded 项“不含视频面诊”。',
-              '第2项 name 必须是“标准面诊包 / Standard”：适合希望与专家视频沟通并获得跟进答疑；必须有 emphasis 项突出专家视频面诊或跟进答疑。',
-              '第3项 name 必须是“深度面诊包 / Premium”：适合复杂病情、疑似复发转移或跨科室治疗决策；必须有 emphasis 项突出 MDT/多学科会诊。',
-            ],
-            detailRules: [
-              '每档 features 恰好3条短摘要，每条不超过18个汉字。',
-              '每档 featureDetails 至少6项，每项 {label,status}，status 只能是 included/excluded/emphasis；label 不超过28个汉字。',
-              '每档 subtitle 和 footnote 必须结合当前病例、资料限制、就医诉求和期望治疗时间，subtitle 不超过40个汉字，footnote 不超过55个汉字。',
-              'price、originalPrice、icon、highlight 可参考 servicePackageTierReference。',
-            ],
-          },
-        },
-        patientInput: {
-          locale: input.locale,
-          basicInfo: {
-            ...input.basicInfo,
-            careNeedLabel,
-            expectedTreatmentTimeLabel,
-            chiefComplaint: truncateForPrompt(input.basicInfo.chiefComplaint, 700),
-          },
-          selectedRegions: input.selectedRegions,
-          hasUploadedMedicalRecords: input.uploadedFiles.length > 0,
-        },
-        personalization,
-        matchedKnowledge: {
-          diseaseKey,
-          disease: compactDiseaseForPrompt(disease),
-          documentKnowledge: compactDocumentKnowledgeForPrompt(documentKnowledge).slice(0, 3),
-          structuredMedicalFacts: medicalFacts.hasActionableFacts
-            ? compactMedicalFactsForPrompt(medicalFacts)
-            : null,
-        },
-        generatedReportContext: {
-          disease: patch.disease || ruleReport.disease,
-          treatment: patch.treatment || ruleReport.treatment,
-          concerns: patch.concerns || ruleReport.concerns,
-          hospitals: patch.hospitals || ruleReport.hospitals,
-          plan: {
-            direction: patch.plan?.direction || ruleReport.plan.direction,
-            duration: patch.plan?.duration || ruleReport.plan.duration,
-            totalCost: patch.plan?.totalCost || ruleReport.plan.totalCost,
-          },
-        },
-        servicePackageTierReference: ruleReport.packages.map((pkg) => ({
-          name: pkg.name,
-          price: pkg.price,
-          originalPrice: pkg.originalPrice,
-          icon: pkg.icon,
-          highlight: pkg.highlight,
-          badge: pkg.badge,
-        })),
-        qualityRules: [
-          '返回 JSON 对象必须包含顶层 packages，不能放在 services、plans 或 highlights 下。',
-          '三档服务包的 subtitle、features、featureDetails、footnote 必须按当前病例重写；不得只照抄服务层级参考；所有文字用短句。',
-          'Basic 必须包含“不含视频面诊”的 excluded 明细；Standard 必须包含视频面诊/跟进答疑 emphasis；Premium 必须包含 MDT/多学科会诊 emphasis。',
-          diseaseKey === 'dental' ? `牙科方向只允许围绕${dentalPartner.name}和牙科主诉表达，不要写肿瘤MDT。` : '',
-        ].filter(Boolean),
       })}`,
     },
   ]
@@ -2499,13 +2388,14 @@ const buildCostBreakdownPrompt = (
         '不要推理，不要解释，直接输出严格 JSON。',
         '只输出一个 JSON 对象，顶层字段必须是 costBreakdown。',
         '费用明细、患者本国治疗参考费用和估算依据必须由你根据病例、治疗阶段、停留时间和患者常住地对照生成。',
-        '后端会根据你返回的三类费用明细做金额解析、人民币/美元折算、三类小计、总和和节省比例计算；你不需要为了公式而重复计算，但需要给出可解析金额或区间。',
-        '资料不足是最后选项；能基于病例方向、治疗阶段、停留时间和地区对照给出审慎费用区间时，必须输出金额并标注“预估/需医生确认”。',
+        '后端根据三类明细核算费用区间，缺失项目不会计为零。只为有依据的费用提供可解析金额或区间。',
+        '费用仅在诊疗项目、费用范围及对应计价依据明确时给估算区间，并注明涵盖项；缺少任一条件时标为待确认。',
         '只有资料完全不足以支撑某个项目金额时，才在对应费用字段写“资料不足，暂不估算/需医生确认”，不得编造价格。',
         '费用区间要尽量收敛到当前病例可用范围，避免“几千到几十万”这类没有决策意义的超宽区间；如波动大，应拆分项目说明波动原因。',
-        '即使用户诉求是第二意见/方案比较，也必须给出被比较治疗路径的执行费用区间，不能只输出咨询、检查、复核或MDT费用。',
-        treatmentCostExamples.length ? `本例 coreMedical 必须优先列出这些实际治疗执行费用并给可解析金额：${treatmentCostExamples.join('；')}。检查、会诊、MDT或方案评估不能替代这些治疗费用。` : '',
+        '用户诉求是第二意见或方案比较时，分别列出治疗执行费用和咨询、检查、复核、MDT费用；金额不足以估算时标为待确认。',
+        treatmentCostExamples.length ? `本例可参考这些实际治疗费用项，金额须有依据：${treatmentCostExamples.join('；')}。检查、会诊、MDT或方案评估不能替代这些治疗费用。` : '',
         '肿瘤、心血管、脊柱、神经外科等治疗型病例必须把治疗执行费用与诊断复核费用分开；诊断复核可以有，但不能替代主要治疗费用。',
+        '模型无法确认报价时只标为初步预算；已提供的来源才能引用。金额缺少可比口径时保留待核实状态。',
         '患者本国治疗参考费用必须与当前中国方案同口径：若中国费用包含手术/住院/系统治疗，本国参考也应按同类治疗总费用估算，不能只填检查费、会诊费或单项药费。',
         '不得承诺最终医院报价、保险报销或固定疗效。',
       ].filter(Boolean).join('\n'),
@@ -2517,13 +2407,13 @@ const buildCostBreakdownPrompt = (
         '只输出一个 JSON 对象，不要 Markdown，不要解释。',
         '顶层字段必须是 costBreakdown。',
         'coreMedical、supportServices、living 每类 items 至少4项。',
-        '能给出审慎区间的 cost/subtotal 使用“￥xxx（~$xxx）”格式；只在完全无法支撑时写“资料不足，暂不估算/需医生确认”。',
-        '每个费用项都要尽量给可用粒度的区间或量级，不能为了避免风险而全部写宽泛范围。',
-        `coreMedical 必须覆盖当前病例提到或病种常见的治疗执行费用项。若存在多个候选治疗路径，至少2项具体治疗执行费用要带可解析金额；若只有单一路径，至少1项具体治疗执行费用要带可解析金额。主诉提到手术、消融、介入、靶免、根管、种植等时，必须分别给出对应费用区间；不能用“可行性评估/专家会诊/检查复核”替代治疗费用，也不能只给检查、检测和会诊。${careNeedLabel ? `用户就医诉求：${careNeedLabel}。` : ''}`,
+        'cost 用明确币种及区间，例如“￥8,000–12,000”；依据不足写“资料不足，暂不估算”。',
+        '没有基于一致范围的可比来源时，不填节省比例；summary.referenceCost 保留待核实状态。',
+        `coreMedical 按目前适用的路径分列治疗执行项与检查、复核、会诊；无报价时标为待核实，不合并互斥路径。${careNeedLabel ? `用户就医诉求：${careNeedLabel}。` : ''}`,
         '若是第二意见/方案比较，coreMedical 仍需包含被比较方案的执行费用，例如手术费/麻醉住院、消融治疗、TACE/HAIC介入、放疗疗程、化疗/靶向/免疫药物、支架/搭桥、根管/种植等；“方案评估费”只能作为补充项。',
         '费用项名称不要写成“XX可行性评估”“XX方案评估”“系统治疗评估”或“主要治疗执行费用”；应写实际费用项，如“TACE介入治疗（单次）”“微创手术及麻醉住院”“靶向药物首月费用”。',
-        treatmentCostExamples.length ? `本例 coreMedical 必须至少包含这些实际费用项中的1项并给可解析金额，能支撑时尽量分别列出：${treatmentCostExamples.join('；')}。不要合并成“主要治疗执行费用”。` : '',
-        'summary.referenceCost 有依据时给出患者本国治疗参考费用，且必须与当前中国方案同口径；后端会基于三类费用明细和 referenceCost 拼装公式与节省比例。',
+        treatmentCostExamples.length ? `本例 coreMedical 可参考这些项目名称，是否适用及可否估算以证据为准：${treatmentCostExamples.join('；')}。` : '',
+        'summary.referenceCost 有依据时给出患者本国治疗参考费用，并注明与中国方案可比的诊疗范围。',
         errorText,
         `病例：\n${caseText}`,
         `JSON样例字段：${JSON.stringify(schemaExample)}`,
@@ -2718,9 +2608,9 @@ const buildSupplementalPatchPrompt = (
         '所有费用、服务包权益、前沿疗法、药品费用对比、新药治愈判断都必须由你根据当前用户信息生成。',
         '禁止复述或复制用户消息中的 task、requiredTopLevelKeys、outputSchema、hardRules、patientInput、matchedKnowledge、generatedReportBaseline 等字段。',
         '最终 JSON 顶层只能包含 costBreakdown 和 advancedCare；不得把输入说明当作输出。',
-        '系统不会自行补药名、补疗法、补医学费用项目或补服务内容；后端只会对你返回的金额做格式化、换算、求和和节省比例计算。',
+        '系统不会自行补药名、补疗法、补医学费用项目或补服务内容；后端只会对你返回的有依据金额做格式化、换算和区间合计。',
         '资料不足是最后选项，能审慎估算或给待确认条件时必须由你返回。',
-        treatmentCostExamples.length ? `本例 costBreakdown.coreMedical 必须优先列出这些实际治疗执行费用并给可解析金额：${treatmentCostExamples.join('；')}。检查、会诊、MDT或方案评估不能替代这些治疗费用。` : '',
+        treatmentCostExamples.length ? `本例可参考这些实际治疗费用项，金额须有依据：${treatmentCostExamples.join('；')}。检查、会诊、MDT或方案评估不能替代这些治疗费用。` : '',
         '拿不准精确数值时，用区间、量级和“需医生确认”表达；只有完全无法支撑时才写资料不足/不适用。',
         '输出要能帮助用户比较选择，不能全部写成泛泛的“需确认”；疗法、药品、费用和适用前提都要尽量具体到当前病例方向。',
         '不得承诺治愈、固定疗效、指定专家一定预约成功、VIP号源一定保留、保险一定报销或临床研究一定入组。',
@@ -2836,8 +2726,8 @@ const buildSupplementalPatchPrompt = (
           diseaseKey === 'cardiovascular_tumor' ? '心血管肿瘤/心脏占位病例中，coreMedical 应覆盖心脏MRI/经食道超声/心功能评估，以及按条件估算的心脏占位切除手术、介入取栓/导管评估或术后监护费用。' : '',
           diseaseKey === 'lung_cancer' ? '肺癌病例中，coreMedical 应覆盖 EGFR-TKI靶向药物首月/疗程费用、骨转移支持治疗费用，并按症状或承重骨风险写局部放疗/镇痛支持条件性费用；不要只写基因检测、影像、MDT或方案咨询。' : '',
           diseaseKey === 'liver_cancer' ? '肝癌病例中，coreMedical 应覆盖 TACE/HAIC介入、射频/微波消融、系统治疗药物首月或围手术期候选费用，并注明需按肝功能、门静脉侵犯和病灶位置确认；不要只写影像、AFP、肝功能和会诊。' : '',
-          treatmentCostExamples.length ? `本例 coreMedical 必须至少包含这些实际费用项中的1项并给可解析金额，能支撑时尽量分别列出：${treatmentCostExamples.join('；')}。不要合并成“主要治疗执行费用”。` : '',
-          'summary.referenceCost 有依据时给出患者本国治疗参考费用；summary.formula、chinaTotal、savingsText 可简写，后端会基于你给出的费用数据统一拼装展示公式和节省比例。若依据不足，写“资料不足，暂不计算”。',
+          treatmentCostExamples.length ? `本例可参考以下费用项目，金额须有依据：${treatmentCostExamples.join('；')}。不要合并成“主要治疗执行费用”。` : '',
+          'summary.referenceCost 有依据时给出患者本国治疗参考费用；summary.formula、chinaTotal、savingsText 可简写，后端会基于可核对的费用数据计算区间。若依据不足，写“资料不足，暂不计算”。',
           'summary.referenceCost 必须与当前中国方案同口径：若中国费用包含手术/住院/系统治疗，本国参考也应按同类治疗总费用估算，不能只填检查费、会诊费或单项药费。',
           '本次 supplemental 不输出 packages，服务包由并行主报告 patch 生成；不要在本 JSON 中添加 packages 字段。',
           'advancedCare.therapies、drugCostComparison.items、newDrugCureAssessment.items 各1-2项；不适用时也返回完整结构并解释不适用。',
@@ -2855,7 +2745,7 @@ const buildSupplementalPatchPrompt = (
         patientInput: {
           locale: input.locale,
           basicInfo: {
-            ...input.basicInfo,
+            ...medicalInputForFreePrompt(input),
             careNeedLabel,
             expectedTreatmentTimeLabel,
             chiefComplaint: truncateForPrompt(input.basicInfo.chiefComplaint, 700),
@@ -3120,14 +3010,17 @@ const getLlmPlanPatch = (value: LlmPatchEnvelope) => {
     asObjectRecord(record?.路径)
   if (!planRecord) return value.plan
 
+  const timeline = freePlanDetailsSchema.shape.timeline.safeParse(planRecord.timeline)
   const direction = pickStringValue(planRecord, ['direction', 'pathway', 'steps', 'route', 'recommendation', '治疗路径', '路径', '方向'])
-  const duration = pickStringValue(planRecord, ['duration', 'timeline', 'stayDuration', 'period', '周期', '时长', '停留时间'])
+  const timelineDirection = timeline.success ? timeline.data?.map(stage => `${stage.title}：${stage.description}`).join(' → ') : undefined
+  const duration = pickStringValue(planRecord, ['duration', 'stayDuration', 'period', '周期', '时长', '停留时间']) ||
+    normalizeRequiredString(planRecord.timeline)
   const totalCost = pickStringValue(planRecord, ['totalCost', 'total', 'budget', 'cost', '费用总计', '总费用', '预算'])
   const breakdown = pickUnknown(planRecord, ['breakdown', 'items', 'steps', 'costItems', '费用项', '明细', '步骤'])
 
   return {
     ...planRecord,
-    direction: direction || planRecord.direction,
+    direction: direction.length >= 24 ? direction : (timelineDirection || direction || planRecord.direction),
     duration: duration || planRecord.duration,
     totalCost: totalCost || planRecord.totalCost,
     breakdown: breakdown || planRecord.breakdown,
@@ -3215,10 +3108,10 @@ const advancedTherapyPattern = /免疫|靶向|ADC|CAR-?T|TIL|细胞|放疗|介�
 const nonTherapyNamePattern = /^(检查|检测|基因检测|分子检测|NGS|PD-?L1表达|PD-?L1表达分析|会诊|MDT|病理|病理复核|影像|影像复核|诊断复核)/i
 const therapyAssessmentNamePattern = /评估|可行性|方案评估|治疗评估|系统治疗评估|治疗路径|路径讨论|方案讨论|初步评估|MDT讨论|会诊|分析/i
 
-const isTreatmentExecutionCostItem = (item: DetailedCostBreakdown['coreMedical']['items'][number]) => {
+const isTreatmentExecutionCostItem = (item: DetailedCostBreakdown['coreMedical']['items'][number], requireAmount = true) => {
   const label = normalizeRequiredString(item.item)
   const combined = `${label} ${item.note || ''}`
-  if (!hasParsedMoney(item.cost)) return false
+  if (requireAmount && !hasParsedMoney(item.cost)) return false
   if (!treatmentExecutionPattern.test(combined)) return false
   if (assessmentOnlyPattern.test(label)) return false
   if (/^(主要治疗项目|主要治疗执行费用|治疗执行费用|治疗或用药费用|治疗费用)$/i.test(label)) return false
@@ -3226,9 +3119,9 @@ const isTreatmentExecutionCostItem = (item: DetailedCostBreakdown['coreMedical']
   return true
 }
 
-const isChronicCareExecutionCostItem = (item: DetailedCostBreakdown['coreMedical']['items'][number]) => {
+const isChronicCareExecutionCostItem = (item: DetailedCostBreakdown['coreMedical']['items'][number], requireAmount = true) => {
   const combined = `${item.item} ${item.note || ''}`
-  if (!hasParsedMoney(item.cost)) return false
+  if (requireAmount && !hasParsedMoney(item.cost)) return false
   return /用药|药物|胰岛素|GLP-?1|SGLT2|二甲双胍|CGM|连续血糖|动态血糖|血糖监测|并发症筛查|眼底|尿微量白蛋白|神经传导|周围神经|营养|运动|远程随访|管理方案/i.test(combined)
 }
 
@@ -3494,82 +3387,59 @@ const COST_EXCHANGE_RATE = 7.2
 
 const formatInteger = (value: number) => Math.max(0, Math.round(value)).toLocaleString('en-US')
 const formatCny = (value: number) => `￥${formatInteger(value)}`
-const formatUsd = (value: number) => `$${formatInteger(value)}`
 
-type ParsedMoney = {
-  cny?: number
-  usd?: number
-}
-
-const averageRange = (first?: number, second?: number) => {
-  if (typeof first !== 'number' || Number.isNaN(first)) return undefined
-  if (typeof second !== 'number' || Number.isNaN(second)) return first
-  return (first + second) / 2
-}
+type MoneyRange = { min: number; max: number }
+type ParsedMoney = { cny?: MoneyRange; usd?: MoneyRange }
 
 const parsePlainNumber = (value?: string) => {
   if (!value) return undefined
-  const normalized = value.replace(/,/g, '')
-  const number = Number(normalized)
-  return Number.isFinite(number) ? number : undefined
+  const number = Number(value.replace(/,/g, ''))
+  return Number.isFinite(number) && number >= 0 ? number : undefined
 }
 
+const scaleMoney = ({ min, max }: MoneyRange, factor: number): MoneyRange => ({
+  min: min * factor,
+  max: max * factor,
+})
+
 const parseMoneyPair = (value?: string): ParsedMoney => {
-  const text = (value || '').replace(/¥/g, '￥').replace(/\s+/g, ' ')
+  const text = (value || '').replace(/¥/g, '￥').replace(/[–—－]/g, '-').replace(/\s+/g, ' ')
   const cnySymbol = text.match(/[￥]\s*([\d,.]+)\s*(万)?(?:\s*(?:-|~|到|至)\s*[￥]?\s*([\d,.]+)\s*(万)?)?/i)
   const cnyText = text.match(/(?:人民币|RMB|CNY)\s*([\d,.]+)\s*(万)?(?:\s*(?:-|~|到|至)\s*([\d,.]+)\s*(万)?)?/i) ||
     text.match(/([\d,.]+)\s*(万)?\s*(?:元人民币|人民币|元|RMB|CNY)/i)
-  const usdSymbol = text.match(/\$\s*([\d,.]+)\s*(万)?(?:\s*(?:-|~|到|至)\s*\$?\s*([\d,.]+)\s*(万)?)?/i)
+  const usdSymbol = text.match(/(?:^|[^A-Z])\$\s*([\d,.]+)\s*(万)?(?:\s*(?:-|~|到|至)\s*\$?\s*([\d,.]+)\s*(万)?)?/i)
   const usdText = text.match(/(?:USD|美元)\s*([\d,.]+)\s*(万)?(?:\s*(?:-|~|到|至)\s*([\d,.]+)\s*(万)?)?/i) ||
     text.match(/([\d,.]+)\s*(万)?\s*(?:美元|USD)/i)
-
-  const readMatch = (match: RegExpMatchArray | null) => {
+  const read = (match: RegExpMatchArray | null): MoneyRange | undefined => {
     if (!match) return undefined
     const first = parsePlainNumber(match[1])
     const second = parsePlainNumber(match[3])
-    const firstUnit = match[2] === '万' ? 10000 : 1
-    const secondUnit = match[4] === '万' ? 10000 : firstUnit
-    return averageRange(
-      typeof first === 'number' ? first * firstUnit : undefined,
-      typeof second === 'number' ? second * secondUnit : undefined,
-    )
+    if (first === undefined) return undefined
+    const a = first * (match[2] || match[4] ? 10000 : 1)
+    const b = second === undefined ? a : second * (match[4] || match[2] ? 10000 : 1)
+    return { min: Math.min(a, b), max: Math.max(a, b) }
   }
-
-  const cny = readMatch(cnySymbol) ?? readMatch(cnyText)
-  const usd = readMatch(usdSymbol) ?? readMatch(usdText)
-  if (typeof cny === 'number') {
-    return { cny, usd: cny / COST_EXCHANGE_RATE }
-  }
-  return {
-    cny: typeof usd === 'number' ? usd * COST_EXCHANGE_RATE : undefined,
-    usd,
-  }
+  const cny = read(cnySymbol) ?? read(cnyText)
+  if (cny) return { cny, usd: scaleMoney(cny, 1 / COST_EXCHANGE_RATE) }
+  const usd = read(usdSymbol) ?? read(usdText)
+  return usd ? { cny: scaleMoney(usd, COST_EXCHANGE_RATE), usd } : {}
 }
 
-const hasParsedMoney = (value?: string) => {
-  const parsed = parseMoneyPair(value)
-  return typeof parsed.cny === 'number' || typeof parsed.usd === 'number'
-}
+const hasParsedMoney = (value?: string) => Boolean(parseMoneyPair(value).cny)
 
-const hasMoneyPair = (value: ParsedMoney): value is ParsedMoney & ({ cny: number } | { usd: number }) => (
-  typeof value.cny === 'number' || typeof value.usd === 'number'
-)
+const formatCnyRange = ({ min, max }: MoneyRange) => Math.round(min) === Math.round(max)
+  ? formatCny(min) : `${formatCny(min)}-${formatCny(max)}`
 
-const formatMoneyPair = (parsed: ParsedMoney, fallback?: string) => {
-  const cny = parsed.cny ?? (typeof parsed.usd === 'number' ? parsed.usd * COST_EXCHANGE_RATE : undefined)
-  const usd = typeof cny === 'number'
-    ? cny / COST_EXCHANGE_RATE
-    : parsed.usd
-  if (typeof cny !== 'number' || typeof usd !== 'number') return normalizeRequiredString(fallback)
-  return `${formatCny(cny)}（~${formatUsd(usd)}）`
-}
+const formatMoneyPair = (parsed: ParsedMoney, fallback?: string) =>
+  parsed.cny && parsed.usd ? `${formatCnyRange(parsed.cny)}（约${formatUsdRange(parsed.usd)}）` : normalizeRequiredString(fallback)
 
 const sumMoneyPairs = (items: ParsedMoney[]): ParsedMoney => {
-  const moneyItems = items.filter(hasMoneyPair)
-  if (!moneyItems.length) return {}
-  const cny = moneyItems.reduce((sum, item) => sum + (item.cny ?? (typeof item.usd === 'number' ? item.usd * COST_EXCHANGE_RATE : 0)), 0)
-  const usd = moneyItems.reduce((sum, item) => sum + (item.usd ?? (typeof item.cny === 'number' ? item.cny / COST_EXCHANGE_RATE : 0)), 0)
-  return { cny, usd }
+  if (!items.length || items.some(item => !item.cny)) return {}
+  const cny = items.reduce((total, item) => ({
+    min: total.min + item.cny!.min,
+    max: total.max + item.cny!.max,
+  }), { min: 0, max: 0 })
+  return { cny, usd: scaleMoney(cny, 1 / COST_EXCHANGE_RATE) }
 }
 
 const normalizeFreeCostItem = (value: unknown): DetailedCostBreakdown['coreMedical']['items'][number] | null => {
@@ -3739,15 +3609,11 @@ const normalizeLlmCostBreakdown = (
       })
     }
     const itemTotals = normalizedItems.map((item) => parseMoneyPair(item.cost))
-    const subtotal = parseMoneyPair(category.subtotal)
-    const subtotalFromItems = sumMoneyPairs(itemTotals)
-    const normalizedSubtotal = hasMoneyPair(subtotal)
-      ? subtotal
-      : subtotalFromItems
+    const normalizedSubtotal = sumMoneyPairs(itemTotals)
     return {
       ...category,
       title: categoryTitle,
-      subtotal: formatMoneyPair(normalizedSubtotal, category.subtotal) || normalizeRequiredString(category.subtotal) || '暂不估算',
+      subtotal: formatMoneyPair(normalizedSubtotal) || '资料不足，暂不估算',
       items: normalizedItems,
       tip: normalizeOptionalString(category.tip)?.trim(),
       subtotalPair: normalizedSubtotal,
@@ -3758,15 +3624,9 @@ const normalizeLlmCostBreakdown = (
   const supportServices = normalizeCategory(costBreakdown.supportServices)
   const living = normalizeCategory(costBreakdown.living)
   const total = sumMoneyPairs([coreMedical.subtotalPair, supportServices.subtotalPair, living.subtotalPair])
-  const referenceMoney = parseMoneyPair(costBreakdown.summary.referenceCost || costBreakdown.summary.savingsText)
-  const totalHasMoney = hasMoneyPair(total)
-  const referenceHasMoney = hasMoneyPair(referenceMoney)
-  const chinaUsd = total.usd ?? (typeof total.cny === 'number' ? total.cny / COST_EXCHANGE_RATE : undefined)
-  const savingsPercent = referenceHasMoney && typeof referenceMoney.usd === 'number' && typeof chinaUsd === 'number' && referenceMoney.usd > chinaUsd
-    ? Math.max(0, Math.min(99, Math.round((1 - chinaUsd / referenceMoney.usd) * 100)))
-    : typeof costBreakdown.summary.savingsPercent === 'number'
-      ? costBreakdown.summary.savingsPercent
-      : 0
+  const referenceMoney = parseMoneyPair(costBreakdown.summary.referenceCost)
+  // The model can supply an indicative comparison. A savings percentage
+  // also needs a verified common scope and price source.
 
   return {
     currencyNote: normalizeRequiredString(costBreakdown.currencyNote) || `按预审估算汇率约 ￥${COST_EXCHANGE_RATE} = $1 折算，最终以医院报价和付款日汇率为准`,
@@ -3789,20 +3649,14 @@ const normalizeLlmCostBreakdown = (
       tip: living.tip,
     },
     summary: {
-      formula: totalHasMoney
-        ? `核心医疗${formatCny(coreMedical.subtotalPair.cny || 0)} + 配套服务${formatCny(supportServices.subtotalPair.cny || 0)} + 生活费用${formatCny(living.subtotalPair.cny || 0)} = ${formatCny(total.cny || 0)}（约${formatUsd(total.usd || 0)}）`
-        : normalizeRequiredString(costBreakdown.summary.formula) || '核心医疗、配套服务和生活费用需预审后计算总和',
-      chinaTotal: totalHasMoney
-        ? `${formatCny(total.cny || 0)}（约${formatUsd(total.usd || 0)}）`
-        : normalizeRequiredString(costBreakdown.summary.chinaTotal) || '暂不估算',
+      formula: total.cny
+        ? `核心医疗${coreMedical.subtotal} + 配套服务${supportServices.subtotal} + 生活费用${living.subtotal} = ${formatMoneyPair(total)}`
+        : '核心医疗、配套服务和生活费用需预审后计算总和',
+      chinaTotal: formatMoneyPair(total) || '资料不足，暂不估算',
       referenceCountry: normalizeRequiredString(costBreakdown.summary.referenceCountry) || '本国或患者常住地国家/地区',
-      referenceCost: referenceHasMoney && typeof referenceMoney.usd === 'number'
-        ? formatUsd(referenceMoney.usd)
-        : normalizeRequiredString(costBreakdown.summary.referenceCost) || '资料不足，暂不计算',
-      savingsPercent,
-      savingsText: referenceHasMoney && typeof referenceMoney.usd === 'number' && totalHasMoney
-        ? `vs 本国治疗${formatUsd(referenceMoney.usd)} = 节省${savingsPercent}%/Save ${savingsPercent}%`
-        : normalizeRequiredString(costBreakdown.summary.savingsText) || '资料不足，暂不计算节省比例/Save 暂不计算',
+      referenceCost: referenceMoney.usd ? formatUsdRange(referenceMoney.usd) : '资料不足，暂不计算',
+      savingsPercent: 0,
+      savingsText: '缺少经核实的可比报价，暂不计算节省比例。',
     },
   }
 }
@@ -4184,7 +4038,7 @@ const normalizeLlmHospitals = (hospitals?: GeneratedReport['hospitals']) => hosp
     internationalPatients,
     waitTime,
     preparation,
-    matchScore: normalizeOptionalScore(rawHospital.matchScore || rawRecord.matchingScore || rawRecord.matching_score || rawRecord.fitScore || rawRecord.fit_score || rawRecord.score || rawRecord.匹配度),
+    matchScore: normalizeOptionalScore(rawHospital.matchScore ?? rawRecord.matchingScore ?? rawRecord.matching_score ?? rawRecord.fitScore ?? rawRecord.fit_score ?? rawRecord.score ?? rawRecord.匹配度),
     tags: normalizeStringList(rawHospital.tags || rawRecord.labels || rawRecord.标签),
     detailItems,
   }
@@ -4277,9 +4131,7 @@ const hasUsefulFreeHospitalDetails = (context: ReportContext, hospitals?: Genera
     (context.diseaseKey === 'dental' || typeof hospital.matchScore === 'number') &&
     Boolean(hospital.department?.trim()) &&
     Boolean(hospital.internationalPatients?.trim()) &&
-    !isSoftPlaceholderText(hospital.internationalPatients) &&
     Boolean(hospital.waitTime?.trim()) &&
-    !isSoftPlaceholderText(hospital.waitTime) &&
     Boolean(hospital.detailItems?.length && hospital.detailItems.length >= 4)
   ))
 }
@@ -4295,8 +4147,8 @@ const getFreeHospitalDetailsFailure = (context: ReportContext, hospitals?: Gener
     if (!hospital.reason?.trim()) failures.push(`${prefix}适配理由缺失`)
     if (context.diseaseKey !== 'dental' && typeof hospital.matchScore !== 'number') failures.push(`${prefix}匹配度缺失`)
     if (!hospital.department?.trim()) failures.push(`${prefix}科室缺失`)
-    if (!hospital.internationalPatients?.trim() || isSoftPlaceholderText(hospital.internationalPatients)) failures.push(`${prefix}患者量/接待能力缺失`)
-    if (!hospital.waitTime?.trim() || isSoftPlaceholderText(hospital.waitTime)) failures.push(`${prefix}等待时间缺失`)
+    if (!hospital.internationalPatients?.trim()) failures.push(`${prefix}接待能力字段缺失`)
+    if (!hospital.waitTime?.trim()) failures.push(`${prefix}等待时间字段缺失`)
     if (!hospital.detailItems?.length || hospital.detailItems.length < 4) failures.push(`${prefix}展开详情少于4项`)
   })
   return failures.join('；') || null
@@ -4349,12 +4201,14 @@ const getFreeCostBreakdownFailure = (
   const wantsTreatment = shouldRequireTreatmentExecution && (treatmentExecutionPattern.test(caseTreatmentText) || /手术|治疗|住院|放疗|化疗|靶向|免疫|介入|消融|种植|修复/i.test(caseTreatmentText))
   const expectedExecutionItemCount = wantsTreatment ? 1 : 0
   const treatmentCostItems = costBreakdown.coreMedical.items.filter((item) => (
-    isTreatmentExecutionCostItem(item) ||
-    (context.diseaseKey === 'endocrinology_metabolism' && isChronicCareExecutionCostItem(item))
+    isTreatmentExecutionCostItem(item, false) ||
+    (context.diseaseKey === 'endocrinology_metabolism' && isChronicCareExecutionCostItem(item, false))
   ))
   if (!hasEnoughItems) return '费用拆分三类明细不足，每类至少需要3项。'
-  if (!hasAnyMoney) return '费用拆分缺少可解析金额或金额区间。'
-  if (wantsTreatment && treatmentCostItems.length < expectedExecutionItemCount) {
+  if (!hasAnyMoney && !itemCosts.every((cost) => /需|待|不足|暂不|暂无|不适用|未提供|pending|unavailable/i.test(cost))) {
+    return '金额缺少明确币种，或未注明待核实。'
+  }
+  if (hasAnyMoney && wantsTreatment && treatmentCostItems.length < expectedExecutionItemCount) {
     return `coreMedical 缺少具体的实际治疗执行费用。请至少返回1项手术费/麻醉住院、消融、TACE/HAIC介入、放疗疗程、化疗/靶向/免疫药物、支架/搭桥、根管/种植、慢病药物等执行费用；不要用“主要治疗执行费用”这类泛称，也不要用可行性评估、方案评估、MDT、会诊、检查、检测、影像或病理复核替代。`
   }
   return null
@@ -4560,76 +4414,6 @@ const callLlmHospitalDetailsPatch = async (
   } catch (error) {
     throw new Error(`LLM_STAGE_HOSPITAL_DETAILS_RECOVERY: ${sanitizeGenerationError(error)}`)
   }
-}
-
-const callLlmPackagePatch = async (
-  context: ReportContext,
-  ruleReport: GeneratedReport,
-  patch: FreeReportPatch,
-  previousError?: string,
-): Promise<GeneratedReport['packages'] | null> => {
-  try {
-    const content = await requestMedicalChatCompletion({
-      messages: buildPackagePrompt(context, ruleReport, patch, previousError),
-      expertKnowledgeModules: ['service'],
-      temperature: 0.12,
-      stream: false,
-      responseFormat: 'json_object',
-      maxTokens: 7000,
-      maxAttempts: 2,
-    })
-
-    if (!content) return null
-
-    const parsed = dropNullFields(parseLlmJson(content))
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('LLM packages recovery response was not a JSON object')
-    }
-
-    const envelope = unwrapLlmEnvelope(parsed as LlmPatchEnvelope)
-    const packagesPatch = normalizeLlmPackageItems(getLlmPackageItems(envelope))
-    if (!packagesPatch?.length) throw new Error('LLM packages recovery response did not include packages')
-
-    const basicPackage = packagesPatch.find((pkg) => /Basic|基础/.test(pkg.name))
-    const standardPackage = packagesPatch.find((pkg) => /Standard|标准/.test(pkg.name))
-    const premiumPackage = packagesPatch.find((pkg) => /Premium|深度|MDT|多学科/.test(pkg.name))
-    const everyPackageDetailed = packagesPatch.every((pkg) => (
-      Boolean(pkg.name.trim()) &&
-      Boolean(pkg.price.trim()) &&
-      (pkg.features.length >= 3 || Boolean(pkg.featureDetails?.length && pkg.featureDetails.length >= 6))
-    ))
-    if (!basicPackage || !standardPackage || !premiumPackage) {
-      throw new Error('professional service package tiers are missing Basic, Standard or Premium')
-    }
-    if (!everyPackageDetailed) {
-      throw new Error('professional service package features are too coarse')
-    }
-
-    return packagesPatch
-  } catch (error) {
-    throw new Error(`LLM_STAGE_PACKAGES_RECOVERY: ${sanitizeGenerationError(error)}`)
-  }
-}
-
-const callLlmPackagePatchWithFeedback = async (
-  context: ReportContext,
-  ruleReport: GeneratedReport,
-  patch: FreeReportPatch,
-): Promise<GeneratedReport['packages'] | null> => {
-  let previousError: string | undefined
-  let lastError: unknown
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    try {
-      return await callLlmPackagePatch(context, ruleReport, patch, previousError)
-    } catch (error) {
-      lastError = error
-      previousError = sanitizeGenerationError(error).replace(/^LLM_STAGE_PACKAGES_RECOVERY:\s*/, '')
-      if (attempt < 2) {
-        console.warn(`LLM_STAGE_PACKAGES_RECOVERY failed, retrying once: ${previousError.slice(0, 1000)}`)
-      }
-    }
-  }
-  throw lastError instanceof Error ? lastError : new Error(String(lastError || 'LLM_STAGE_PACKAGES_RECOVERY failed'))
 }
 
 const callLlmSupplementalPatch = async (
@@ -5049,13 +4833,17 @@ const mergeLlmPatch = (
   ruleReport: GeneratedReport,
 ) => {
   const patchPackages = normalizeLlmPackageItems(patch.packages)
-  const servicePackages = patchPackages && packageContentSignature(patchPackages) !== packageContentSignature(ruleReport.packages)
-    ? patchPackages
-    : unavailableFreeSection('packages', context)
+  const servicePackages = packages.map((tier) => {
+    const tailored = patchPackages?.find(item => item.icon === tier.icon)?.subtitle
+    return { ...tier, subtitle: tailored && !isSoftPlaceholderText(tailored) ? tailored : tier.subtitle }
+  })
   const planPatch = patch.plan || {}
   const unavailablePlan = unavailableFreeSection('plan', context)
   const normalizedCostBreakdown = normalizeLlmCostBreakdown(planPatch.costBreakdown)
   const planBreakdown = normalizePlanBreakdown(planPatch.breakdown, context)
+  const timeline = freePlanDetailsSchema.shape.timeline.safeParse(planPatch.timeline)
+  const preparation = freePlanDetailsSchema.shape.preparation.safeParse(planPatch.preparation)
+  const advancedCare = generatedReportSchema.shape.advancedCare.safeParse(normalizeAdvancedCare(patch.advancedCare, context))
 
   const patchedReport = generatedReportSchema.parse({
     ...ruleReport,
@@ -5073,7 +4861,7 @@ const mergeLlmPatch = (
       ? normalizeStringList(patch.highlights)
       : unavailableFreeSection('highlights', context),
     packages: servicePackages,
-    advancedCare: normalizeAdvancedCare(patch.advancedCare, context) || unavailableFreeSection('advancedCare', context),
+    advancedCare: (advancedCare.success && advancedCare.data) || unavailableFreeSection('advancedCare', context),
     paymentAndInsurance: normalizeStringList(patch.paymentAndInsurance).length >= 2
       ? normalizeStringList(patch.paymentAndInsurance)
       : [
@@ -5093,6 +4881,8 @@ const mergeLlmPatch = (
         : unavailablePlan.totalCost,
       breakdown: planBreakdown,
       costBreakdown: normalizedCostBreakdown || unavailablePlan.costBreakdown,
+      timeline: timeline.success ? timeline.data : undefined,
+      preparation: preparation.success ? preparation.data : undefined,
     },
     id: context.submissionNo,
     date: context.dateLabel,
@@ -5103,7 +4893,7 @@ const mergeLlmPatch = (
   return finalizeReportCosts(patchedReport, context)
 }
 
-const reportContainsAny = (report: GeneratedReport, terms: string[]) => {
+const reportContainsAny = (report: object, terms: string[]) => {
   const text = JSON.stringify(report)
   return terms.some((term) => text.includes(term))
 }
@@ -5226,7 +5016,8 @@ const getDetailedLlmPackagesFailure = (report: GeneratedReport) => {
 const ensureFreeReportCompleteness = (report: GeneratedReport, context: ReportContext) => {
   const reportText = JSON.stringify(report)
   const packageFailure = getDetailedLlmPackagesFailure(report)
-  const advancedCareFailure = getAdvancedCareFailure(report)
+  const advancedCarePending = report.advancedCare?.therapies.every(isUnavailableAdvancedTherapy)
+  const advancedCareFailure = shouldRequireFreeAdvancedCareRecovery(context) && !advancedCarePending ? getAdvancedCareFailure(report) : null
   const requiredChecks: Array<[boolean, string]> = [
     [report.generatedBy === 'llm', 'report was not generated by medical LLM'],
     [report.countries.length >= 2, 'country comparison is incomplete'],
@@ -5363,12 +5154,15 @@ const enforceReportGuardrails = (report: GeneratedReport, context: ReportContext
     report.disease = personalization.reportDiseaseLabel
   }
 
-  if (diseaseKey === 'dental' && reportContainsAny(report, ['肿瘤MDT', '放疗', '化疗', '靶向', '免疫治疗']) && !report.need.includes('肿瘤')) {
+  // Service catalog entitlements describe available products, not this
+  // patient's clinical recommendations.
+  const { packages: _catalog, ...clinicalReport } = report
+  if (diseaseKey === 'dental' && reportContainsAny(clinicalReport, ['肿瘤MDT', '放疗', '化疗', '靶向', '免疫治疗']) && !report.need.includes('肿瘤')) {
     console.warn('Free report medical LLM leaked oncology template into dental case; returning insufficient-data report')
     return buildUnavailableFreeReport(context, ruleReport)
   }
 
-  if (diseaseKey === 'premium_checkup' && reportContainsAny(report, ['手术及住院', '放疗', '化疗']) && !report.need.includes('已确诊')) {
+  if (diseaseKey === 'premium_checkup' && reportContainsAny(clinicalReport, ['手术及住院', '放疗', '化疗']) && !report.need.includes('已确诊')) {
     console.warn('Free report medical LLM leaked treatment template into checkup case; returning insufficient-data report')
     return buildUnavailableFreeReport(context, ruleReport)
   }
@@ -5474,30 +5268,10 @@ const generateLlmFreeReport = async (
     }
   }
 
-  let packageItems = normalizeLlmPackageItems(llmPatch?.packages)
-  if (!packageItems?.length || packageItems.some((pkg) => !pkg.featureDetails?.length || pkg.featureDetails.length < 6)) {
-    try {
-      packageItems = await trackGenerationPhase('packagesRecovery', options, () => (
-        callLlmPackagePatchWithFeedback(context, ruleReport, {
-          ...llmPatch,
-          hospitals,
-          plan: {
-            ...llmPatch.plan,
-            costBreakdown,
-          },
-          advancedCare,
-        })
-      )) || packageItems
-    } catch (error) {
-      console.warn(`Free report packages unavailable after medical LLM recovery: ${sanitizeGenerationError(error).slice(0, 500)}`)
-    }
-  }
-
   const mergedPatch: FreeReportPatch = {
     ...(llmPatch || {}),
   }
   if (hospitals) mergedPatch.hospitals = hospitals
-  if (packageItems) mergedPatch.packages = packageItems
   mergedPatch.plan = {
     ...mergedPatch.plan,
     costBreakdown,
