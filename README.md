@@ -55,13 +55,13 @@ BAIDU_OCR_GENERAL_LANGUAGE=CHN_ENG
 
 ## Medical LLM
 
-Simple and professional report writing can be routed through AntAngelMed without changing the OCR provider:
+Simple and professional report writing can be routed through Ling-3.2-flash without changing the OCR provider:
 
 ```env
 MEDICAL_LLM_PROVIDER=ant_ling
 MEDICAL_LLM_API_KEY=your-ant-ling-api-key
 MEDICAL_LLM_BASE_URL=https://api.ant-ling.com/v1
-MEDICAL_LLM_MODEL=AntAngelMed
+MEDICAL_LLM_MODEL=Ling-3.2-flash
 HTTP_REQUEST_TIMEOUT_MS=600000
 OPENAI_TIMEOUT_MS=600000
 OPENAI_REPORT_TIMEOUT_MS=600000
@@ -72,6 +72,8 @@ MEDICAL_LLM_RESPONSE_FORMAT=json_object
 MEDICAL_LLM_STRICT_REPORTS=true
 REPORT_GENERATION_LOG_DIR=logs
 ```
+
+Existing installations must update `MEDICAL_LLM_MODEL` in the runtime environment and restart the service. After building, run `node dist/scripts/checkMedicalModel.js` to check streaming and non-streaming JSON with two synthetic requests.
 
 If `MEDICAL_LLM_API_KEY` is empty, report generation falls back to the existing `OPENAI_*` OpenAI-compatible report model. OCR is independent: backend defaults route uploaded medical records to Baidu OCR; production still needs `BAIDU_OCR_API_KEY` and `BAIDU_OCR_SECRET_KEY` in `.env`. Set `OCR_FALLBACK_PROVIDER=openai` only if you intentionally want oversized images to fall back to the old vision path.
 

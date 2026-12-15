@@ -210,7 +210,9 @@ const buildBody = (
     stream: variant.stream,
   }
 
-  if (settings.provider === 'ant_ling' || /ant/i.test(settings.model)) {
+  if ((settings.provider === 'ant_ling' && settings.model === 'Ling-3.2-flash') || (settings.provider === 'dtmaas' && settings.model === 'lingsante-3.1-flash')) {
+    body.enable_thinking = false
+  } else if (settings.provider === 'ant_ling' || /ant/i.test(settings.model)) {
     body.chat_template_kwargs = { enable_thinking: false }
   }
 

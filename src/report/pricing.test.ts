@@ -1,0 +1,209 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  type Evidence,
+  type Tariff,
+  readTariffs,
+  sources,
+  sourceIds,
+} from './pricing/catalog.js'
+import { retrieve, selectSources } from './pricing/retrieve.js'
+import {
+  applyLocalExample,
+  attachEvidence,
+  charge,
+  checkLine,
+  guardTotals,
+  reviewTariffs,
+} from './pricing/check.js'
+import type { aningSchema } from './aningSchema.js'
+import type { z } from 'zod'
+const imrt: Tariff = {
+  source: 'bj',
+  method: 'imrt',
+  amount: 1900,
+  unit: 'session',
+  currency: 'CNY',
+  maxUnits: 24,
+  code: 'LADZ0003',
+}
+const proton: Tariff = {
+  source: 'bj',
+  method: 'proton',
+  amount: 35000,
+  unit: 'session',
+  currency: 'CNY',
+  cap: 170000,
+  next: 15000,
+  code: 'LADZ0005',
+}
+const record: Evidence['records'][number] = {
+  id: 'bj',
+  url: sources.bj.url,
+  issuer: 'BJ',
+  scope: 'public',
+  date: '2026-07-11',
+  digest: 'fixture',
+  checkedAt: '2026-12-15',
+  items: [imrt, proton],
+}
+function sample(): Evidence {
+  return { status: 'matched', records: [record], flags: [], missing: [] }
+}
+type Report = z.infer<typeof aningSchema>
+const report = () =>
+  ({
+    budget: {
+      standard: 'IMRT',
+      alternative: '质子',
+      alternativeCny: [170000, 170000],
+      medical: [{ item: 'IMRT照射', cny: [90000, 110000], note: 'test' }],
+      reminders: [],
+    },
+    world: {
+      routes: [
+        { country: '中国' },
+        { country: '中国' },
+        {
+          country: '日本',
+          currency: 'JPY',
+          method: '重离子',
+          local: [5280000, 5786000],
+          usd: [35000, 38000],
+          scores: [8],
+        },
+      ],
+      interpretation: ['总额3万元', 'test'],
+    },
+  }) as unknown as Report
+test('Beijing billing caps apply only to their items', () => {
+  assert.equal(charge(imrt, 1), 1900)
+  assert.equal(charge(imrt, 35), 45600)
+  assert.equal(charge(proton, 2), 50000)
+  assert.equal(charge(proton, 25), 170000)
+  assert.throws(() => charge(imrt, 0))
+  assert.throws(() => charge(imrt, 3.2))
+})
+test('tariff drift, extra fees and wrong units fail closed', () => {
+  const row =
+    'LADZ0003外照射治疗（光子线-调强）标准基本物耗。次19001.每疗程最高收费24次，第25次及以上不再计费'
+  assert.deepEqual(readTariffs('bj', row), [imrt])
+  for (const invalid of [
+    row.replace('1900', '2000'),
+    row.replace('24次', '25次'),
+    row.replace('次1900', '天1900'),
+    row.replace('0003', '0003JSX'),
+  ])
+    assert.deepEqual(readTariffs('bj', invalid), [])
+})
+test('query scope is constrained to preapproved URLs, Japan is opt-in', () => {
+  assert.deepEqual(selectSources('鼻咽癌', true), sourceIds)
+  assert.deepEqual(selectSources('肺癌', false), ['bj', 'cd', 'yy', 'la'])
+  assert.deepEqual(selectSources('牙科', true), [])
+  assert.ok(
+    Object.values(sources).every((s) => new URL(s.url).protocol === 'https:'),
+  )
+})
+test('partial and unavailable lookups never invent data', async () => {
+  const partial = await retrieve(['bj', 'cd'], async (id) => {
+    if (id === 'bj') return record
+    throw Error('timeout')
+  })
+  assert.deepEqual(partial.missing, ['cd'])
+  assert.equal(partial.status, 'partial')
+  const unavailable = await retrieve(['cd'], async () => null)
+  assert.equal(unavailable.status, 'unavailable')
+  const a = attachEvidence(report(), unavailable, 'zh')
+  assert.match(a.budget.reminders[0], /未取得/)
+  assert.equal(a.pricing?.records.length, 0)
+})
+test('only compare standalone beam charges and do not overwrite estimates', () => {
+  const e = sample(),
+    r = report(),
+    row = r.budget.medical[0]
+  assert.deepEqual(checkLine({ ...row, item: 'IMRT定位与计划' }, 30, e), [])
+  assert.deepEqual(checkLine({ ...row, cny: null }, 30, e), [])
+  assert.deepEqual(checkLine(row, 30, e), [
+    { id: 'bj', value: 45600, above: true, below: false },
+  ])
+  assert.equal(reviewTariffs([row], 30, e).length, 1)
+  const result = attachEvidence(r, e, 'zh')
+  assert.deepEqual(row.cny, [90000, 110000])
+  assert.match(row.note, /45,600/)
+  assert.equal(result.pricing?.flags[0], 'imrt_difference:bj')
+  assert.ok(result.budget.reminders.some((n) => n.includes(sources.bj.url)))
+})
+test('do not promote a component cap or two foreign single-item prices to treatment totals', () => {
+  const e = sample(),
+    r = report()
+  for (const [id, amount] of [
+    ['osaka', 5280000],
+    ['qst', 5786000],
+  ] as const)
+    e.records.push({
+      ...record,
+      id,
+      items: [
+        {
+          source: id,
+          amount,
+          code: 'CIRT',
+          unit: 'course',
+          method: 'carbon',
+          currency: 'JPY',
+        },
+      ],
+    })
+  guardTotals(r.budget, r.world, e, 'zh')
+  assert.equal(r.budget.alternativeCny, null)
+  assert.equal(r.world.routes[2].local, null)
+  assert.equal(r.world.routes[2].usd, null)
+  assert.equal(r.world.routes[2].scores[0], null)
+  assert.doesNotMatch(r.world.interpretation[0], /3万/)
+  assert.equal(r.world.interpretation[1], 'test')
+  assert.equal(e.flags.length, 2)
+})
+
+test('a missing beam fee gets a labelled public example only with matching city and explicit count', () => {
+  const r = report(),
+    e = sample()
+  const row = r.budget.medical[0]
+  row.cny = null
+  r.budget.standardNote = 'test'
+  const hospitals = [
+    { city: '上海', fee: '15万' },
+  ] as Report['team']['hospitals']
+  applyLocalExample(r.budget, { hospitals }, e, 'zh')
+  assert.equal(row.cny, null)
+  assert.doesNotMatch(hospitals[0].fee, /15万/)
+  r.budget.imrtSessions = 30
+  applyLocalExample(r.budget, { hospitals }, e, 'zh')
+  assert.equal(row.cny, null)
+  hospitals[0].city = '北京市'
+  applyLocalExample(r.budget, { hospitals }, e, 'zh')
+  assert.deepEqual(row.cny, [45600, 45600])
+  assert.match(row.note, /计费 24 次/)
+  assert.match(r.budget.standard, /北京照射计价示例/)
+  assert.deepEqual(e.flags, ['illustration:bj'])
+})
+
+test('only a single unambiguous budget count in the stated scope can supply a missing count', () => {
+  for (const [note, expected] of [
+    ['含33次IMRT照射', 45600],
+    ['约30-33次IMRT', null],
+    ['含30次IMRT、33次IMRT', null],
+    ['含33次IMRT大分割', null],
+  ] as const) {
+    const r = report(),
+      row = r.budget.medical[0]
+    row.cny = null
+    r.budget.standardNote = note
+    applyLocalExample(
+      r.budget,
+      { hospitals: [{ city: '北京', fee: '' }] as Report['team']['hospitals'] },
+      sample(),
+      'zh',
+    )
+    assert.equal(row.cny?.[0] ?? null, expected)
+  }
+})

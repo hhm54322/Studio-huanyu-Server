@@ -1,3 +1,4 @@
+import {aningSchema} from './aningSchema.js'
 import { z } from 'zod'
 import { reportLayoutSectionSchema } from './layoutTypes.js'
 
@@ -6,6 +7,8 @@ export const reportCountrySchema = z.object({
   name: z.string(),
   fee: z.string(),
   wait: z.string(),
+  prognosis: z.string().optional(),
+  feeReview: z.boolean().optional(),
   tech: z.string(),
   service: z.string(),
   visa: z.string(),
@@ -190,6 +193,7 @@ export const generatedReportSchema = z.object({
   layoutSections: z.array(reportLayoutSectionSchema).optional(),
   disclaimer: z.string(),
   generatedBy: z.enum(['llm', 'rules']),
+  aning: aningSchema.optional(),
   freeAssessmentVersion: z.literal(1).optional(),
   generatedAt: z.string().datetime().optional(),
 })

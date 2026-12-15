@@ -17,11 +17,11 @@ export const createConsultationSubmission = async (
   const payloadHash = createHash('sha256').update(JSON.stringify(input)).digest('hex')
   const inserted = await pool.query(
     `INSERT INTO consultation_submissions
-       (request_id, name, contact, country, topic, report_status, budget, time_window, concern, locale, flow_mode, handoff_reason, source_context, payload_hash, user_agent, ip_hash)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+       (request_id, name, contact, country, topic, report_status, budget, time_window, concern, locale, flow_mode, handoff_reason, source_context, payload_hash, user_agent, ip_hash${input.channelRef ? ', channel_ref' : ''})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16${input.channelRef ? ', $17' : ''})
      ON CONFLICT (request_id) DO NOTHING
      RETURNING id, created_at, status`,
-    [input.requestId, input.name, input.contact, input.country, input.topic, input.reportStatus, input.budget, input.timeWindow, input.concern, input.locale, input.mode, input.handoffReason, input.sourceContext, payloadHash, meta.userAgent || null, hashIp(meta.ip)],
+    [input.requestId, input.name, input.contact, input.country, input.topic, input.reportStatus, input.budget, input.timeWindow, input.concern, input.locale, input.mode, input.handoffReason, input.sourceContext, payloadHash, meta.userAgent || null, hashIp(meta.ip), ...(input.channelRef ? [input.channelRef] : [])],
   )
   if (inserted.rows[0]) {
     return { ...(inserted.rows[0] as { id: string; created_at: string; status: string }), created: true }

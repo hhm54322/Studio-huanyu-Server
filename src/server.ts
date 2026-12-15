@@ -1,3 +1,4 @@
+import {startPriceRefresh} from './report/pricing/retrieve.js'
 import cors from '@fastify/cors'
 import helmet from '@fastify/helmet'
 import multipart from '@fastify/multipart'
@@ -39,12 +40,14 @@ await registerConsultationAdminRoutes(app)
 await registerExpertReviewRoutes(app)
 await registerContactAnalyticsRoutes(app)
 
+let stopPriceRefresh=()=>{}
 let shuttingDown = false
 
 const shutdown = async () => {
   if (shuttingDown) return
   shuttingDown = true
   app.log.info('Shutting down server...')
+  stopPriceRefresh()
   await app.close()
   await closePool()
   await closeAnalyticsPool()
@@ -54,3 +57,5 @@ process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
 
 await app.listen({ port: config.port, host: config.host })
+
+stopPriceRefresh=startPriceRefresh()

@@ -20,6 +20,7 @@ export const consultationSubmissionSchema = z.object({
   locale: localeCode,
   mode: z.enum(['quick', 'guided']).default('quick'),
   handoffReason,
+  channelRef: z.string().regex(/^[A-Z0-9_-]{3,30}$/).optional(),
   sourceContext: z.string().trim().max(1200).default(''),
 }).strict().superRefine((input, context) => {
   if (input.schemaVersion !== 2) return // Original public clients remain usable during a rolling deployment.

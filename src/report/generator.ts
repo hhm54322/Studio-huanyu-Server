@@ -1,3 +1,4 @@
+import {generateAning} from './aning.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 import { jsonrepair } from 'jsonrepair'
 import { withExpertKnowledge } from '../expert/knowledge.js'
@@ -289,113 +290,37 @@ const getBreakdownTotalCost = (breakdown: GeneratedReport['plan']['breakdown']) 
   return formatUsdRange({ min, max })
 }
 
-const normalizeCountryNameForMatch = (value?: string) => (value || '')
-  .trim()
-  .replace(/¥/g, '￥')
-  .replace(/\s+/g, '')
-  .replace(/[（）()]/g, '')
-  .replace(/（?推荐）?/g, '')
-  .toLowerCase()
+const isMainland = (name: string) => /^(?:中国(?:大陆|内地)?|中华人民共和国|china|mainlandchina|中国china)$/i.test(
+  name.replace(/[（）()\s]/g, '').replace(/推荐|recommended/ig, ''),
+)
 
-const countryNameAliases: Record<string, string[]> = {
-  australia: ['澳大利亚', '澳洲', 'australia'],
-  澳大利亚: ['澳大利亚', '澳洲', 'australia'],
-  us: ['美国', '美國', 'unitedstates', 'usa', 'us', 'america', '美国us'],
-  usa: ['美国', '美國', 'unitedstates', 'usa', 'us', 'america'],
-  unitedstates: ['美国', '美國', 'unitedstates', 'usa', 'us', 'america'],
-  america: ['美国', '美國', 'unitedstates', 'usa', 'us', 'america'],
-  美国: ['美国', '美國', 'unitedstates', 'usa', 'us', 'america'],
-  singapore: ['新加坡', 'singapore'],
-  新加坡: ['新加坡', 'singapore'],
-  japan: ['日本', 'japan'],
-  日本: ['日本', 'japan'],
-  korea: ['韩国', '韓國', 'southkorea', 'korea'],
-  southkorea: ['韩国', '韓國', 'southkorea', 'korea'],
-  韩国: ['韩国', '韓國', 'southkorea', 'korea'],
-  uk: ['英国', '英國', 'unitedkingdom', 'uk', 'britain'],
-  unitedkingdom: ['英国', '英國', 'unitedkingdom', 'uk', 'britain'],
-  britain: ['英国', '英國', 'unitedkingdom', 'uk', 'britain'],
-  英国: ['英国', '英國', 'unitedkingdom', 'uk', 'britain'],
-  germany: ['德国', '德國', 'germany'],
-  德国: ['德国', '德國', 'germany'],
-  france: ['法国', '法國', 'france'],
-  法国: ['法国', '法國', 'france'],
-  canada: ['加拿大', 'canada'],
-  加拿大: ['加拿大', 'canada'],
-  newzealand: ['新西兰', '紐西蘭', 'newzealand'],
-  新西兰: ['新西兰', '紐西蘭', 'newzealand'],
-  thailand: ['泰国', '泰國', 'thailand'],
-  泰国: ['泰国', '泰國', 'thailand'],
-  malaysia: ['马来西亚', '馬來西亞', 'malaysia'],
-  马来西亚: ['马来西亚', '馬來西亞', 'malaysia'],
-}
-
-const countryNamesMatch = (countryName?: string, referenceName?: string) => {
-  const countryKey = normalizeCountryNameForMatch(countryName)
-  const referenceKey = normalizeCountryNameForMatch(referenceName)
-  if (!countryKey || !referenceKey) return false
-  if (countryKey === referenceKey || countryKey.includes(referenceKey) || referenceKey.includes(countryKey)) return true
-  const referenceAliases = countryNameAliases[referenceKey] || []
-  return referenceAliases
-    .map(normalizeCountryNameForMatch)
-    .some((alias) => alias && (countryKey === alias || countryKey.includes(alias) || alias.includes(countryKey)))
-}
-
-const fillReferenceCountryCost = (countries: GeneratedReport['countries'], costBreakdown?: GeneratedReport['plan']['costBreakdown']) => {
-  const referenceCountry = costBreakdown?.summary.referenceCountry
-  const referenceCost = costBreakdown?.summary.referenceCost?.trim()
-  if (!referenceCountry || !referenceCost || !parseUsdRange(referenceCost)) return countries
-
-  return countries.map((country) => (
-    countryNamesMatch(country.name, referenceCountry) && !parseUsdRange(country.fee)
-      ? { ...country, fee: referenceCost }
-      : country
-  ))
-}
-
-const normalizeReportCosts = (report: GeneratedReport): GeneratedReport => {
-  const detailedChinaTotal = report.plan.costBreakdown?.summary.chinaTotal?.trim()
-  if (detailedChinaTotal) {
-    return {
-      ...report,
-      countries: fillReferenceCountryCost(
-        report.countries.map((country) => (
-          country.recommended || country.name.includes('中国')
-            ? { ...country, fee: detailedChinaTotal }
-            : country
-        )),
-        report.plan.costBreakdown,
-      ),
-      plan: {
-        ...report.plan,
-        totalCost: detailedChinaTotal,
-      },
-    }
+// The comparison is medical-only. Never copy the patient's home quote into a
+// destination, or use a recommendation flag as a country identifier.
+export function normalizeReportCosts(report: GeneratedReport): GeneratedReport {
+  const costs = report.plan.costBreakdown
+  const totalCost = costs?.summary.chinaTotal || getBreakdownTotalCost(report.plan.breakdown) || report.plan.totalCost
+  const key = (fee: string) => {
+    const range = parseMoneyPair(fee).usd
+    return range ? [Math.round(range.min), Math.round(range.max)].join('/') : ''
   }
-
-  const totalCost = getBreakdownTotalCost(report.plan.breakdown)
-  if (!totalCost) {
-    return {
-      ...report,
-      countries: fillReferenceCountryCost(report.countries, report.plan.costBreakdown),
-    }
+  const frequencies = new Map<string, number>()
+  for (const row of report.countries) {
+    const amount = key(row.fee)
+    if (!isMainland(row.name) && amount) frequencies.set(amount, (frequencies.get(amount) || 0) + 1)
   }
-
-  return {
-    ...report,
-    countries: fillReferenceCountryCost(
-      report.countries.map((country) => (
-        country.recommended || country.name.includes('中国')
-          ? { ...country, fee: totalCost }
-          : country
-      )),
-      report.plan.costBreakdown,
-    ),
-    plan: {
-      ...report.plan,
-      totalCost,
-    },
-  }
+  const duplicate = (fee: string) => (frequencies.get(key(fee)) || 0) > 1
+  const countries = report.countries.map(row => {
+    if (isMainland(row.name)) return { ...row, fee: costs?.coreMedical.subtotal || row.fee }
+    return duplicate(row.fee) ? { ...row, fee: '待核实', feeReview: true } : row
+  })
+  // Independently generated summary and comparison must agree on both country and price.
+  const confirmed = costs && countries.some(row => !isMainland(row.name) &&
+    row.name.trim() === costs.summary.referenceCountry.trim() &&
+    key(row.fee) && key(row.fee) === key(costs.summary.referenceCost))
+  const costBreakdown = costs && key(costs.summary.referenceCost) && !confirmed
+    ? { ...costs, summary: { ...costs.summary, referenceCost: '待核实', savingsPercent: 0, savingsText: '待核实' } }
+    : costs
+  return { ...report, countries, plan: { ...report.plan, totalCost, costBreakdown } }
 }
 
 const getFreeMetastasisSites = (context: ReportContext) => unique(
@@ -697,7 +622,7 @@ const harmonizeCountryFees = (report: GeneratedReport, diseaseKey: string): Gene
   return {
     ...report,
     countries: report.countries.map((country) => {
-      if (country.recommended || country.name.includes('中国')) return country
+      if (isMainland(country.name)) return country
       const fee = dentalComparableRegionFees[country.name]
       return fee ? { ...country, fee } : country
     }),
@@ -1838,6 +1763,7 @@ const compactRuleReportForPrompt = (report: GeneratedReport) => ({
 })
 
 const freeAssessmentOutputRules = [
+  'countries 每个国家独立核对。fee 只含同一疗程的医疗费，禁止复用本国、美国或其他国家价格，禁止为了区分而虚构差价。缺资料写待核实。wait 分开描述资料受理、首诊和开始治疗的排期条件，不用疗程代替等待时间。prognosis 说明本病例评估预后需要核对的因素，不给疗效承诺或无来源的率值。',
   '结果页的摘要使用 treatment 与 plan.duration；treatment 优先用一段话给出当前可行方向、关键条件和最大不确定性。',
   'plan.direction 必须返回为一个字符串，描述至少四个有前置条件的行动，并写成不少于24个汉字的连贯文字。plan.timeline 是独立的可选数组，按实际顺序返回适用阶段，每项写 title 和 description，有依据时再写 time。无依据的周次、手术和预约时间不得编造。',
   'plan.preparation 是可选数组，按优先顺序给出可用资料或需要由医生确认的检查；每项写 title 与 description，解释为什么需要。不得把额外检查写成已开立的医嘱。',
@@ -1914,7 +1840,7 @@ const buildPatchPrompt = (
         outputSchema: {
           disease: '必填，简短方向名称，不超过16个汉字',
           treatment: '必填，建议120-260字，回应用户主诉、当前限制、下一步医学判断并保持医学审慎',
-          countries: '必填，沿用 baselineRuleReport.countries 的国家/地区和 flag，可重写 fee/wait/tech/service/visa/follow/recommended',
+          countries: '必填，沿用 baselineRuleReport.countries 的国家/地区和 flag，可重写 fee/wait/prognosis/tech/service/visa/follow/recommended',
           advantages: '必填，3-5项，每项 {label,value}，体现中国方案价值、资料限制和下一步判断',
           concerns: '必填，4-7项，每项 {concern,solution}，覆盖资料不足、急症排除、费用波动、治疗连续性等',
           hospitals: [
@@ -2042,7 +1968,7 @@ const buildCorePatchPrompt = (
         outputSchema: {
           disease: '必填，当前病例就医方向，短句，不写待医生确认',
           treatment: '必填，120-260字，回应主诉、诊疗方向、资料限制和下一步医学判断',
-          countries: '必填，2-4项；沿用 countriesShape 的国家/地区和 flag，可重写 fee/wait/tech/service/visa/follow/recommended',
+          countries: '必填，2-4项；沿用 countriesShape 的国家/地区和 flag，可重写 fee/wait/prognosis/tech/service/visa/follow/recommended',
           advantages: '必填，3-5项，每项 {label,value}，体现中国方案价值和当前病例适配点',
           concerns: '必填，4-7项，每项 {concern,solution}，包含资料补充、急症排除、费用波动和治疗连续性',
           hospitals: '必填，非牙科3项；牙科1项。每项包含 city/name/reason/department/matchScore/internationalPatients/waitTime/preparation/detailItems；detailItems至少4项；不编造医生姓名、确切号源或疗效。',
@@ -2592,7 +2518,8 @@ const buildSupplementalPatchPrompt = (
     `路径：${ruleReport.plan.direction}`,
     `周期：${ruleReport.plan.duration}`,
     `已有费用摘要：${ruleReport.plan.breakdown.map((item) => `${item.item}${item.cost}`).join('；')}`,
-    `国家对比：${ruleReport.countries.map((country) => `${country.name}${country.fee}`).join('；')}`,
+    `比较地区：${ruleReport.countries.map(country => country.name).join('；')}`,
+    diseaseKey === 'nasopharyngeal_cancer' ? '鼻咽癌应区分初治与复发、分期和治疗目的。分开列明检查、放疗疗程、药物周期与依据。互斥的方案不得叠加，未确定的自选升级和补救治疗不得计入常规预算。' : '',
     treatmentExecutionHints.length ? `需要模型重点估算的治疗执行费用关键词：${treatmentExecutionHints.join('；')}。这些关键词来自用户文本/病种参考，是否适用仍由你结合病例判断。` : '',
     therapyHints.length ? `前沿疗法候选关键词：${therapyHints.join('；')}。这些关键词来自用户文本/病种参考，是否适用仍由你结合病例判断。` : '',
     diseaseKey === 'dental' ? `牙科限制：只围绕${dentalPartner.name}和牙科主诉表达，不要写肿瘤治疗、肿瘤MDT或肿瘤药物。` : '',
@@ -3682,18 +3609,17 @@ const normalizeCountries = (
       flag: pickStringValue(record, ['flag', 'emoji', 'icon', '国旗']) || reference.flag,
       name: name || reference.name,
       fee: compactCostText(pickUnknown(record, ['fee', 'cost', 'price', 'medicalCost', '费用', '价格'])) || softLlmMissing('费用对比'),
-      wait: pickStringValue(record, ['wait', 'waitTime', 'waitingTime', '等待时间', '排期']) || softLlmMissing('等待时间'),
+      prognosis: pickStringValue(record, ['prognosis', '预后', '预后数据'])?.replace(/^.*(?:%|％|治愈率|生存率|保证治愈).*$/s, '') || undefined,
+      wait: pickStringValue(record, ['wait', 'waitTime', 'waitingTime', 'efficiency', '诊疗效率', '等待时间', '排期']) || softLlmMissing('等待时间'),
       tech: pickStringValue(record, ['tech', 'technology', 'medicalCapability', 'advantage', '医疗能力', '技术']) || softLlmMissing('医疗能力说明'),
       service: pickStringValue(record, ['service', 'support', 'internationalService', '服务']) || softLlmMissing('服务说明'),
       visa: pickStringValue(record, ['visa', 'travel', '签证', '出行']) || softLlmMissing('签证与出行说明'),
       follow: pickStringValue(record, ['follow', 'followUp', 'follow_up', '随访']) || softLlmMissing('随访说明'),
-      recommended: typeof recommendedValue === 'boolean'
-        ? recommendedValue
-        : reference.recommended,
+      recommended: isMainland(name || reference.name) && recommendedValue !== false,
     })
   })
 
-  const hasChina = normalized.some((country) => country.recommended || country.name.includes('中国'))
+  const hasChina = normalized.some((country) => isMainland(country.name))
   const completed = hasChina ? normalized : [unavailable[0], ...normalized]
   return completed.length ? completed : unavailable
 }
@@ -5021,7 +4947,7 @@ const ensureFreeReportCompleteness = (report: GeneratedReport, context: ReportCo
   const requiredChecks: Array<[boolean, string]> = [
     [report.generatedBy === 'llm', 'report was not generated by medical LLM'],
     [report.countries.length >= 2, 'country comparison is incomplete'],
-    [report.countries.some((country) => country.recommended || country.name.includes('中国')), 'China recommendation is missing'],
+    [report.countries.some((country) => isMainland(country.name)), 'China recommendation is missing'],
     [context.diseaseKey === 'dental' || isUnavailableFreeSection(report.hospitals) ? report.hospitals.length >= 1 : report.hospitals.length >= 3, 'hospital recommendations are incomplete'],
     [report.advantages.length >= 3, 'advantage analysis is incomplete'],
     [report.concerns.length >= 4, 'risk and concern analysis is incomplete'],
@@ -5312,6 +5238,15 @@ export const generateReport = async (
   const profile = matchProfile({ chiefComplaint: input.basicInfo.chiefComplaint, careNeed: input.basicInfo.careNeed, careNeedOther: input.basicInfo.careNeedOther, summaries: input.parsedFiles.map(f => f.summary) }, medicalFacts,
     [input.basicInfo.fullName, input.basicInfo.phone, input.basicInfo.email, input.basicInfo.dateOfBirth])
   return withExpertKnowledge('free', submissionNo, match.key, profile, async () => {
+  if (!context.personalization.urgentRisk && !context.personalization.mismatch && !input.parsedFiles.length &&
+      !input.uploadedFiles.length && !['other','dental','premium_checkup'].includes(match.key)) {
+    try {
+      const result = await trackGenerationPhase('aning', options, () => generateAning(input, submissionNo, match.disease.label))
+      if (isLlmReportAlignedWithStructuredFacts(result,context)) return sanitizeReportText(result)
+    } catch (error) {
+      console.warn('Template generation fallback', sanitizeGenerationError(error).slice(0,160))
+    }
+  }
   const ruleReport = buildRuleReport(context)
   try {
     const llmReport = await generateLlmFreeReport(context, ruleReport, options)
