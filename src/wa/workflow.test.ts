@@ -1,0 +1,196 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID, randomBytes } from 'node:crypto'
+import pg from 'pg'
+test('isolated WhatsApp workflow', async (t) => {
+  const url = process.env.WA_TEST_DATABASE_URL
+  if (!url || !['localhost', '127.0.0.1'].includes(new URL(url).hostname))
+    throw Error('Set WA_TEST_DATABASE_URL to a local test DB')
+  const ns = 'qa_' + randomBytes(10).toString('hex')
+  const root = new pg.Client({ connectionString: url })
+  await root.connect()
+  await root.query('create schema ' + ns)
+  const testUrl = new URL(url)
+  testUrl.searchParams.set('options', '-c search_path=' + ns)
+  process.env.WA_DATABASE_URL = testUrl.href
+  delete process.env.WA_SMTP_URL
+  const { setup, pool, deliver } = await import('./storage.js')
+  const { appFor, account } = await import('./app.js')
+  const origin = 'http://127.0.0.1:3096',
+    app = await appFor(origin)
+  t.after(async () => {
+    await app.close()
+    await pool.end()
+    await root.query('drop schema ' + ns + ' cascade')
+    await root.end()
+  })
+  await setup()
+  const password = randomUUID()
+  await account('qa', password)
+  const prefix = '/admin/whatsapp/'
+  const auth = { origin, 'x-wa-admin': '1', cookie: '' }
+  const get = (path: string) => app.inject({ url: prefix + 'api/' + path, headers: auth })
+  const post = (path: string, payload: object) =>
+    app.inject({ method: 'POST', url: prefix + path, headers: auth, payload })
+  assert.equal((await get('stats')).statusCode, 401)
+  assert.equal(
+    (await app.inject({ method: 'POST', url: prefix + 'login', payload: { login: 'qa', password } }))
+      .statusCode,
+    403,
+  )
+  const l = await post('login', { login: 'qa', password })
+  assert.equal(l.statusCode, 200)
+  auth.cookie = 'wa_session=' + l.cookies[0].value
+  const state = async () => (await get('state')).json()
+  process.env.WA_MAIL_KEY = randomBytes(32).toString('hex')
+  const { seal, unseal } = await import('./smtp.js')
+  const sender = {
+    host: 'smtp.example.invalid',
+    port: 465 as const,
+    from: 'ops@example.org',
+    user: 'admin',
+    password: randomUUID(),
+  }
+  const block = seal(sender)
+  assert.equal(unseal(block.config, block.secret), sender.password)
+  assert.throws(() => unseal({ ...block.config, host: 'other.example.org' }, block.secret))
+  assert.equal((await post('api/sender', sender)).statusCode, 404)
+  await pool.query('insert into wa_sender values(1,$1,$2)', [block.config, block.secret])
+  const shown = await state()
+  assert.equal(shown.smtp, true)
+  assert.equal(shown.sender, undefined)
+  assert(!JSON.stringify(shown).includes(sender.from))
+  assert(!JSON.stringify(shown).includes(sender.password))
+  await pool.query('delete from wa_sender')
+  const cfg = (await state()).settings
+  const save = async (fault?: string) => {
+    const response = await post('api/save', { settings: cfg, revision: (await state()).revision, fault })
+    assert.equal(response.statusCode, 200, response.body)
+    Object.assign(cfg, (await state()).settings)
+  }
+  const go = (cookie = '', path = '', ua = 'Mozilla/5.0') =>
+    app.inject({ url: '/go/wa' + path, headers: { cookie, 'user-agent': ua } })
+  assert.equal((await go('', '', 'facebookexternalhit')).statusCode, 204)
+  assert.equal((await app.inject({ method: 'HEAD', url: '/go/wa' })).statusCode, 204)
+  assert.equal((await app.inject({ url: '/go/wa', headers: { 'sec-purpose': 'prefetch' } })).statusCode, 204)
+  const [a, b, c, d] = ['A', 'B', 'C', 'D'].map((name, i) => ({
+    ...cfg.numbers[0],
+    name,
+    id: randomUUID(),
+    phone: '1202555010' + i,
+    weight: i ? 1 : 2,
+    status: i === 3 ? 'backup' : 'active',
+  }))
+  cfg.numbers = [a, b, c, d]
+  cfg.emails = ['a@example.com', 'b@example.com']
+  cfg.auto = true
+  await save()
+  const first = await go('', '?src=landing&entry=hero&utm_source=meta&age=secret&text=secret')
+  assert.equal(first.statusCode, 302)
+  assert.match(String(first.headers['cache-control']), /no-store/)
+  const dest = new URL(first.headers.location!)
+  assert.equal(dest.pathname, '/' + a.phone)
+  assert.match(dest.searchParams.get('text')!, /3,680.*\nSource: HY1.*channel=meta/)
+  assert(!dest.href.includes('secret'))
+  const id = 'hy_wa=' + first.cookies[0].value
+  const path = async (cookie = '') => new URL((await go(cookie)).headers.location!).pathname.slice(1)
+  assert.deepEqual(await Promise.all(Array.from({ length: 15 }, () => path(id))), Array(15).fill(a.phone))
+  assert.deepEqual([await path(), await path(), await path()], [b.phone, c.phone, a.phone])
+  await pool.query("update wa_binding set last_click=now()-interval '4 seconds'")
+  assert.equal(await path(id), a.phone)
+  assert.equal((await get('stats')).json().summary.reused, 1)
+  cfg.mode = 'weighted'
+  await save()
+  const batch = await Promise.all(Array.from({ length: 40 }, () => path()))
+  assert.deepEqual(
+    [a, b, c].map((n) => batch.filter((x) => x === n.phone).length),
+    [20, 10, 10],
+  )
+  cfg.mode = 'fixed'
+  cfg.fixed = b.id
+  await save()
+  assert.equal(await path(id), a.phone)
+  await pool.query(
+    "update wa_binding set last_click=now()-interval '4 seconds',expires=now()-interval '1 second'",
+  )
+  assert.equal(await path(id), b.phone)
+  cfg.numbers[1].status = 'paused'
+  await save(b.id)
+  assert.equal(await path(id), d.phone)
+  cfg.numbers[3].status = 'restricted'
+  cfg.numbers[0].status = 'backup'
+  await save(d.id)
+  const stop = await go(id)
+  assert.equal(stop.statusCode, 503)
+  assert(!stop.headers.location)
+  assert.equal((await state()).alerts.length, 1)
+  const mails: string[] = []
+  await deliver(async (to, text) => {
+    assert.match(text, /暂停相关广告/)
+    mails.push(to)
+  })
+  assert.deepEqual(mails.sort(), cfg.emails)
+  assert.equal((await state()).alerts[0].sent, 2)
+  const stats = (await get('stats?src=landing&utm_source=meta')).json()
+  assert.equal(stats.summary.clicks, 1)
+  assert.equal(stats.summary.inquiries, '未接入')
+  assert.equal(stats.details[0].entry, 'hero')
+  const csv = (await get('export?src=landing&utm_source=meta')).body
+  assert(csv.includes('未接入') && !csv.includes('secret'))
+  assert.equal((await get('stats?period=yesterday')).json().summary.clicks, 0)
+  assert.equal((await get('stats?period=30')).json().summary.failed, 1)
+  assert.equal((await get('stats?period=7')).json().summary.clicks, 47)
+  assert.equal((await post('api/save', { settings: cfg, revision: 1 })).statusCode, 409)
+  assert((await get('audit')).json().length >= 5)
+  // Recovery, activation order, and reassignment to a different phone under one account.
+  cfg.mode = 'round'
+  cfg.fixed = null
+  cfg.numbers = []
+  await save()
+  assert.equal((await go()).statusCode, 503)
+  cfg.numbers = [{ ...a, status: 'paused' }, b, c]
+  await save()
+  assert.equal(await path(), b.phone)
+  cfg.numbers.find((n: any) => n.id === a.id).status = 'active'
+  await save()
+  assert.deepEqual([await path(), await path(), await path()], [c.phone, a.phone, b.phone])
+  const before = (await state()).lines.find((n: any) => n.phone === b.phone).total
+  const newPhone = '12025550199'
+  cfg.numbers.find((n: any) => n.id === b.id).phone = newPhone
+  await save()
+  assert.equal(
+    (await state()).lines.find((n: any) => n.phone === newPhone),
+    undefined,
+  )
+  assert.equal((await state()).lines.find((n: any) => n.phone === b.phone).total, before)
+  cfg.mode = 'fixed'
+  cfg.fixed = b.id
+  await save()
+  assert.equal(await path(), newPhone)
+  cfg.numbers.find((n: any) => n.id === b.id).name = 'Renamed'
+  await save()
+  assert.equal(await path(), newPhone)
+  const renamed = (await get('stats?phone=' + newPhone)).json()
+  assert.equal(renamed.totals.length, 1)
+  assert.equal(renamed.totals[0].clicks, 2)
+  assert.equal(renamed.totals[0].name, 'Renamed')
+  await pool.query(
+    "update wa_event set at=(date_trunc('day',now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai') - interval '12 hours' where id=(select min(id) from wa_event)",
+  )
+  for (const period of ['today', 'yesterday', '7', '30']) {
+    const r = (await get('stats?period=' + period)).json()
+    const exported = (await get('export?period=' + period)).body.split('\r\n')
+    const cells = exported[1]
+      .split(',')
+      .slice(8, 14)
+      .map((x) => x.slice(1, -1))
+    assert.deepEqual(
+      cells,
+      ['clicks', 'fresh', 'reused', 'visitors', 'failed', 'inquiries'].map((key) => String(r.summary[key])),
+    )
+    assert.equal(exported.length - 2 - r.totals.length - r.groups.length, r.summary.clicks + r.summary.failed)
+  }
+  await post('api/logout', {})
+  assert.equal((await post('api/save', { settings: cfg, revision: 1 })).statusCode, 401)
+  assert.equal((await get('state')).statusCode, 401)
+})

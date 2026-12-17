@@ -25,7 +25,10 @@
     "reports:stats": "tsx src/cli/reportGenerationStats.ts",
     "submissions:list": "tsx src/cli/submissions.ts list",
     "submissions:get": "tsx src/cli/submissions.ts get",
-    "submissions:export": "tsx src/cli/submissions.ts export"
+    "submissions:export": "tsx src/cli/submissions.ts export",
+    "wa:dev": "tsx src/wa/main.ts",
+    "wa:build": "tsc -p tsconfig.json && mkdir -p dist/wa/ui && cp src/wa/ui/* dist/wa/ui/",
+    "wa:test": "tsx --test src/wa/*.test.ts"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.2",
@@ -37,6 +40,7 @@
     "fastify": "^5.2.1",
     "jsonrepair": "^3.14.0",
     "mammoth": "^1.12.0",
+    "nodemailer": "^10.6.7",
     "pdf-parse": "^2.4.5",
     "pg": "^8.13.1",
     "sharp": "^0.35.5",
@@ -45,6 +49,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.11.10",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>WhatsApp 接待管理 · Univadoc</title>
+    <link rel="stylesheet" href="/admin/whatsapp/admin.css" />
+    <script defer src="/admin/whatsapp/admin.js"></script>
+  </head>
+  <body>
+    <form id="login" hidden>
+      <div class="brand">Univadoc<span>+</span></div>
+      <h1>WhatsApp 接待管理</h1>
+      <label>管理员账号<input required name="login" autocomplete="username" /></label>
+      <label>密码<input required type="password" name="password" autocomplete="current-password" /></label
+      ><button>登录</button>
+    </form>
+    <div id="shell" hidden>
+      <header>
+        <div class="brand">Univadoc<span>+</span></div>
+        <b>WhatsApp 接待管理</b><span id="actor"></span><button id="logout" class="light">退出</button>
+      </header>
+      <main>
+        <nav>
+          <button data-tab="lines">接待号码</button><button data-tab="stats">数据统计</button
+          ><button data-tab="alerts">异常通知</button><button data-tab="audit">操作日志</button>
+        </nav>
+        <div id="warning"></div>
+        <section id="lines">
+          <div class="bar">
+            <h1>接待号码</h1>
+            <button id="add">＋ 添加号码</button>
+          </div>
+          <form id="rules" class="card row">
+            <label
+              >分配模式<select name="mode">
+                <option value="round">顺序轮询</option>
+                <option value="weighted">权重轮询</option>
+                <option value="fixed">固定号码</option>
+              </select></label
+            >
+            <label>固定接待<select name="fixed"></select></label>
+            <label>回访绑定（天）<input name="days" type="number" min="1" max="36500" required /></label
+            ><label><input name="forever" type="checkbox" />永久绑定</label>
+            <label><input name="auto" type="checkbox" />技术故障自动补位</label><button>保存规则</button>
+          </form>
+          <div class="card" id="numbers"></div>
+          <p>
+            按列表顺序分配。仅在明确标记技术故障时，才可由已验证的备用号码补位。平台限制请停用并申请复审。
+          </p>
+        </section>
+        <section id="stats" hidden>
+          <div class="bar">
+            <h1>数据统计</h1>
+            <a id="export">导出 CSV</a>
+          </div>
+          <form id="filters" class="row card">
+            <label
+              >北京时间<select name="period">
+                <option value="today">今日</option>
+                <option value="yesterday">昨日</option>
+                <option value="7">近 7 天</option>
+                <option value="30">近 30 天</option>
+              </select></label
+            ><label
+              >入口<select name="src">
+                <option value="">全部入口</option>
+                <option value="direct">广告直链</option>
+                <option value="landing">种植牙落地页</option>
+                <option value="site">其他站内页面</option>
+              </select></label
+            ><label>接待号码<select name="phone"></select></label>
+            <label>广告来源<input name="utm_source" /></label><label>媒介<input name="utm_medium" /></label
+            ><label>广告活动<input name="utm_campaign" /></label><button>查询</button>
+          </form>
+          <div id="metrics"></div>
+          <h2>按号码汇总</h2>
+          <div class="card" id="totals"></div>
+          <h2>来源与按钮</h2>
+          <div class="card" id="groups"></div>
+          <h2>点击明细</h2>
+          <div id="details" class="card"></div>
+        </section>
+        <section id="alerts" hidden>
+          <h1>异常通知</h1>
+          <form id="mail" class="card">
+            <label
+              >通知邮箱（每行一个）<textarea rows="5" name="emails" placeholder="ops@example.com"></textarea>
+            </label>
+            <p id="smtp"></p>
+            <button>保存收件人</button>
+          </form>
+          <h2>最近告警</h2>
+          <div id="history" class="card"></div>
+        </section>
+        <section id="audit" hidden>
+          <h1>操作日志</h1>
+          <div class="card" id="logs"></div>
+        </section>
+      </main>
+    </div>
+    <dialog>
+      <form id="edit">
+        <div class="bar">
+          <h2>接待号码</h2>
+          <button type="button" class="light" id="cancel">取消</button>
+        </div>
+        <label>名称<input name="label" required maxlength="60" /></label
+        ><label>国际号码（含国家区号）<input name="phone" inputmode="tel" required /></label>
+        <div class="row">
+          <label
+            >状态<select name="status">
+              <option value="active">启用</option>
+              <option value="backup">备用</option>
+              <option value="paused">暂停</option>
+              <option value="restricted">平台限制</option>
+            </select></label
+          ><label>权重<input name="weight" type="number" required min="1" max="1000" /></label>
+        </div>
+        <label
+          >预填消息<textarea
+            name="message"
+            rows="3"
+            maxlength="800"
+            placeholder="留空使用页面默认文案，请勿填写患者信息"
+          ></textarea>
+        </label>
+        <label>备注<input name="note" maxlength="500" /></label
+        ><label><input type="checkbox" name="confirmed" />已验证客户与客服双方均能收发消息</label>
+        <button>保存号码</button>
+      </form>
+    </dialog>
+    <div id="notice" hidden role="status"></div>
+  </body>
+</html>
