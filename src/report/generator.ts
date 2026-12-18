@@ -1,3 +1,4 @@
+import { finishReport, outputLanguage } from './reportLocale.js'
 import {generateAning} from './aning.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 import { jsonrepair } from 'jsonrepair'
@@ -1262,7 +1263,7 @@ const estimateScore = (disease: typeof defaultDisease, input: ReportSubmissionIn
   let score = disease.score
   if (input.selectedRegions.includes('north_america') || input.selectedRegions.includes('europe')) score += 2
   if (getSubmittedComplaint(input).length > 80) score += 2
-  if (input.basicInfo.visitPurpose === 'other') score -= 8
+
   return Math.max(60, Math.min(92, score))
 }
 
@@ -1368,7 +1369,7 @@ const buildFreeLayoutSections = (report: GeneratedReport, context: ReportContext
           title: '费用节省与预算定位',
           metrics: [
             { label: '中国预估总费用', value: report.plan.totalCost, detail: report.plan.duration, tone: 'highlight' },
-            { label: '可行性评分', value: `${report.score}/100`, detail: report.disease },
+            { label: '可行性评分', value: report.score ? `${report.score}/100` : '—', detail: report.disease },
             { label: '主要诉求', value: report.need.slice(0, 48), detail: report.need.length > 48 ? report.need.slice(48, 120) : undefined },
           ],
         },
@@ -1443,7 +1444,7 @@ const buildFreeLayoutSections = (report: GeneratedReport, context: ReportContext
           title: '预算、风险和决策窗口',
           metrics: [
             { label: '中国预估总费用', value: report.plan.totalCost, detail: report.plan.duration, tone: 'highlight' },
-            { label: '可行性评分', value: `${report.score}/100`, detail: report.score >= 80 ? '具备较高预审价值' : '需先补充资料或重新分诊', tone: report.score >= 80 ? 'highlight' : 'warning' },
+            { label: '可行性评分', value: report.score ? `${report.score}/100` : '—', detail: report.score >= 80 ? '具备较高预审价值' : '需先补充资料或重新分诊', tone: report.score >= 80 ? 'highlight' : 'warning' },
             { label: '匹配方向', value: report.disease, detail: report.treatment.slice(0, 120) },
           ],
         },
@@ -1554,7 +1555,8 @@ const withFreeLayoutSections = (report: GeneratedReport, context: ReportContext)
 const buildRuleReport = (context: ReportContext): GeneratedReport => {
   const { disease, diseaseKey, input, personalization, selectedRegionItems, submissionNo, dateLabel } = context
   const countries = [chinaCountry(disease, personalization), ...selectedRegionItems.map((item) => personalizeRegionItem(item, context))]
-  const score = estimateScore(disease, input, personalization)
+  // Zero is the existing unavailable-score sentinel. Never score Other from region or text length.
+  const score = diseaseKey === 'other' ? 0 : estimateScore(disease, input, personalization)
   const selectedNames = selectedRegionItems.map((item) => item.name).join('、') || '所选目的地'
   const firstDecision = personalization.decisionPoints[0] || '明确下一步诊疗方向'
   const firstMaterial = personalization.requiredMaterials.slice(0, 3).join('、')
@@ -1571,7 +1573,7 @@ const buildRuleReport = (context: ReportContext): GeneratedReport => {
     ? (personalization.mismatchReason || '所选科室与症状描述不完全一致，建议先重新分诊')
     : personalization.weakMatch
       ? `用户选择了“${personalization.requestedDepartment}”，但主诉中缺少典型相关信息；需结合${firstMaterial || '检查资料'}确认是否适合该科室。`
-      : `${disease.label}方向匹配度约${score}/100，但需结合${firstMaterial || '补充资料'}确认`
+      : !score ? '需补充资料后评估' : `${disease.label}方向匹配度约${score}/100，但需结合${firstMaterial || '补充资料'}确认`
   const metastaticBreastEnhancement = !personalization.mismatch && isMetastaticBreastFreeCase(context)
     ? buildMetastaticBreastFreeEnhancement(context)
     : null
@@ -1765,7 +1767,7 @@ const compactRuleReportForPrompt = (report: GeneratedReport) => ({
 const freeAssessmentOutputRules = [
   'countries 每个国家独立核对。fee 只含同一疗程的医疗费，禁止复用本国、美国或其他国家价格，禁止为了区分而虚构差价。缺资料写待核实。wait 分开描述资料受理、首诊和开始治疗的排期条件，不用疗程代替等待时间。prognosis 说明本病例评估预后需要核对的因素，不给疗效承诺或无来源的率值。',
   '结果页的摘要使用 treatment 与 plan.duration；treatment 优先用一段话给出当前可行方向、关键条件和最大不确定性。',
-  'plan.direction 必须返回为一个字符串，描述至少四个有前置条件的行动，并写成不少于24个汉字的连贯文字。plan.timeline 是独立的可选数组，按实际顺序返回适用阶段，每项写 title 和 description，有依据时再写 time。无依据的周次、手术和预约时间不得编造。',
+  'plan.direction 必须返回为一个字符串，描述至少四个有前置条件的行动，并写成不少于24个字符的连贯文字。plan.timeline 是独立的可选数组，按实际顺序返回适用阶段，每项写 title 和 description，有依据时再写 time。无依据的周次、手术和预约时间不得编造。',
   'plan.preparation 是可选数组，按优先顺序给出可用资料或需要由医生确认的检查；每项写 title 与 description，解释为什么需要。不得把额外检查写成已开立的医嘱。',
   '医院、排名、等待时间、病例量、费用、疗效或生存率仅能用输入提供的证据。证据不足用待预审或暂无数据，不生成出处、真人审核状态、审阅人字段或个人预后数字。',
   '费用应给可解释范围，区分医疗、生活和配套服务；没有可比地区、治疗范围和计价依据时不可输出节省比例。套餐价格与权益按给定档位保持一致。',
@@ -1785,6 +1787,7 @@ const buildPatchPrompt = (
       role: 'system',
       content: [
         '/no_think',
+        outputLanguage(input.locale),
         '你是寰宇云医简易预审报告的医学内容生成助手。',
         ...freeAssessmentOutputRules,
         '请根据用户全部输入和页面展示字段需求，直接返回简易报告结构化 JSON 数据。',
@@ -1838,7 +1841,7 @@ const buildPatchPrompt = (
           'paymentAndInsurance',
         ],
         outputSchema: {
-          disease: '必填，简短方向名称，不超过16个汉字',
+          disease: '必填，简短方向名称，使用简明的报告语言，不超过80个字符',
           treatment: '必填，建议120-260字，回应用户主诉、当前限制、下一步医学判断并保持医学审慎',
           countries: '必填，沿用 baselineRuleReport.countries 的国家/地区和 flag，可重写 fee/wait/prognosis/tech/service/visa/follow/recommended',
           advantages: '必填，3-5项，每项 {label,value}，体现中国方案价值、资料限制和下一步判断',
@@ -1938,6 +1941,7 @@ const buildCorePatchPrompt = (
       role: 'system',
       content: [
         '/no_think',
+        outputLanguage(input.locale),
         '你是寰宇云医简易预审报告的核心内容修复助手。',
         ...freeAssessmentOutputRules,
         '只根据用户输入和页面字段需求返回一个严格 JSON 对象，不输出 Markdown，不解释。',
@@ -2046,6 +2050,7 @@ const buildHospitalDetailsPrompt = (
       role: 'system',
       content: [
         '/no_think',
+        outputLanguage(input.locale),
         '你是寰宇云医简易报告的推荐医院详情生成助手。',
         '你只补充推荐医院 Top3 的结构化详情，不输出完整报告，不输出 Markdown。',
         '所有信息必须基于用户基础信息、病种方向、主诉、地区偏好、给定知识摘要和通用医院专科能力做审慎判断。',
@@ -2310,6 +2315,7 @@ const buildCostBreakdownPrompt = (
       role: 'system',
       content: [
         '/no_think',
+        outputLanguage(input.locale),
         '你是寰宇云医简易预审报告的跨境医疗费用拆分助手。',
         '不要推理，不要解释，直接输出严格 JSON。',
         '只输出一个 JSON 对象，顶层字段必须是 costBreakdown。',
@@ -2453,6 +2459,7 @@ const buildAdvancedCarePrompt = (
       role: 'system',
       content: [
         '/no_think',
+        outputLanguage(input.locale),
         '你是寰宇云医简易预审报告的前沿疗法、新药和药品费用分析助手。',
         '不要推理，不要解释，直接输出严格 JSON。',
         '只输出一个 JSON 对象，顶层字段必须是 advancedCare。',
@@ -2530,6 +2537,7 @@ const buildSupplementalPatchPrompt = (
       role: 'system',
       content: [
         '/no_think',
+        outputLanguage(input.locale),
         '你是寰宇云医简易预审报告的费用、服务包、前沿疗法合并生成助手。',
         '你只生成当前病例的 supplemental JSON，不输出 Markdown，不解释。',
         '所有费用、服务包权益、前沿疗法、药品费用对比、新药治愈判断都必须由你根据当前用户信息生成。',
@@ -4774,7 +4782,7 @@ const mergeLlmPatch = (
   const patchedReport = generatedReportSchema.parse({
     ...ruleReport,
     disease: typeof patch.disease === 'string' && patch.disease.trim()
-      ? patch.disease.trim().slice(0, 24)
+      ? patch.disease.trim().slice(0, context.input.locale === 'zh' ? 24 : 160)
       : unavailableFreeSection('disease', context),
     treatment: typeof patch.treatment === 'string' && patch.treatment.trim()
       ? patch.treatment.trim()
@@ -5237,9 +5245,10 @@ export const generateReport = async (
   }
   const profile = matchProfile({ chiefComplaint: input.basicInfo.chiefComplaint, careNeed: input.basicInfo.careNeed, careNeedOther: input.basicInfo.careNeedOther, summaries: input.parsedFiles.map(f => f.summary) }, medicalFacts,
     [input.basicInfo.fullName, input.basicInfo.phone, input.basicInfo.email, input.basicInfo.dateOfBirth])
-  return withExpertKnowledge('free', submissionNo, match.key, profile, async () => {
+  const generated = await withExpertKnowledge('free', submissionNo, match.key, profile, async () => {
   if (!context.personalization.urgentRisk && !context.personalization.mismatch && !input.parsedFiles.length &&
-      !input.uploadedFiles.length && !['other','dental','premium_checkup'].includes(match.key)) {
+      !input.uploadedFiles.length && !['dental','premium_checkup'].includes(match.key) &&
+      (match.key !== 'other' || !!input.basicInfo.chiefComplaint.trim())) {
     try {
       const result = await trackGenerationPhase('aning', options, () => generateAning(input, submissionNo, match.disease.label))
       if (isLlmReportAlignedWithStructuredFacts(result,context)) return sanitizeReportText(result)
@@ -5256,4 +5265,5 @@ export const generateReport = async (
     return sanitizeReportText(withFreeLayoutSections(buildUnavailableFreeReport(context, ruleReport), context))
   }
   })
+  return finishReport(generated, input.locale)
 }

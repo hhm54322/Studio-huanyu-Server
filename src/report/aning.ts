@@ -1,3 +1,4 @@
+import { outputLanguage } from './reportLocale.js'
 import {
   knowledgeFor,
   verifyClinical,
@@ -159,7 +160,7 @@ function sections(input: ReportSubmissionInput, disease: string) {
                 : key === 'world'
                   ? '只比较同口径完整方案。不得将单项收费当作完整医疗费，缺少合理估计则填null，interpretation不重复金额。'
                   : '') +
-              correction,
+              correction + outputLanguage(input.locale),
           },
           {
             role: 'user',
