@@ -48,7 +48,7 @@ export async function appFor(origin: string) {
   app.get('/go/wa', async (req, reply) => {
     if (
       req.method !== 'GET' ||
-      /bot|crawler|spider|preview|facebookexternalhit|meta-external|WhatsApp|slurp|headless|unfurl|skypeuri/i.test(
+      /bot|crawler|spider|preview|facebookexternalhit|meta-external|WhatsApp|slurp|headless|unfurl|skypeuri|^(?:curl|wget|httpie|python-requests|go-http-client|uptimerobot|pingdom)\//i.test(
         req.headers['user-agent'] || '',
       ) ||
       /prefetch|prerender|preview/i.test(
@@ -61,7 +61,29 @@ export async function appFor(origin: string) {
       )
     )
       return reply.code(204).send()
-    const raw = cookie(req, 'hy_wa') || cookie(req, 'hy_wa_seed')
+    // A CDN can turn HEAD into GET on the origin leg. Never use a persistent
+    // visitor cookie alone as evidence of a new click.
+    const seed = cookie(req, 'hy_wa_seed')
+    const query = req.query as Record<string, unknown>
+    const activated = req.headers['sec-fetch-user'] === '?1' || /^[a-f0-9]{64}$/.test(seed)
+    if (!activated && query.wa_continue !== '1') {
+      // Legacy browsers and in-app ad links may omit Fetch Metadata. Only a
+      // rendered navigation follows the refresh, even with JS/cookies disabled.
+      const params = new URLSearchParams({ wa_continue: '1' })
+      for (const key of [
+        'src', 'page', 'entry', 'lang', 'channel', 'landing', 'contact_path',
+        'utm_source', 'utm_medium', 'utm_campaign',
+      ]) {
+        const value = query[key]
+        if (typeof value === 'string') params.set(key, value)
+      }
+      const next = '/go/wa?' + params.toString().replaceAll('&', '&amp;')
+      return reply
+        .header('Referrer-Policy', 'no-referrer')
+        .type('text/html; charset=utf-8')
+        .send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=${next}"><title>WhatsApp</title><a href="${next}">WhatsApp</a>`)
+    }
+    const raw = cookie(req, 'hy_wa') || seed
     const id = /^[a-f0-9]{64}$/.test(raw) ? raw : random()
     const dest = await tx((db) => allocate(db, digest(id), req.query as Record<string, unknown>))
     reply.header(

@@ -69,7 +69,7 @@ test('isolated WhatsApp workflow', async (t) => {
     Object.assign(cfg, (await state()).settings)
   }
   const go = (cookie = '', path = '', ua = 'Mozilla/5.0') =>
-    app.inject({ url: '/go/wa' + path, headers: { cookie, 'user-agent': ua } })
+    app.inject({ url: '/go/wa' + path, headers: { cookie, 'user-agent': ua, 'sec-fetch-user': '?1' } })
   assert.equal((await go('', '', 'facebookexternalhit')).statusCode, 204)
   assert.equal((await app.inject({ method: 'HEAD', url: '/go/wa' })).statusCode, 204)
   assert.equal((await app.inject({ url: '/go/wa', headers: { 'sec-purpose': 'prefetch' } })).statusCode, 204)
@@ -85,7 +85,20 @@ test('isolated WhatsApp workflow', async (t) => {
   cfg.emails = ['a@example.com', 'b@example.com']
   cfg.auto = true
   await save()
-  const first = await go('', '?src=landing&entry=hero&utm_source=meta&age=secret&text=secret')
+  const link = '/go/wa?src=landing&entry=hero&utm_source=meta&age=secret&text=secret'
+  const preview = await app.inject({ url: link, headers: { 'user-agent': 'Mozilla/5.0', cookie: 'hy_wa=' + 'a'.repeat(64) } })
+  assert.equal(preview.statusCode, 200)
+  assert.match(preview.body, /http-equiv="refresh"/)
+  assert.doesNotMatch(preview.body, /secret|wa\.me/)
+  assert.equal(preview.cookies.length, 0)
+  assert.equal(preview.headers.location, undefined)
+  for (const ua of ['curl/8.1', 'Wget/1.0', 'facebookexternalhit']) {
+    assert.equal((await go('', '?wa_continue=1', ua)).statusCode, 204)
+  }
+  assert.equal((await get('stats')).json().summary.clicks, 0)
+  assert.equal((await pool.query('select count(*) from wa_binding')).rows[0].count, '0')
+  const next = preview.body.match(/href="([^"]+)"/)![1].replaceAll('&amp;', '&')
+  const first = await app.inject({ url: next, headers: { 'user-agent': 'Mozilla/5.0' } })
   assert.equal(first.statusCode, 302)
   assert.match(String(first.headers['cache-control']), /no-store/)
   const dest = new URL(first.headers.location!)
@@ -93,6 +106,9 @@ test('isolated WhatsApp workflow', async (t) => {
   assert.match(dest.searchParams.get('text')!, /3,680.*\nSource: HY1.*channel=meta/)
   assert(!dest.href.includes('secret'))
   const id = 'hy_wa=' + first.cookies[0].value
+  const seeded = await app.inject({ url: link, headers: { cookie: 'hy_wa_seed=' + first.cookies[0].value } })
+  assert.equal(seeded.statusCode, 302)
+  assert.equal(seeded.headers.location, first.headers.location)
   const path = async (cookie = '') => new URL((await go(cookie)).headers.location!).pathname.slice(1)
   assert.deepEqual(await Promise.all(Array.from({ length: 15 }, () => path(id))), Array(15).fill(a.phone))
   assert.deepEqual([await path(), await path(), await path()], [b.phone, c.phone, a.phone])
