@@ -1,81 +1,179 @@
-import { createHash } from 'node:crypto'
-import {
-  sources,
-  sourceIds,
-  readTariffs,
-  type SourceId,
-  type Evidence,
-} from './catalog.js'
+import { eligible, serviceGroups, type Group } from './departmentFees.js'
+import { resolvePackage } from './directory.js'
+import { SourceStore, schedule, dataDir, refreshInterval } from './refresh.js'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { lookupReferences, qdDocument } from './references.js'
+import { annualExpiry, visible, hip, knee, spine, cart, dental, radiation } from './projects.js'
+import { lookupVolumes, centreIds } from './centres.js'
+import { publicDocument } from './publicDocument.js'
+import { sources, sourceIds, readTariffs, type SourceId, type Evidence } from './catalog.js'
 type RecordRow = Evidence['records'][number]
-const cache = new Map<
-  SourceId,
-  { until: number; value: Promise<RecordRow | null> }
->()
+const store = new SourceStore<RecordRow>()
+export function valid(
+  id: SourceId,
+  today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10),
+  validThrough?: string,
+) {
+  return (
+    sources[id].date <= today &&
+    !(['cd', 'yy'].includes(id) && today >= '2030-08-01') &&
+    (!validThrough || today <= validThrough)
+  )
+}
+export function complete(id: SourceId, row: RecordRow) {
+  const s = sources[id]
+  const expected =
+    'required' in s && s.required.length
+      ? s.required
+      : ['qst', 'osaka', 'fj'].includes(id)
+        ? ['carbon']
+        : ['sh', 'sz'].includes(id)
+          ? ['archPlacement', 'fixedReconstruction']
+          : ['imrt', 'proton']
+  return (
+    row.id === id &&
+    row.items.length === expected.length &&
+    expected.every((m) => row.items.some((i) => i.source === id && i.method === m))
+  )
+}
 export async function download(id: SourceId): Promise<RecordRow | null> {
   const s = sources[id]
-  const r = await fetch(s.url, {
-    headers: {
-      'User-Agent': 'Huanyu-Public-Tariff-Check/1.0',
-      Accept: id === 'bj' ? 'application/pdf' : 'text/html',
-    },
-    redirect: 'error',
-    signal: AbortSignal.timeout(12000),
-  })
-  if (!r.ok || !r.body) throw Error('Source unavailable')
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for await (const bytes of r.body as unknown as AsyncIterable<Uint8Array>) {
-    size += bytes.byteLength
-    if (size > 7000000) throw Error('Document too large')
-    chunks.push(bytes)
-  }
-  const body = Buffer.concat(chunks)
-  const digest = createHash('sha256').update(body).digest('hex')
-  let doc = ''
-  if (id === 'bj') {
-    const { PDFParse } = await import('pdf-parse')
-    const pdf = new PDFParse({ data: new Uint8Array(body) })
-    try {
-      doc = (await pdf.getText({ partial: [104, 106] })).text
-    } finally {
-      await pdf.destroy()
-    }
-  } else doc = new TextDecoder(id === 'yy' ? 'gb18030' : 'utf8').decode(body)
+  const pages =
+    id === 'ah'
+      ? [1, 3, 32, 35, 38]
+      : id === 'smc'
+        ? [1, 15]
+        : id === 'nice'
+          ? [1, 5]
+          : id === 'fj'
+            ? [1]
+            : id === 'bj'
+              ? [104, 106]
+              : id === 'sh'
+                ? [5, 6]
+                : undefined
+  const packageId = id === 'zjuHip' || id === 'zjuKnee' ? id : null
+  const listing = packageId ? await resolvePackage(packageId) : null
+  if (packageId && !listing) return null
+  const { doc, digest, checkedAt } =
+    listing ??
+    (id === 'qd'
+      ? await qdDocument(6663)
+      : await publicDocument(s.url, pages, id === 'yy' ? 'gb18030' : 'utf8'))
   const items = readTariffs(id, doc)
   if (!items.length) return null
+  const validThrough = ['zjuHip', 'zjuKnee'].includes(id) ? annualExpiry(visible(doc)) : undefined
+  if (!valid(id, undefined, validThrough)) return null
+  if (
+    listing &&
+    (listing.expiry !== validThrough ||
+      listing.amounts.some((value, i) => items[i]?.amount !== value))
+  )
+    return null
   return {
     id,
-    url: s.url,
+    url: listing?.url ?? s.url,
     issuer: s.name,
     scope: s.scope,
     date: s.date,
-    checkedAt: new Date().toISOString(),
+    validThrough,
+    checkedAt,
     digest,
     items,
   }
 }
-function cached(id: SourceId, refresh = false) {
-  const hit = cache.get(id)
-  if (!refresh && hit && hit.until > Date.now()) return hit.value
-  const entry = {
-    until: Date.now() + 6 * 3600000,
-    value: download(id).catch(() => null),
-  }
-  if (!hit || hit.until <= Date.now()) cache.set(id, entry)
-  entry.value.then((x) => {
-    if (!x) entry.until = Date.now() + 60000
-    if (cache.get(id) === entry || cache.get(id) === hit) cache.set(id, entry)
-  })
-  return entry.value
+function cached(id: SourceId, force = false) {
+  return store.get(
+    id,
+    async () => {
+      const row = valid(id) ? await download(id) : null
+      return row && complete(id, row) && plausible(row) ? row : null
+    },
+    force,
+    (r) => JSON.stringify([r.url, r.validThrough, r.items]),
+  )
 }
-export function selectSources(disease: string, japan: boolean): SourceId[] {
-  if (
-    !/鼻咽癌|肺癌|肝癌|乳腺癌|nasopharyngeal|breast_cancer|lung_cancer|liver_cancer/i.test(
-      disease,
+// Independent bounds relative to reviewed observations, never a substitute for extracted prices.
+const anchors: Partial<Record<SourceId, number[]>> = {
+  hje: [15700],
+  whAxi: [1200000],
+  shRelma: [1290000],
+  smc: [280451],
+  nice: [280451],
+  victoria: [7343],
+  toothi: [10995],
+  zjuHip: [39000, 64000],
+  zjuKnee: [36000, 61000],
+  nk: [3500, 4200, 3900],
+  qd: [1200000, 1290000],
+  fj: [49500, 16500, 198000],
+  summit: [21025, 19205, 57780],
+  oss: [12800, 39000],
+  ramsay: [17280, 17082],
+  spire: [16667],
+  sgHip: [47875],
+  sgKnee: [43138],
+  sgFusion: [78467],
+}
+export function plausible(row: RecordRow) {
+  const base = anchors[row.id]
+  if (!base) return true
+  const values = row.items.flatMap((i) =>
+    [i.amount, i.next, i.cap].filter((n): n is number => n !== undefined),
+  )
+  return (
+    values.length === base.length &&
+    values.every(
+      (v, i) =>
+        Math.abs(v / base[i] - 1) <=
+        (['whAxi', 'shRelma', 'smc', 'qd', 'nk', 'fj', 'nice'].includes(row.id) ? 0 : 0.15),
     )
   )
-    return []
-  return sourceIds.filter((id) => japan || !['qst', 'osaka'].includes(id))
+}
+export function selectSources(text: string, japan: boolean, regions: string[] = []): SourceId[] {
+  const joint = hip.test(text) || knee.test(text)
+  const back = spine.test(text)
+  const beam = radiation.test(text)
+  return sourceIds.filter((id) => {
+    const s = sources[id]
+    if ('region' in s && s.region && !regions.includes(s.region)) return false
+    if (Object.hasOwn(serviceGroups, id))
+      return serviceGroups[id as Group].some((method) => eligible(method, text))
+    switch (id) {
+      case 'toothi':
+      case 'sh':
+      case 'sz':
+      case 'hb':
+        return dental.test(text)
+      case 'qst':
+      case 'osaka':
+        return japan && beam
+      case 'zjuHip':
+      case 'sgHip':
+        return hip.test(text)
+      case 'zjuKnee':
+      case 'sgKnee':
+      case 'hje':
+        return knee.test(text)
+      case 'nk':
+        return joint || back
+      case 'victoria':
+      case 'oss':
+      case 'sgFusion':
+        return back
+      case 'summit':
+        return joint || back
+      case 'ramsay':
+        return joint
+      case 'whAxi':
+      case 'shRelma':
+      case 'smc':
+        return cart.test(text)
+      default:
+        return beam
+    }
+  })
 }
 export async function retrieve(
   ids: SourceId[],
@@ -88,19 +186,13 @@ export async function retrieve(
     flags: [],
   }
   if (!ids.length) return result
-  if (process.env.REPORT_PRICE_LOOKUP === 'false')
-    return { ...result, status: 'disabled' }
+  if (process.env.REPORT_PRICE_LOOKUP === 'false') return { ...result, status: 'disabled' }
   const rows = await Promise.all(
     ids.map(async (id) => {
-      const s = sources[id]
-      const today = new Date().toISOString().slice(0, 10)
-      if (
-        s.date > today ||
-        (['cd', 'yy'].includes(id) && today >= '2030-08-01')
-      )
-        return null
+      if (!valid(id)) return null
       try {
-        return await loader(id)
+        const row = await loader(id)
+        return valid(id, undefined, row?.validThrough) ? row : null
       } catch {
         return null
       }
@@ -108,8 +200,7 @@ export async function retrieve(
   )
   rows.forEach((row, i) => {
     if (row) result.records.push(row)
-    if (!row || row.items.length < (['qst', 'osaka'].includes(ids[i]) ? 1 : 2))
-      result.missing.push(ids[i])
+    if (!row || !complete(ids[i], row)) result.missing.push(ids[i])
   })
   result.status = !result.records.length
     ? 'unavailable'
@@ -119,22 +210,95 @@ export async function retrieve(
   return result
 }
 
+export async function refreshAll() {
+  if (process.env.REPORT_PRICE_LOOKUP === 'false')
+    return { fees: await retrieve(sourceIds), counts: [], refs: { references: [], flags: [] } }
+  // Expiry must be recorded even if no report requests this source.
+  await Promise.all(sourceIds.filter((id) => !valid(id)).map((id) => cached(id, true)))
+  const [fees, counts, refs] = await Promise.all([
+    retrieve(sourceIds, (id) => cached(id, true)),
+    lookupVolumes(true),
+    lookupReferences('', true),
+  ])
+  if (counts.length !== centreIds.length || fees.missing.length || refs.flags.length)
+    console.warn(
+      'Report refresh incomplete',
+      fees.missing,
+      refs.flags,
+      centreIds.filter((id) => !counts.some((c) => c.id === id)),
+    )
+  return { fees, counts, refs }
+}
 export function startPriceRefresh() {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return () => {}
-  let busy = false
-  const refresh = async () => {
-    if (busy) return
-    busy = true
-    try {
-      const result = await retrieve(sourceIds, (id) => cached(id, true))
-      if (result.missing.length)
-        console.warn('Price refresh incomplete', result.missing)
-    } finally {
-      busy = false
+  let stopped = false
+  let retry: NodeJS.Timeout | undefined
+  const processStartedAt = new Date().toISOString()
+  let lastStartedAt: string | undefined
+  const stop = schedule(async () => {
+    const startedAt = new Date().toISOString()
+    const previousStartedAt = lastStartedAt
+    lastStartedAt = startedAt
+    const { fees, counts, refs } = await refreshAll()
+    const missing = [
+      ...fees.missing,
+      ...refs.flags,
+      ...centreIds.filter((id) => !counts.some((c) => c.id === id)),
+    ]
+    const run = {
+      trigger: previousStartedAt ? 'interval' : 'startup',
+      processStartedAt,
+      pid: process.pid,
+      previousStartedAt,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      intervalMs: refreshInterval,
+      prices: fees.records.length,
+      volumes: counts.length,
+      references: refs.references.length,
+      missing,
     }
+    try {
+      await mkdir(dataDir(), { recursive: true, mode: 0o700 })
+      const file = join(dataDir(), 'scheduler.json')
+      const tmp = file + '.' + process.pid + '.tmp'
+      await writeFile(tmp, JSON.stringify(run), { mode: 0o600 })
+      await rename(tmp, file)
+      console.info(
+        'Report scheduler completed',
+        run.prices,
+        run.volumes,
+        run.references,
+        'missing',
+        missing.length,
+      )
+    } catch {
+      console.error('Report scheduler audit failed')
+    }
+    if (
+      stopped ||
+      (!fees.missing.length && counts.length === centreIds.length && !refs.flags.length)
+    )
+      return
+    // Recheck after transient public-site outages even if nobody requests a report.
+    // Successful sources are still cached. Never replace a failed region with another.
+    retry = setTimeout(
+      () => {
+        if (stopped) return
+        const remaining = fees.missing.filter((id) => valid(id))
+        void Promise.all([
+          retrieve(remaining, (id) => cached(id, true)),
+          counts.length === centreIds.length ? [] : lookupVolumes(true),
+          refs.flags.length ? lookupReferences('', true) : [],
+        ]).catch(() => console.warn('Report source retry failed'))
+      },
+      5 * 60 * 1000,
+    )
+    retry.unref()
+  })
+  return () => {
+    stopped = true
+    stop()
+    if (retry) clearTimeout(retry)
   }
-  void refresh()
-  const timer = setInterval(() => void refresh(), 5 * 60 * 60 * 1000)
-  timer.unref()
-  return () => clearInterval(timer)
 }

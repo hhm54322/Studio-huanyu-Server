@@ -1,3 +1,5 @@
+import { researchIndex, saveResearch } from '../partners/research.js'
+import { directory, saveEntry } from '../partners/directory.js'
 import { randomBytes } from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z, ZodError } from 'zod'
@@ -36,6 +38,28 @@ export async function registerExpertReviewRoutes(parent:FastifyInstance) {
   })
   app.get('/session',async req=>{const s=await getSession(req);return {success:true,user:{id:s.id,username:s.username,displayName:s.displayName,role:s.role,testAccount:s.testAccount},csrf:s.csrf,knowledgePolicy:knowledgePolicy()}})
   app.delete('/session',async(req,reply)=>{const s=await getSession(req);requireCsrf(req,s);await pool.query('DELETE FROM expert_sessions WHERE token_hash=$1',[s.tokenHash]);await audit(s.id,'logout');reply.header('Set-Cookie',cookieValue('',0));return {success:true}})
+  app.get('/partners/research', async req => {
+    const session = await getSession(req)
+    requireRole(session, ['admin'])
+    return researchIndex(pool)
+  })
+  app.post('/partners/research', async req => {
+    const session = await getSession(req)
+    requireRole(session, ['admin'])
+    requireCsrf(req, session)
+    return transaction(db => saveResearch(db, session.id, req.body))
+  })
+  app.get('/partners', async req => {
+    const session = await getSession(req)
+    requireRole(session, ['admin'])
+    return directory(pool)
+  })
+  app.post('/partners', async req => {
+    const session = await getSession(req)
+    requireRole(session, ['admin'])
+    requireCsrf(req, session)
+    return transaction(db => saveEntry(db, session.id, req.body))
+  })
   app.get('/cases',async req=>{const s=await getSession(req);requireRole(s,['expert','admin','data_curator']);const q=z.object({page:z.coerce.number().int().min(1).max(10000).default(1),search:z.string().max(80).default('')}).parse(req.query);return {success:true,...await listCases(s.id,q.page,q.search)}})
   app.get('/cases/:mode/:id',async req=>{
    const s=await getSession(req);requireRole(s,['expert','admin','data_curator']);const {mode,id}=params(req)

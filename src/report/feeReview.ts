@@ -9,10 +9,7 @@ const groups = ['medical', 'extras', 'living'] as const
 export function flaggedFees(b: Estimate, prices: Evidence) {
   return groups.flatMap((group) =>
     b[group].flatMap((row, index) => {
-      const refs =
-        group === 'medical'
-          ? checkLine(row, b.imrtSessions ?? undefined, prices)
-          : []
+      const refs = group === 'medical' ? checkLine(row, b.imrtSessions ?? undefined, prices) : []
       const wide = row.cny && row.cny[1] > row.cny[0] * 2.5
       if (!wide && !refs.some((x) => x.above || x.below)) return []
       return [
@@ -37,11 +34,7 @@ const correction = z
   })
   .strict()
 const reply = z.object({ changes: z.array(correction).max(20) }).strict()
-export function amend(
-  b: Estimate,
-  targets: ReturnType<typeof flaggedFees>,
-  response: unknown,
-) {
+export function amend(b: Estimate, targets: ReturnType<typeof flaggedFees>, response: unknown) {
   const parsed = reply.safeParse(response)
   if (!parsed.success) return b
   const out = structuredClone(b)
@@ -56,8 +49,7 @@ export function amend(
     )
       continue
     const row = out[match.group][match.index]
-    if (row.item !== match.item || match.refs.length || change.cny[0] === 0)
-      continue
+    if (row.item !== match.item || match.refs.length || change.cny[0] === 0) continue
     // Reject unsupported moves to a wholly different range or a forced point estimate.
     if (
       change.cny[0] >= change.cny[1] ||
@@ -70,12 +62,7 @@ export function amend(
   }
   return estimate.parse(out)
 }
-export async function reviewFees(
-  b: Estimate,
-  prices: Evidence,
-  locale: string,
-  deadline: number,
-) {
+export async function reviewFees(b: Estimate, prices: Evidence, locale: string, deadline: number) {
   const targets = flaggedFees(b, prices)
   const ms = Math.min(5000, deadline - Date.now())
   if (!targets.length || ms < 1200) return b
@@ -119,11 +106,12 @@ export function mergeRepair(
   original: Record<string, unknown>,
   keys: string[],
   patch: unknown,
+  allowed: object = estimate.shape,
 ) {
   const out = { ...original }
   if (patch && typeof patch === 'object' && !Array.isArray(patch)) {
     for (const key of keys)
-      if (Object.hasOwn(estimate.shape, key) && Object.hasOwn(patch, key))
+      if (Object.hasOwn(allowed, key) && Object.hasOwn(patch, key))
         out[key] = (patch as Record<string, unknown>)[key]
   }
   return out

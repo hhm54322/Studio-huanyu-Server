@@ -1,3 +1,4 @@
+import { partnerMatches, prioritize, matchesShortlist } from '../partners/match.js'
 import type { ProfessionalReportSubmissionInput } from '../validators/professionalReportSubmission.js'
 import { jsonrepair } from 'jsonrepair'
 import { withExpertKnowledge } from '../expert/knowledge.js'
@@ -31,6 +32,7 @@ import { professionalReportSchema, type ProfessionalReport } from './professiona
 import { sanitizeReportText } from './textSanitizer.js'
 
 type ProfessionalContext = {
+  partnerShortlist?: boolean
   submissionNo: string
   dateLabel: string
   input: ProfessionalReportSubmissionInput
@@ -2680,6 +2682,7 @@ const buildPrompt = (context: ProfessionalContext, ruleReport: ProfessionalRepor
 
 type ProfessionalReportPatch = Partial<Record<keyof ProfessionalReport, unknown>>
 type ProfessionalGenerationOptions = {
+  onPartners?: (matches:Awaited<ReturnType<typeof partnerMatches>>) => void
   onPhaseDuration?: (phase: string, durationMs: number) => void
 }
 
@@ -2876,6 +2879,7 @@ const buildPlanningPatchPrompt = (context: ProfessionalContext, ruleReport: Prof
             treatment: disease.treatment,
           },
           candidateHospitals,
+          hospitalConstraint: context.partnerShortlist ? '仅使用 candidateHospitals，逐一按原名和城市返回，保留顺序，不得增删或翻译机构名；不根据合作关系提高疗效或匹配分。' : undefined,
           selectedRegions,
           dataCompleteness,
           missingMaterials,
@@ -4102,6 +4106,8 @@ const getProfessionalHospitalRecommendationsFailure = (value: unknown, context?:
   if (context?.diseaseKey === 'dental') {
     if (!parsed.data.some((item) => item.hospital.includes('鼎植'))) return '牙科报告缺少指定牙科机构。'
     if (parsed.data.some((item) => !item.hospital.includes('鼎植'))) return '牙科报告不能推荐其他口腔医院。'
+  } else if (context?.partnerShortlist) {
+    if (!matchesShortlist(context.disease.hospitals,parsed.data)) return '医院及城市须与候选名单逐项对应。'
   } else if (parsed.data.length < 3) {
     return '医院推荐少于3家。'
   }
@@ -4312,6 +4318,7 @@ const looksLikeUnavailableRecoverySection = (
 
   if (field === 'hospitalRecommendations') {
     const parsed = professionalReportSchema.shape.hospitalRecommendations.safeParse(value)
+    if (context?.partnerShortlist) return !!getProfessionalHospitalRecommendationsFailure(value,context)
     if (parsed.success && parsed.data.length >= (context?.diseaseKey === 'dental' ? 1 : 3)) {
       if (
         !parsed.data.every((item) => item.matchScore === 0) &&
@@ -4459,6 +4466,7 @@ const buildProfessionalSectionRecoveryPrompt = (
             hospitals: disease.hospitals,
           },
           candidateHospitals,
+          hospitalConstraint: context.partnerShortlist ? '仅使用 candidateHospitals，逐一按原名和城市返回，保留顺序，不得增删或翻译机构名；不根据合作关系提高疗效或匹配分。' : undefined,
           selectedRegions,
           dataCompleteness,
           missingMaterials,
@@ -5084,7 +5092,7 @@ const ensureProfessionalReportCompleteness = (report: ProfessionalReport, contex
     [report.costBreakdown.services.items.length >= 2, 'service cost category is incomplete'],
     [report.costBreakdown.living.items.length >= 2, 'living cost category is incomplete'],
     [report.countryComparison.length >= 2, 'country comparison is incomplete'],
-    [context.diseaseKey === 'dental' || isUnavailableProfessionalSection(report.hospitalRecommendations) ? report.hospitalRecommendations.length >= 1 : report.hospitalRecommendations.length >= 3, 'hospital recommendations are incomplete'],
+    [!getProfessionalHospitalRecommendationsFailure(report.hospitalRecommendations,context), 'hospital recommendations are incomplete'],
     [report.itinerary.length >= 3, 'itinerary is incomplete'],
     [report.servicePlan.length >= 3, 'service plan is incomplete'],
     [report.paymentAndInsurance.length >= 3, 'payment and insurance section is incomplete'],
@@ -5276,6 +5284,16 @@ export const generateProfessionalReport = async (
   options?: ProfessionalGenerationOptions,
 ): Promise<ProfessionalReport> => {
   const context = buildContext(input, submissionNo)
+  const matched = await partnerMatches(context.disease.label,
+    [input.medical.diagnosis,input.medical.chiefComplaint,input.medical.careNeedOther].join(' '),
+    context.diseaseKey === 'dental' || context.redFlags.length>0)
+  options?.onPartners?.(matched)
+  if (matched.length) {
+    // Never mutate global disease catalogues or pass private expert identities to the model.
+    const candidates = prioritize(matched,context.disease.hospitals.map(h=>({...h,service:h.reason})))
+    context.partnerShortlist = true
+    context.disease = {...context.disease,hospitals:candidates.map(({name,city,service})=>({name,city,reason:service}))}
+  }
   const profile = matchProfile({ ...input.medical, summaries: input.parsedFiles.map(f => f.summary) }, context.medicalFacts,
     [input.patient.fullName, input.patient.phone, input.patient.email, input.patient.dateOfBirth])
   return withExpertKnowledge('professional', submissionNo, context.diseaseKey, profile, async () => {
@@ -5286,6 +5304,13 @@ export const generateProfessionalReport = async (
   for (let attempt = 1; attempt <= generationAttempts; attempt += 1) {
     try {
       const llmReport = await generateLlmProfessionalReport(context, ruleReport, options)
+      if (matched.length) {
+        const failure=getProfessionalHospitalRecommendationsFailure(llmReport.hospitalRecommendations,context)
+        if (failure) throw new Error(failure)
+        const order = new Map(context.disease.hospitals.map((h,i)=>[h.name,i]))
+        llmReport.hospitalRecommendations.sort((a,b)=>(order.get(a.hospital.trim())??99)-(order.get(b.hospital.trim())??99))
+      }
+      if (llmReport.generatedBy === 'llm') ensureProfessionalReportCompleteness(llmReport, context)
       return sanitizeReportText(withProfessionalTabs(llmReport, context))
     } catch (error) {
       lastError = error

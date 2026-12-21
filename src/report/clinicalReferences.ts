@@ -1,3 +1,7 @@
+import { teamEvidence } from './pricing/teamEvidence.js'
+import { dentalPartner } from './dentalKnowledge.js'
+import { evidencedProviders } from './pricing/providers.js'
+import { volumes } from './pricing/centres.js'
 import type { z } from 'zod'
 import type { aningSchema } from './aningSchema.js'
 type Report = z.infer<typeof aningSchema>
@@ -8,32 +12,28 @@ const catalog = new Map([
     '鼻咽癌',
     {
       url: nci + 'head-and-neck/hp/adult/nasopharyngeal-treatment-pdq',
-      summary:
-        '病理活检用于明确诊断。MRI、血浆EBV DNA等用于进一步评估，不能据单一指标推定分期。',
+      summary: '病理活检用于明确诊断。MRI、血浆EBV DNA等用于进一步评估，不能据单一指标推定分期。',
     },
   ],
   [
     '乳腺癌',
     {
       url: nci + 'breast/treatment',
-      summary:
-        '评估前需区分病理类型和分期，不能在缺少资料时预设分型或治疗路径。',
+      summary: '评估前需区分病理类型和分期，不能在缺少资料时预设分型或治疗路径。',
     },
   ],
   [
     '肺癌',
     {
       url: nci + 'lung',
-      summary:
-        '需先区分小细胞与非小细胞类型，不能在病理未明时将其中一种当成患者事实。',
+      summary: '需先区分小细胞与非小细胞类型，不能在病理未明时将其中一种当成患者事实。',
     },
   ],
   [
     '肝癌',
     {
       url: nci + 'liver/hp/adult-liver-treatment-pdq',
-      summary:
-        '肝细胞癌的评估需结合肿瘤范围和基础肝功能，不能直接套用于肝转移或其他类型。',
+      summary: '肝细胞癌的评估需结合肿瘤范围和基础肝功能，不能直接套用于肝转移或其他类型。',
     },
   ],
 ])
@@ -67,45 +67,73 @@ export function knowledgeFor(disease: string) {
         : undefined,
   }
 }
-export function verifyClinical(
-  report: Report,
-  disease: string,
-  locale: string,
-) {
+export function verifyClinical(report: Report, disease: string, locale: string) {
   const { budget: b, world: w, team: t } = report
   const ref = catalog.get(disease),
     zh = locale === 'zh'
   if (ref)
     b.reminders.push(
-      (zh
-        ? '医学资料核对（2026-12-15）· ' + ref.summary
-        : 'Clinical reference (2026-12-15)') +
+      (zh ? '医学资料核对（2026-12-15）· ' + ref.summary : 'Clinical reference (2026-12-15)') +
         ' · NCI · ' +
         ref.url,
     )
   const check = zh ? '请由接诊医院核实' : 'Confirm with the receiving hospital'
+  const reviewed = report.pricing ? evidencedProviders(report.pricing) : []
+  const checkedVolumes = report.pricing?.volumes ?? []
+  if (report.pricing) report.pricing.volumes = []
   for (const h of t.hospitals) {
-    if (
-      !h.volume ||
-      /\d|居首|领先|排名|最多|接诊量高|病例资源丰富/.test(h.volume)
-    )
-      h.volume = zh ? '未核实年度病例数' : check
+    if (h.contacts)
+      h.contacts = h.contacts.filter((c) => !/(?:https?:|www\.|@|\d[\s().+\d-]{5,}\d)/i.test(c))
     h.wait = zh ? '提交完整资料后向院方确认首诊与开治日期' : check
-    if (!h.fee) h.fee = check
+    // A reviewed service price is not a signed offer from this institution.
+    h.fee = zh ? '向院方索取分项报价' : 'Request an itemised hospital quote'
+    h.feeLabel = zh ? '费用确认' : 'Price confirmation'
+    h.volumeLabel = zh ? '年接诊量' : 'Annual volume'
+    h.volume = zh ? '暂无可核实的公开数值' : 'No verified public figure'
+    for (const record of checkedVolumes) {
+      const source = volumes[record.id]
+      if (
+        h.name !== source.name ||
+        h.city.replace(/市$/, '') !== source.city ||
+        !source.specialty.test([disease, b.standard, h.tech].join(' '))
+      )
+        continue
+      h.volumeLabel = source.scope
+      h.volume = source.format(record.count.toLocaleString('en-US'))
+      report.pricing?.volumes?.push(record)
+      b.reminders.push(
+        [
+          h.name,
+          h.volumeLabel,
+          h.volume,
+          '资料核对 ' + record.checkedAt.slice(0, 10),
+          source.url,
+        ].join(' · '),
+      )
+      break
+    }
     const verified =
-      zh && disease === '鼻咽癌' && centres.find((x) => x.name === h.name)
+      zh &&
+      (disease === '鼻咽癌' ? centres : reviewed).find(
+        (x) => x.name === h.name && x.city === h.city.replace(/市$/, ''),
+      )
     if (verified) {
       h.city = verified.city
-      h.profile = verified.service + ' · 院方资料 ' + verified.url
+      h.profile = verified.service
+
       h.international = '请先确认外籍自费接诊、翻译与材料要求。'
       h.mdt = '向医院确认会诊所需科室、资料和预约流程。'
-    } else if (zh)
-      h.profile = '候选机构，科室与接诊条件需向院方核实。' + h.profile
+    } else if (zh && h.name === dentalPartner.name && h.city === dentalPartner.city) {
+      h.profile =
+        '合作机构资料 · ' +
+        dentalPartner.department +
+        '。请按所选植体数量、修复材料和附加治疗分别核价。'
+    } else if (zh) h.profile = '候选机构，科室与接诊条件需向院方核实。' + h.profile
+    if (report.pricing) teamEvidence(h, report.pricing, zh)
   }
   if (zh) {
     w.warning =
-      '各地费用和等待时间为规划估算，未取得医院正式报价或排期。评分仅供方案比较。' +
-      w.warning
+      '各地费用和等待时间为规划估算，未取得医院正式报价或排期。评分仅供方案比较。' + w.warning
     t.duration = '含出发准备与回国随访的规划时间 · ' + t.duration
     if (!t.optional) t.optional = '既往诊疗记录或外院检查原件（如有）'
   }
@@ -114,12 +142,9 @@ export function verifyClinical(
       r.days = null
       r.scores[2] = null
     }
-    if (zh)
-      r.wait = (r.days ? '规划参考，非院方排期。' : '排期待确认。') + r.wait
+    if (zh) r.wait = (r.days ? '规划参考，非院方排期。' : '排期待确认。') + r.wait
     if (/[%％]|治愈率|生存率|保证治愈/.test(r.outcome))
-      r.outcome = zh
-        ? '需结合病理、分期和随访口径评估，无法据此判断个人预后。'
-        : check
+      r.outcome = zh ? '需结合病理、分期和随访口径评估，无法据此判断个人预后。' : check
   }
 }
 
@@ -143,20 +168,16 @@ export function sharedScope(disease: string, complaint: string) {
   return (
     general +
     (example
-      ? '以下仅供预算举例，不得推断患者符合该条件或建议治疗，各地同一栏沿用相同服务范围。' +
-        example
+      ? '以下仅供预算举例，不得推断患者符合该条件或建议治疗，各地同一栏沿用相同服务范围。' + example
       : '')
   )
 }
 
 // Guard explicit assertions about this patient's stage; do not convert hypothetical examples into diagnoses.
 export function protectNarrative(text: string, complaint: string) {
-  const stages =
-    /(?:[ⅠⅡⅢⅣ一二三四1-4]|I{1,3}|IV)[ABC]?期|[早中晚]期|T[0-4]N[0-3]M[01]/gi
+  const stages = /(?:[ⅠⅡⅢⅣ一二三四1-4]|I{1,3}|IV)[ABC]?期|[早中晚]期|T[0-4]N[0-3]M[01]/gi
   const stated = new Set(
-    complaint
-      .replace(/(?:排除|非|不是|未证实|疑似|待排)[^，。；]*/g, '')
-      .match(stages) ?? [],
+    complaint.replace(/(?:排除|非|不是|未证实|疑似|待排)[^，。；]*/g, '').match(stages) ?? [],
   )
   return text
     .split(/(?<=[。！？])/)
@@ -183,35 +204,69 @@ export function protectNarrative(text: string, complaint: string) {
 
 export function qualifyComparisons(report: Report, locale: string) {
   const { budget: b, world: w } = report
-  if (locale !== 'zh') return
-  if (!w.warning.includes('美元换算'))
-    w.warning += ' 美元换算只供预算参考，非实时汇率。'
+  const detail = locale==='zh'
+    ? '缺少统一评价依据，技术和疗效不评分。研究样本、医院病例和全国治疗量不可混用。'
+    : 'Technology and outcomes lack a shared scoring basis. Study samples, hospital caseloads and national totals are distinct.'
+  w.warning = detail + ' ' + w.warning
+  w.interpretation = w.interpretation.map(line =>
+    /(?:技术|疗效|生存率|治愈率).{0,12}(?:领先|标杆|第一|最高|最好|优于|高于)|(?:技术|疗效).{0,6}\d+(?:\.\d+)?分|(?:best|superior|highest|leading).{0,15}(?:outcomes?|efficacy|technology)/i.test(line) ? detail : line)
+  // A model scenario and a unit tariff never establish a comparable pair of
+  // current international quotes. Keep the estimates visible without ranking.
   if (
-    /普通部\s*(?:[、和与或／/]|及)\s*(?:国际|特需|VIP)/i.test(b.standardNote)
+    report.pricing &&
+    (report.pricing.records.length ||
+      report.pricing.missing.length ||
+      report.pricing.references?.length)
   ) {
-    const caution =
-      '费用描述涉及不同收费渠道，未取得同一渠道报价，请分别向普通部和国际门诊询价。'
-    if (!b.standardNote.includes(caution))
-      b.standardNote = caution + b.standardNote
+    for (const row of w.routes) row.scores[0] = null
+    if (!report.pricing.flags.includes('no_matched_episode_quotes'))
+      report.pricing.flags.push('no_matched_episode_quotes')
+    w.warning =
+      (locale === 'zh'
+        ? '缺少同一术式、支付渠道和服务范围的全程报价，费用不参与评分。'
+        : 'Cost is unscored without comparable full-course quotes for the same procedure, payer and services. ') +
+      w.warning
+  }
+  const fx = locale==='zh' && !w.warning.includes('美元换算') ? ' 美元换算只供预算参考，非实时汇率。' : ''
+  if (w.warning.length + fx.length > 1200) {
+    const clipped = w.warning.slice(0,1199-fx.length)
+    const boundary = Math.max(clipped.lastIndexOf('。'),clipped.lastIndexOf('. '))
+    w.warning = boundary >= 0 ? clipped.slice(0,boundary+1) : clipped.replace(/[\uD800-\uDBFF]$/, '') + '…'
+  }
+  w.warning += fx
+  if (locale !== 'zh') return
+  if (/普通部\s*(?:[、和与或／/]|及)\s*(?:国际|特需|VIP)/i.test(b.standardNote)) {
+    const caution = '费用描述涉及不同收费渠道，未取得同一渠道报价，请分别向普通部和国际门诊询价。'
+    if (!b.standardNote.includes(caution)) b.standardNote = caution + b.standardNote
     for (const row of w.routes.slice(0, 2)) row.scores[0] = null
   }
   const scope = (s: string) =>
-    /重离子|碳离子|质子/.test(s)
-      ? 'particle'
-      : /立体定向|SBRT|SABR/i.test(s)
-        ? 'stereotactic'
-        : /IMRT|调强/i.test(s)
-          ? 'imrt'
-          : /手术|切除|重建/.test(s)
-            ? 'surgery'
-            : /仅.{0,7}评估/.test(s)
-              ? 'assessment'
-              : ''
+    /重离子|碳离子/.test(s) && /质子/.test(s)
+      ? 'particle options'
+      : /重离子|碳离子/.test(s)
+        ? 'carbon'
+        : /质子/.test(s)
+          ? 'proton'
+          : /椎间孔镜|椎间盘镜/.test(s) && !/融合/.test(s)
+            ? 'endoscopy'
+            : /脊柱融合|腰椎.{0,10}融合|椎间融合/.test(s)
+              ? 'fusion'
+              : /机器人/.test(s)
+                ? 'robotic'
+                : /髋|膝/.test(s) && /置换/.test(s)
+                  ? 'joint'
+                  : /立体定向|SBRT|SABR/i.test(s)
+                    ? 'stereotactic'
+                    : /IMRT|调强/i.test(s)
+                      ? 'imrt'
+                      : /手术|切除|重建/.test(s)
+                        ? 'surgery'
+                        : /仅.{0,7}评估/.test(s)
+                          ? 'assessment'
+                          : ''
   for (let i = 2; i < w.routes.length; i++) {
     const row = w.routes[i]
-    const home = scope(
-      i % 2 ? b.alternative + ' ' + b.alternativeNote : b.standard,
-    )
+    const home = scope(i % 2 ? b.alternative + ' ' + b.alternativeNote : b.standard)
     const away = scope(row.method)
     if (home && away && home !== away) {
       row.scores[0] = null

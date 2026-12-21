@@ -1,3 +1,5 @@
+import {registerOrders} from './partners/orders.js'
+import { startPartnerChecks } from './partners/verify.js'
 import {startPriceRefresh} from './report/pricing/retrieve.js'
 import cors from '@fastify/cors'
 import helmet from '@fastify/helmet'
@@ -22,6 +24,7 @@ const app = Fastify({
 
 await app.register(helmet)
 await app.register(cors, {
+  credentials: true,
   origin: config.corsOrigin.split(',').map((origin) => origin.trim()),
 })
 await app.register(multipart, {
@@ -33,6 +36,7 @@ await app.register(multipart, {
 
 app.get('/health', async () => ({ ok: true }))
 
+await registerOrders(app)
 await registerReportSubmissionRoutes(app)
 await registerProfessionalReportSubmissionRoutes(app)
 await registerPatientSubmissionRoutes(app)
@@ -40,6 +44,7 @@ await registerConsultationAdminRoutes(app)
 await registerExpertReviewRoutes(app)
 await registerContactAnalyticsRoutes(app)
 
+let stopPartnerChecks = () => {}
 let stopPriceRefresh=()=>{}
 let shuttingDown = false
 
@@ -47,6 +52,7 @@ const shutdown = async () => {
   if (shuttingDown) return
   shuttingDown = true
   app.log.info('Shutting down server...')
+  stopPartnerChecks()
   stopPriceRefresh()
   await app.close()
   await closePool()
@@ -59,3 +65,4 @@ process.on('SIGTERM', shutdown)
 await app.listen({ port: config.port, host: config.host })
 
 stopPriceRefresh=startPriceRefresh()
+stopPartnerChecks = startPartnerChecks()

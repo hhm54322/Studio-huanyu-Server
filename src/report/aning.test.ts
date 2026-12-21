@@ -68,7 +68,7 @@ test('reused overseas quotes are not scored; no unsupported prognosis or waiting
   for (const r of x.world.routes.slice(2)) {
     assert.equal(r.local, null)
     assert.equal(r.usd, null)
-    assert.deepEqual(r.scores, [null, 5, null, null, 8])
+    assert.deepEqual(r.scores, [null, null, null, null, 8])
   }
 })
 test('reject inverted ranges and retain unknown prices on partial responses', () => {

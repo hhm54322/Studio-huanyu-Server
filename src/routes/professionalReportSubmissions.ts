@@ -1,3 +1,8 @@
+import { localizeStrings } from '../report/reportLocale.js'
+import { claimOrder, beginGeneration, finishGeneration, releaseOrder, canReadProfessional, owner } from '../partners/orders.js'
+import { unlockedExperts } from '../partners/freeView.js'
+import type { PartnerMatch } from '../partners/match.js'
+import { ExpertError } from '../expert/schema.js'
 import { mkdir, stat } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
 import path from 'node:path'
@@ -174,14 +179,8 @@ const parseMultipartSubmission = async (request: FastifyRequest): Promise<Multip
   return {
     input: professionalReportSubmissionSchema.parse({
       ...rawPayload,
-      uploadedFiles: [
-        ...(Array.isArray(rawPayload.uploadedFiles) ? rawPayload.uploadedFiles : []),
-        ...uploadedFiles,
-      ],
-      parsedFiles: [
-        ...(Array.isArray(rawPayload.parsedFiles) ? rawPayload.parsedFiles : []),
-        ...parsedFiles,
-      ],
+      uploadedFiles,
+      parsedFiles,
     }),
     phaseDurationsMs,
     parsedFileMetrics,
@@ -190,17 +189,20 @@ const parseMultipartSubmission = async (request: FastifyRequest): Promise<Multip
 
 export const registerProfessionalReportSubmissionRoutes = async (app: FastifyInstance) => {
   app.post('/api/professional-report-submissions', async (request, reply) => {
+    reply.header('Cache-Control','private, no-store')
+    let claim: Awaited<ReturnType<typeof claimOrder>> | undefined
+    let completed = false
     let createdSubmissionNo = ''
     let logMeta: Partial<GenerationLogMeta> = {}
     const startedAt = Date.now()
     try {
+      claim = await claimOrder(request)
       const parseStartedAt = Date.now()
-      const multipartResult = request.isMultipart()
-        ? await parseMultipartSubmission(request)
-        : null
-      const input = multipartResult
-        ? multipartResult.input
-        : professionalReportSubmissionSchema.parse(request.body)
+      if (!request.isMultipart()) throw new ExpertError(400,'UPLOAD_REQUIRED','请上传病历资料。')
+      const multipartResult = await parseMultipartSubmission(request)
+      const input = multipartResult.input
+      if (!input.parsedFiles.some(f => ['parsed','partial'].includes(f.status) && f.text.trim()))
+        throw new ExpertError(422,'UNREADABLE_RECORDS','请上传清晰可读取的病历资料。')
       const parseRequestDurationMs = Date.now() - parseStartedAt
       const phaseDurationsMs: Record<string, number> = {
         requestParse: parseRequestDurationMs,
@@ -225,7 +227,7 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
         ip: request.ip,
       })
       createdSubmissionNo = created.submission_no
-      await updateProfessionalReportSubmissionResult(created.submission_no, 'generating', null)
+      await beginGeneration(claim,created.submission_no)
       phaseDurationsMs.dbCreate = Date.now() - dbCreateStartedAt
       await writeReportGenerationEvent({
         event: 'generation_started',
@@ -237,8 +239,10 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
 
       const generationStartedAt = Date.now()
       let report
+      let matches: PartnerMatch[] = []
       try {
         report = await generateProfessionalReport(input, created.submission_no, {
+          onPartners: selected => { matches = selected },
           onPhaseDuration: (phase, durationMs) => {
             phaseDurationsMs[phase] = durationMs
           },
@@ -247,7 +251,26 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
         phaseDurationsMs.reportGeneration = Date.now() - generationStartedAt
       }
       const dbUpdateStartedAt = Date.now()
-      await updateProfessionalReportSubmissionResult(created.submission_no, 'generated', report)
+      if (report.generatedBy !== 'llm') throw new Error('Professional report did not meet delivery criteria')
+      const experts = await unlockedExperts(matches,input.locale)
+      const {patientSnapshot, tabs, ...body} = report
+      // Keep personal names and upload metadata out of the translation batches.
+      const {patient, uploadedFiles, parsedFiles, ...summary} = patientSnapshot
+      const safeTabs = tabs?.filter(tab=>tab.key!=='topDoctors')
+      const localized = await localizeStrings({
+        body, tabs:safeTabs, summary, fileSummaries:parsedFiles.map(file=>file.summary),
+        qualifications:experts.map(({department,title,focus,evidence})=>({department,title,focus,facts:evidence.map((e:{facts:unknown})=>e.facts)})),
+      },input.locale)
+      const delivery = {
+        ...localized.body, tabs:localized.tabs,
+        patientSnapshot:{...localized.summary,patient,uploadedFiles,parsedFiles:parsedFiles.map((file,i)=>({...file,summary:localized.fileSummaries[i]}))},
+        expertMatches:experts.map((expert,i)=>{
+          const {facts,...copy}=localized.qualifications[i]
+          return {...expert,...copy,evidence:expert.evidence.map((e:object,j:number)=>({...e,facts:facts[j]}))}
+        }),
+      }
+      await finishGeneration(claim,created.submission_no,delivery)
+      completed = true
       phaseDurationsMs.dbUpdate = Date.now() - dbUpdateStartedAt
       await writeReportGenerationEvent({
         event: 'generation_completed',
@@ -265,10 +288,12 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
         submissionNo: created.submission_no,
         status: 'generated',
         createdAt: created.created_at,
-        report,
+        report: delivery,
       })
     } catch (error) {
-      if (error instanceof ZodError) {
+      if (claim && !completed) await releaseOrder(claim).catch(() => request.log.error('Order release failed'))
+      if (error instanceof ExpertError) return reply.code(error.status).send({success:false,error:error.code,message:error.message})
+      if (error instanceof ZodError && !createdSubmissionNo) {
         return reply.code(400).send({
           success: false,
           error: 'VALIDATION_ERROR',
@@ -280,8 +305,8 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
         })
       }
 
-      request.log.error(error)
-      if (createdSubmissionNo) {
+      request.log.error({ submissionNo:createdSubmissionNo }, "Professional submission failed")
+      if (createdSubmissionNo && !completed) {
         await writeReportGenerationEvent({
           event: 'generation_completed',
           mode: 'professional',
@@ -309,7 +334,8 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
     const { submissionNo } = request.params as { submissionNo: string }
     const row = await getProfessionalReportSubmission(submissionNo)
 
-    if (!row) {
+    reply.header('Cache-Control','private, no-store')
+    if (!row || !await canReadProfessional(row.submission_no,owner(request))) {
       return reply.code(404).send({
         success: false,
         error: 'NOT_FOUND',

@@ -1,3 +1,5 @@
+import {population} from './cohorts.js'
+import { projects, methods, parseProject, type ProjectId, type ProjectMethod } from './projects.js'
 import { z } from 'zod'
 
 // Only reviewed, versioned sources may supply a number. Never follow a URL from the patient or model.
@@ -26,6 +28,15 @@ export const sources = {
     scope: '一类',
     scopeEn: 'class I',
   },
+  ah: {
+    url: 'https://www.ahslyy.com.cn/upload/cn/file/2026-03/1773707306556.pdf',
+    name: '安徽省医保局（安徽省立医院公示）',
+    en: 'Anhui HSA via Anhui Provincial Hospital',
+    date: '2026-04-01',
+    scope: '皖医保发〔2025〕18 号附件四，公示基本项，非国际部套餐',
+    scopeEn: 'Anhui notice 18 of 2025, Annex 4. Public base fees only',
+    required: ['imrt', 'proton', 'carbon'],
+  },
   la: {
     url: 'https://ybj.luan.gov.cn/public/6608631/10753774.html',
     name: '六安市医保局',
@@ -52,15 +63,44 @@ export const sources = {
     scopeEn:
       'overseas patients, tax included, other care and coordination excluded, historical price',
   },
+  sz: {
+    url: 'https://www.sz.gov.cn/ztfw/ylws/wyk_183937/content/post_10484350.html',
+    name: '深圳市中西医结合医院',
+    en: 'Shenzhen Hospital of Integrated Traditional Chinese and Western Medicine',
+    date: '2023-03-15',
+    scope: '公立医院历史服务价，固定重建按半口计，材料和加收另核，非门诊套餐',
+    scopeEn:
+      'historical public service fees, reconstruction per arch, materials and add-ons separate, not a package',
+  },
+  sh: {
+    url: 'https://www.shanghai.gov.cn/cmsres/ef/ef836a60eb3d46f1bd7c013b56108b0d/3765fd9c9855d9fc52b69f3779239743.pdf',
+    name: '上海市医保局',
+    en: 'Shanghai Healthcare Security Administration',
+    date: '2023-03-29',
+    scope: '公立机构历史服务价格上限，附件一第5、6页，材料和加收另核，非套餐',
+    scopeEn:
+      'historical public service ceilings, pp. 5–6, materials and add-ons separate, not a package',
+  },
+  ...projects,
 } as const
 export type SourceId = keyof typeof sources
-export const sourceIds = Object.keys(sources) as SourceId[]
+// Preserve identifiers in old reports. Superseded endpoints are probed separately.
+export const retiredPrices: SourceId[] = ['la', 'qd', 'nice', 'spire']
+const allIds = Object.keys(sources) as SourceId[]
+export const sourceIds = allIds.filter((id) => !retiredPrices.includes(id))
 export const tariff = z.object({
-  source: z.enum(['bj', 'cd', 'la', 'yy', 'qst', 'osaka']),
-  method: z.enum(['imrt', 'proton', 'carbon']),
+  source: z.enum(allIds as [SourceId, ...SourceId[]]),
+  method: z.enum([
+    'imrt',
+    'proton',
+    'carbon',
+    'archPlacement',
+    'fixedReconstruction',
+    ...(Object.keys(methods) as ProjectMethod[]),
+  ]),
   code: z.string(),
-  currency: z.enum(['CNY', 'JPY']),
-  unit: z.enum(['session', 'course']),
+  currency: z.enum(['CNY', 'JPY', 'SGD', 'USD', 'GBP']),
+  unit: z.enum(['session', 'course', 'case', 'piece']),
   amount: z.number().positive(),
   next: z.number().positive().optional(),
   maxUnits: z.number().positive().optional(),
@@ -68,6 +108,7 @@ export const tariff = z.object({
 })
 export type Tariff = z.infer<typeof tariff>
 export const evidence = z.object({
+  studySamples: z.array(population).optional(),
   status: z.enum(['matched', 'no_match', 'unavailable', 'partial', 'disabled']),
   records: z.array(
     z.object({
@@ -76,11 +117,35 @@ export const evidence = z.object({
       issuer: z.string(),
       scope: z.string(),
       date: z.string(),
+      validThrough: z.string().optional(),
       checkedAt: z.string(),
       digest: z.string(),
       items: z.array(tariff),
     }),
   ),
+  volumes: z
+    .array(
+      z.object({
+        id: z.enum(['sysu', 'cicams']),
+        count: z.number().int().positive(),
+        checkedAt: z.string(),
+        digest: z.string(),
+        url: z.string().url(),
+      }),
+    )
+    .optional(),
+  references: z
+    .array(
+      z.object({
+        id: z.string(),
+        url: z.string().url(),
+        checkedAt: z.string(),
+        digest: z.string(),
+        summary: z.string(),
+        summaryEn: z.string(),
+      }),
+    )
+    .optional(),
   flags: z.array(z.string()),
   missing: z.array(tariff.shape.source),
 })
@@ -92,9 +157,100 @@ const htmlChecks = {
 }
 // A changed tariff or a shifted column needs human review, not automatic acceptance.
 export function readTariffs(id: SourceId, doc: string): Tariff[] {
+  if (Object.hasOwn(projects, id)) return parseProject(id as ProjectId, doc)
   const t = doc.replace(/<[^>]*>/g, '').replace(/\s|&nbsp;|\u200b/g, '')
   const items: Tariff[] = []
-  if (id === 'bj') {
+  if (id === 'sh' || id === 'sz') {
+    // Validate publication, code, service name, billing unit and amount together.
+    // Add-on rows have suffixed codes and cannot satisfy the base item matcher.
+    const sh = id === 'sh'
+    if (
+      sh
+        ? !t.includes(
+            '口腔种植类医疗服务价格项目序号编码项目名称项目内涵除外内容计价单位价格标准（元）',
+          )
+        : !t.includes('深圳市中西医结合医院信息提供日期：2023-03-15')
+    )
+      return []
+    const lines = sh
+      ? ([
+          ['330609015', '种植体植入费（全牙弓）', '例8889上下颌分别', 8889],
+          ['310523010', '种植牙冠修复置入费（固定咬合重建）', '件9988即刻修复置入加收', 9988],
+        ] as const)
+      : ([
+          [
+            '331800002',
+            '种植体植入（全牙弓）',
+            '例上下颌分别进行桥式修复的，分别计价收费9300自费',
+            9300,
+          ],
+          ['331800005', '种植牙冠修复置入（固定咬合重建）', '件“件”为半口9980自费', 9980],
+        ] as const)
+    lines.forEach(([code, name, suffix, amount], index) => {
+      const parts = t.split(code + name)
+      if (parts.length !== 2 || !parts[1].slice(0, 240).split(/\d{9}/)[0].includes(suffix)) return
+      items.push({
+        source: id,
+        method: index ? 'fixedReconstruction' : 'archPlacement',
+        code,
+        unit: index ? 'piece' : 'case',
+        currency: 'CNY',
+        amount,
+      })
+    })
+  } else if (id === 'ah') {
+    if (
+      !t.includes('皖医保发〔2025〕18号') ||
+      !t.includes('安徽省医疗保障局文件') ||
+      !t.includes('本通知自2026年4月1日起执行') ||
+      !t.includes('附件4整合后放射治疗类医疗服务价格项目表')
+    )
+      return []
+    if (
+      /013401030030000外照射治疗（光子线-调强）.{1,220}基本物耗。次15002治疗费013401030030001/.test(
+        t,
+      )
+    )
+      items.push({
+        source: id,
+        method: 'imrt',
+        code: '013401030030000',
+        currency: 'CNY',
+        unit: 'session',
+        amount: 1500,
+      })
+    for (const [method, code, name, amount, next, cap] of [
+      ['proton', '013401030050000', '质子', 35000, 15000, 170000],
+      ['carbon', '013401030060000', '重离子', 49500, 16500, 198000],
+    ] as const) {
+      const start = code + '外照射治疗（' + name + '放疗）'
+      const fields = t.split(start)
+      if (
+        fields.length === 2 &&
+        fields[1]
+          .slice(0, 250)
+          .includes(
+            '基本物耗。次' +
+              amount +
+              '第二次及以后照射治疗按' +
+              next +
+              '元计费，同一适应症每疗程最高收费不超过' +
+              cap +
+              '元。3治疗费',
+          )
+      )
+        items.push({
+          source: id,
+          method,
+          code,
+          currency: 'CNY',
+          unit: 'session',
+          amount,
+          next,
+          cap,
+        })
+    }
+  } else if (id === 'bj') {
     if (
       /LADZ0003外照射治疗（光子线-调强）.{1,250}物耗。次19001\.每疗程最高收费24次，第25次及以上不再计费/.test(
         t,
@@ -143,6 +299,7 @@ export function readTariffs(id: SourceId, doc: string): Tariff[] {
         amount: qst ? 5786000 : 5280000,
       })
   } else {
+    if (id !== 'cd' && id !== 'la' && id !== 'yy') return []
     const meta = htmlChecks[id]
     if (
       !t.includes(meta.header) ||
@@ -188,7 +345,5 @@ export function readTariffs(id: SourceId, doc: string): Tariff[] {
         })
     }
   }
-  return items.filter(
-    (x) => items.filter((y) => x.code === y.code).length === 1,
-  )
+  return items.filter((x) => items.filter((y) => x.code === y.code).length === 1)
 }

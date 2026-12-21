@@ -1,0 +1,148 @@
+import { createHash } from 'node:crypto'
+import { request } from 'node:https'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+
+// Only permanent migrations inside the same reviewed HTTPS origin are eligible.
+export function movedSource(from: string, status: number, location?: string, hops = 0) {
+  if (!location || ![301, 308].includes(status) || hops >= 2 || location.length > 2048) return
+  try {
+    const next = new URL(location, from)
+    next.hash = ''
+    if (
+      next.protocol === 'https:' &&
+      next.origin === new URL(from).origin &&
+      !next.username &&
+      !next.password &&
+      next.href !== from
+    )
+      return next.href
+  } catch {
+    return
+  }
+}
+export class PublicSourceError extends Error {
+  constructor(readonly reason: string) {
+    super(reason)
+  }
+}
+// All initial URLs come from the catalog. No patient input or forwarded headers.
+export async function publicDocument(
+  url: string,
+  pages?: number[],
+  charset = 'utf8',
+  form?: string,
+  hops = 0,
+): Promise<{ doc: string; digest: string; checkedAt: string }> {
+  if (form && url !== 'https://qd3y.cn/API/Handler.ashx') throw Error('Invalid public catalogue')
+  const limit = new URL(url).hostname === 'www.nkjx.gov.cn' ? 12000000 : 7000000
+  // Use compression for large tables and a compatible TLS client. The client never follows redirects automatically.
+  let body: Buffer
+  if (
+    [
+      'ybj.huaibei.gov.cn',
+      'ybj.fujian.gov.cn',
+      'www.nkjx.gov.cn',
+      'www.linshu.gov.cn',
+      'sfj.changde.gov.cn',
+      'ybj.luan.gov.cn',
+      'toothi.co.uk',
+      'www.yiyang.gov.cn',
+      'www.newvictoria.co.uk',
+      'www.nice.org.uk',
+      'www.spirehealthcare.com',
+      'www.england.nhs.uk',
+      'www.cms.gov',
+      'www.shca.org.cn',
+      'summitks.com',
+      'scottishmedicines.org.uk',
+      'www.londonspine.com',
+    ].includes(new URL(url).hostname)
+  ) {
+    const { stdout } = await promisify(execFile)(
+      'curl',
+      [
+        '-qsS',
+        '--compressed',
+        '--proto',
+        '=https',
+        '--max-time',
+        '35',
+        '--max-filesize',
+        String(limit),
+        '-A',
+        'Huanyu-Public-Tariff-Check/1.0',
+        '-w',
+        '\n%{http_code} %{redirect_url}',
+        url,
+      ],
+      { encoding: 'buffer', maxBuffer: limit + 4096, timeout: 37000 },
+    )
+    const boundary = stdout.lastIndexOf(10)
+    const [code, location] = stdout
+      .subarray(boundary + 1)
+      .toString()
+      .split(' ')
+    const moved = movedSource(url, Number(code), location, hops)
+    if (moved) return publicDocument(moved, pages, charset, undefined, hops + 1)
+    if (code !== '200' || boundary < 0) throw new PublicSourceError('http_' + code.slice(0, 3))
+    if (boundary > limit) throw new PublicSourceError('size_limit')
+    body = stdout.subarray(0, boundary)
+  } else {
+    const signal = AbortSignal.timeout(18000)
+    const headers = {
+      'User-Agent': 'Huanyu-Public-Tariff-Check/1.0',
+      ...(form
+        ? {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Content-Length': Buffer.byteLength(form),
+          }
+        : {}),
+      Accept: form || new URL(url).hostname === 'www.ebi.ac.uk' ? 'application/json' : pages ? 'application/pdf' : 'text/html',
+    }
+    const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
+      const req = request(
+        url,
+        {
+          method: form ? 'POST' : 'GET',
+          headers,
+          signal,
+          ...(new URL(url).hostname === 'www.sz.gov.cn' ? { ecdhCurve: 'X25519:prime256v1' } : {}),
+        },
+        resolve,
+      )
+      req.on('error', reject)
+      req.end(form)
+    })
+    if (response.statusCode !== 200) {
+      response.destroy()
+      const status = response.statusCode ?? 0
+      const moved = !form && movedSource(url, status, response.headers.location, hops)
+      if (moved) return publicDocument(moved, pages, charset, undefined, hops + 1)
+      throw new PublicSourceError(
+        response.headers['x-amzn-waf-action'] === 'challenge' ? 'challenge' : 'http_' + status,
+      )
+    }
+    const chunks: Buffer[] = []
+    let size = 0
+    for await (const bytes of response) {
+      size += bytes.byteLength
+      if (size > limit) throw Error('Document too large')
+      chunks.push(bytes)
+    }
+    body = Buffer.concat(chunks)
+  }
+  const digest = createHash('sha256').update(body).digest('hex')
+  let doc: string
+  if (pages) {
+    if (!body.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw Error('Expected PDF')
+    const { PDFParse } = await import('pdf-parse')
+    const pdf = new PDFParse({ data: new Uint8Array(body) })
+    try {
+      doc = (await pdf.getText({ partial: pages })).text
+    } finally {
+      await pdf.destroy()
+    }
+  } else doc = new TextDecoder(charset).decode(body)
+  return { doc, digest, checkedAt: new Date().toISOString() }
+}

@@ -19,15 +19,26 @@ const text = z
 // Some providers return action and material checklists as arrays.
 export const checklist = z.preprocess(
   (value) =>
-    Array.isArray(value) && value.every((v) => typeof v === 'string')
-      ? value.join(' · ')
+    Array.isArray(value) &&
+    value.every((v) => typeof v === 'string' || material.safeParse(v).success)
+      ? value
+          .map((v) => (typeof v === 'string' ? v : [v.title, v.description].join(' — ')))
+          .join(' · ')
       : value,
   text,
 )
 const price = z.preprocess(
   (value) => {
     if (!Array.isArray(value)) return value
-    if (value.length !== 2 || value.some((x) => x == null || x === ''))
+    if (value.length !== 2 || value.some((x) => x == null || x === '')) return null
+    // A null estimate and an all-zero placeholder are both unpriced.
+    // Never represent an unsupported zero range as free care.
+    if (
+      value.every(
+        (x) =>
+          (typeof x === 'number' || typeof x === 'string') && /^0(?:\.0+)?$/.test(String(x).trim()),
+      )
+    )
       return null
     return value.map((x) =>
       typeof x === 'string' && /^\d+(?:,\d{3})*(?:\.\d+)?$/.test(x)
@@ -36,14 +47,11 @@ const price = z.preprocess(
     )
   },
   z
-    .tuple([
-      z.number().nonnegative().finite().max(1e10),
-      z.number().positive().finite().max(1e10),
-    ])
+    .tuple([z.number().nonnegative().finite().max(1e10), z.number().positive().finite().max(1e10)])
     .refine(([lo, hi]) => lo <= hi)
     .nullable(),
 )
-const line = z.object({ item: text, cny: price, note: text })
+const line = z.object({ item: text, chartLabel: text.optional(), cny: price, note: text })
 const step = z.object({ title: text, description: text, time: text })
 const material = z.object({ title: text, description: text })
 const doctor = z.object({ role: text, department: text, duty: text, why: text })
@@ -53,9 +61,7 @@ const optionalText = z.preprocess(
       ? ''
       : typeof v === 'number'
         ? String(v)
-        : Array.isArray(v) &&
-            v.length === 2 &&
-            v.every((n) => typeof n === 'number')
+        : Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === 'number')
           ? ''
           : v,
   z.string().max(1200),
@@ -67,6 +73,12 @@ const hospital = z.object({
   volume: optionalText,
   wait: optionalText,
   fee: optionalText,
+  volumeLabel: text.optional(),
+  feeLabel: text.optional(),
+  serviceLabel: text.optional(),
+  highlight: text.optional(),
+  choiceSummary: text.optional(),
+  contacts: z.array(text).max(5).optional(),
   profile: text,
   tech: text,
   mdt: text,
@@ -125,6 +137,9 @@ export const budget = z.object({
   firstVisit: text,
   course: text,
   standard: text,
+  planComparison: text.optional(),
+  standardDescription: text.optional(),
+  alternativeDescription: text.optional(),
   standardNote: text,
   alternative: text,
   alternativeNote: text,
@@ -134,10 +149,11 @@ export const budget = z.object({
   costAdvice: text,
   extras: z.array(line).max(4).optional(),
   factors: factors.optional(),
-  reminders: z.array(text).min(3).max(20),
+  reminders: z.array(text).min(3).max(64),
 })
 export const world = z.object({
   routes: z.array(route).min(2).max(16),
+  waitSummary: text.optional(),
   warning: text,
   interpretation: z.array(text).length(3),
 })
@@ -154,12 +170,22 @@ export const team = z.object({
     z.union([checklist, z.literal('')]),
   ),
   background: checklist,
+  teamCaption: text.optional(),
+  rolesHeading: text.optional(),
+  coordination: text.optional(),
+  requiredRecords: checklist.optional(),
+  requiredTests: checklist.optional(),
+  teamOverview: text.optional(),
+  upgradeIntro: text.optional(),
+  costFactors: text.optional(),
+  quoteNote: text.optional(),
   upgrade: text,
   advancedQuestion: text,
   advancedAnswer: text,
   family: text,
 })
 export const aningSchema = z.object({
+  alert: text.optional(),
   pricing: evidence.optional(),
   budget,
   world,

@@ -17,6 +17,7 @@
     "expert:matching-check": "tsx src/cli/expertMatchingCheck.ts",
     "reports:benchmark": "tsx src/scripts/benchmarkAning.ts",
     "reports:check-prices": "tsx src/scripts/checkPriceSources.ts",
+    "reports:source-health": "tsx src/scripts/reportSourceHealth.ts",
     "test:report": "tsx --test src/report/*.test.ts",
     "reports:check-ocr": "tsx src/scripts/checkMedicalOcr.ts",
     "reports:verify-records": "tsx src/scripts/verifyMedicalRecordReportQuality.ts",

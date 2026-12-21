@@ -5,7 +5,6 @@ import {
   type Tariff,
   readTariffs,
   sources,
-  sourceIds,
 } from './pricing/catalog.js'
 import { retrieve, selectSources } from './pricing/retrieve.js'
 import {
@@ -97,9 +96,12 @@ test('tariff drift, extra fees and wrong units fail closed', () => {
     assert.deepEqual(readTariffs('bj', invalid), [])
 })
 test('query scope is constrained to preapproved URLs, Japan is opt-in', () => {
-  assert.deepEqual(selectSources('鼻咽癌', true), sourceIds)
-  assert.deepEqual(selectSources('肺癌', false), ['bj', 'cd', 'yy', 'la'])
-  assert.deepEqual(selectSources('牙科', true), [])
+  assert.deepEqual(selectSources('鼻咽癌', true), ['bj','cd','yy','ah','qst','osaka','fj'])
+  assert.deepEqual(selectSources('肺癌', false), ['bj', 'cd', 'yy', 'ah','fj'])
+  assert.deepEqual(selectSources('牙科', true), ['sz', 'sh','hb'])
+  assert.deepEqual(selectSources('Other full-arch implant placement', false), ['sz', 'sh','hb'])
+  assert.deepEqual(selectSources('其他 调强放疗', false), ['bj', 'cd', 'yy', 'ah','fj'])
+  assert.deepEqual(selectSources('其他', false), [])
   assert.ok(
     Object.values(sources).every((s) => new URL(s.url).protocol === 'https:'),
   )
@@ -206,4 +208,45 @@ test('only a single unambiguous budget count in the stated scope can supply a mi
     )
     assert.equal(row.cny?.[0] ?? null, expected)
   }
+})
+
+test('arch service rows are unit checked, not multiplied per implant or added to a package', () => {
+  const fixture = '深圳市中西医结合医院信息提供日期：2023-03-15' +
+    '331800002种植体植入（全牙弓）手术例上下颌分别进行桥式修复的，分别计价收费9300自费' +
+    '331800005种植牙冠修复置入（固定咬合重建）修复件“件”为半口9980自费'
+  const items = readTariffs('sz', fixture)
+  assert.deepEqual(items.map(i => [i.amount, i.unit]), [[9300, 'case'], [9980, 'piece']])
+  assert.throws(() => charge(items[0], 4))
+  for (const corrupt of ['9301', '19300', '9.3']) {
+    assert.equal(readTariffs('sz', fixture.replace('9300', corrupt)).length, 1)
+  }
+  assert.equal(readTariffs('sz', fixture.replace('半口','单颗')).length, 1)
+  assert.equal(readTariffs('sz', fixture.repeat(2)).length, 0)
+  const raw: Evidence = { ...sample(), records: [{ ...record, id: 'sz', items, url: sources.sz.url }] }
+  const d = report()
+  d.budget.standard = '单颌固定种植修复'
+  d.budget.medical[0].item = '下颌种植体植入'
+  const before = structuredClone(d.budget.medical)
+  attachEvidence(d, raw, 'zh')
+  assert.equal(d.pricing?.records[0].items.length, 2)
+  assert.match(d.budget.reminders.join(''), /历史.*9,300.*9,980/)
+  assert.deepEqual(d.budget.medical, before)
+  d.budget.standard = '单颗种植'
+  attachEvidence(d, raw, 'zh')
+  assert.equal(d.pricing?.status, 'no_match')
+  assert.equal(raw.records.length, 1)
+  d.budget.standard = '牙周系统检查加基础治疗'
+  d.budget.medical[0].item = '全口洁治'
+  d.budget.alternative = '种植修复评估'
+  attachEvidence(d, raw, 'zh')
+  assert.equal(d.pricing?.records.length, 0)
+})
+
+test('Shanghai published ceilings need both the expected table and the right code', () => {
+  const header = '口腔种植类医疗服务价格项目序号编码项目名称项目内涵除外内容计价单位价格标准（元）'
+  const body = '330609015 种植体植入费（全牙弓）服务例 8889 上下颌分别' +
+    '310523010 种植牙冠修复置入费（固定咬合重建）服务件 9988 即刻修复置入加收'
+  assert.deepEqual(readTariffs('sh', body), [])
+  assert.deepEqual(readTariffs('sh', header + body).map(t => t.amount), [8889, 9988])
+  assert.equal(readTariffs('sh', header + body.replace('330609015', '330609014')).length, 1)
 })

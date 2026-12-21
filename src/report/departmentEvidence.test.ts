@@ -1,0 +1,166 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { teamEvidence } from './pricing/teamEvidence.js'
+import { departmental, dentalDirectory } from './pricing/departmentProfiles.js'
+import { eligible, parseServices, serviceGroups, serviceMethods } from './pricing/departmentFees.js'
+import { readReference, matchesReference } from './pricing/references.js'
+import { evidencedProviders } from './pricing/providers.js'
+import { readTariffs, type Evidence } from './pricing/catalog.js'
+import { selectSources } from './pricing/retrieve.js'
+import { budget } from './aningSchema.js'
+import { dentalPartner } from './dentalKnowledge.js'
+import { total } from './aningBudget.js'
+
+const evidence = (
+  p:
+    | (typeof departmental)[keyof typeof departmental]
+    | (typeof dentalDirectory)[keyof typeof dentalDirectory],
+  id: string,
+): Evidence => ({
+  status: 'no_match',
+  flags: [],
+  missing: [],
+  records: [],
+  references: [
+    {
+      id,
+      url: p.url,
+      summary: p.zh,
+      summaryEn: p.en,
+      checkedAt: new Date().toISOString(),
+      digest: 'a'.repeat(64),
+    },
+  ],
+})
+function hospital(name: string, city: string) {
+  return {
+    name,
+    city,
+    level: '',
+    profile: '',
+    fee: '询价',
+    volume: '',
+    wait: '',
+    tech: '',
+    mdt: '',
+    international: '',
+    fit: '',
+    reason: '',
+    doctors: [{ role: '专科评估', department: '专科', duty: '核实', why: '咨询' }],
+  } as Parameters<typeof teamEvidence>[0]
+}
+test('all specialty profiles must match both name and city and have source provenance', () => {
+  for (const [id, p] of Object.entries(departmental)) {
+    const e = evidence(p, id)
+    const [{ name, city }] = evidencedProviders(e)
+    assert.equal(name, p.org[0])
+    for (const zh of [true, false]) {
+      const h = hospital(name, city)
+      teamEvidence(h, e, zh)
+      assert.ok(h.doctors[0].role.includes(zh ? p.name : p.enName))
+      assert.equal(h.fee, '询价')
+    }
+    for (const h of [hospital(name, '异地'), hospital('同城其他医院', city)]) {
+      teamEvidence(h, e, true)
+      assert.equal(h.doctors.length, 1)
+    }
+    const h = hospital(name, city)
+    e.flags.push('missing_reference:' + id)
+    teamEvidence(h, e, true)
+    e.flags = []
+    e.references![0].url = 'https://example.org/'
+    teamEvidence(h, e, true)
+    assert.equal(h.doctors.length, 1)
+  }
+})
+test('an unrelated recommendation on a dental detail page cannot verify a doctor', async () => {
+  const get = async (doc: string) => ({
+    doc,
+    checkedAt: new Date().toISOString(),
+    digest: 'a'.repeat(64),
+  })
+  const p = dentalDirectory.hyChe
+  assert.equal(
+    await readReference('hyChe', () =>
+      get(p.verify.slice(0, 2).join(' ') + '相关推荐' + p.verify.slice(2).join(' ')),
+    ),
+    null,
+  )
+  assert.ok(await readReference('hyChe', () => get(p.verify.join(' '))))
+  for (const [id, p] of Object.entries(dentalDirectory)) {
+    const e = evidence(p, id)
+    assert.deepEqual(evidencedProviders(e), [])
+    const h = hospital(dentalPartner.name, dentalPartner.city)
+    teamEvidence(h, e, true)
+    assert.equal(h.doctors.length, 1)
+    assert.match(h.profile, /未确认/)
+    assert.ok(h.profile.includes(p.zh.split(' · ')[1]))
+  }
+})
+test('explicit indications, terminology and excluded services', () => {
+  assert.equal(matchesReference('ttNeuro', '神经外科 脑动脉瘤'), false)
+  assert.equal(matchesReference('btNeuro', '神经外科 脑动脉瘤'), true)
+  assert.equal(matchesReference('hyChe', '牙科 牙周检查，不做种植'), false)
+  assert.equal(matchesReference('pkuLymph', '白血病'), false)
+  assert.equal(matchesReference('pkuLymph', 'DLBCL'), true)
+  assert.equal(matchesReference('pkuDigestive', '结肠癌'), true)
+  assert.equal(eligible('lungOp', '只做门诊，不做肺叶切除'), false)
+  assert.equal(eligible('gastro', '无痛电子胃镜'), false)
+  assert.equal(eligible('breastOp', '改良根治术'), false)
+  assert.equal(eligible('cranialComplex', '常规颅内病变切除'), false)
+  assert.equal(eligible('basicScreen', 'routine health checkup'), true)
+  assert.equal(eligible('visit', 'outpatient consultation'), true)
+  assert.deepEqual(selectSources('HbA1c and TSH', false), ['linshu'])
+  assert.deepEqual(selectSources('冠状动脉旁路移植', false), ['nkOps'])
+  assert.equal(
+    new Set(Object.values(serviceGroups).flat()).size,
+    Object.keys(serviceMethods).length,
+  )
+})
+test('zero ranges do not become free care or a partial sum', () => {
+  const row = budget.shape.medical.element.parse({ item: '检测', note: '待核', cny: [0, 0] })
+  assert.equal(row.cny, null)
+  assert.equal(total([row]), null)
+})
+test('standard visit amount is read from price not reimbursement or copay', () => {
+  const fee =
+    '北京市人民政府门户网站医事服务费收费和报销标准单位：元项目名称三级医院二级医院普通门诊5040103028220191副主任医师'
+  assert.equal(readTariffs('bjVisit', fee)[0].amount, 50)
+  for (const s of [
+    fee + fee,
+    fee.replace('50', '60'),
+    fee.replace('三级', '一级'),
+    fee.replace('40', '20'),
+  ])
+    assert.deepEqual(readTariffs('bjVisit', s), [])
+})
+test('a screening price can never be derived from an isolated subtotal', () => {
+  assert.deepEqual(parseServices('hustExam', '小计460友情链接'), [])
+  assert.deepEqual(
+    parseServices('nkOps', '手术费013302000250001颅内病变切除费（常规）-儿童（加收）次1050'),
+    [],
+  )
+  assert.deepEqual(parseServices('linshu', '血细胞分析五分类(免费)化验费项0使用使用使用'), [])
+})
+
+test('same service scopes across public locales, with exclusions and negation', async () => {
+  const { eligible } = await import('./pricing/departmentFees.js')
+  const { applies } = await import('./pricing/projects.js')
+  for (const phrase of ['konsultasi', 'consulta ambulatorial', 'rawat jalan', 'pesakit luar', 'No prior surgery. Consultation requested']) {
+    assert.ok(eligible('visit',phrase),phrase)
+  }
+  for(const phrase of ['tanpa konsultasi','tidak perlu konsultasi','sem consulta','não quero consulta']) {
+    assert.ok(!eligible('visit', phrase),phrase)
+  }
+  assert.ok(eligible('cranialComplex','pembuangan lesi intrakranium biasa dan kompleks'))
+  assert.ok(eligible('cranial','ressecção de lesão intracraniana simples'))
+  assert.ok(eligible('heartMass','remoção de tumor cardíaco'))
+  assert.ok(!eligible('heartMass','tumor cardíaco'))
+  assert.ok(!eligible('breastOp','mastectomia radical modificada'))
+  assert.ok(!eligible('lungOp','lobektomi paru kompleks'))
+  assert.ok(eligible('cbcLab','kiraan darah penuh'))
+  assert.ok(eligible('cbcLab','hemograma'))
+  assert.ok(applies('decompression','descompressão lombar'))
+  assert.ok(applies('fusion','fusi lumbal'))
+  assert.ok(!applies('fusion','fusão cervical'))
+})
