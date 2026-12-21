@@ -4,12 +4,16 @@ import { createReportSubmission, getReportSubmission, updateReportSubmissionResu
 import { type ReportGenerationEvent, writeReportGenerationEvent } from '../report/generationEventLog.js'
 import { generateReport } from '../report/generator.js'
 import { reportSubmissionSchema } from '../validators/reportSubmission.js'
+import { allowedOrigin, canReadReport, completePortalReport, validateReportAccount } from '../channel/portal.js'
+import { ChannelError } from '../channel/db.js'
 
 const getErrorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
 type GenerationLogMeta = Pick<ReportGenerationEvent, 'locale' | 'visitPurpose' | 'selectedRegionCount' | 'hasUploads' | 'uploadedFileCount' | 'parsedFileCount' | 'phaseDurationsMs'>
 
-export const registerReportSubmissionRoutes = async (app: FastifyInstance) => {
+export const registerReportSubmissionRoutes = async (app: FastifyInstance, generate = generateReport) => {
   app.post('/api/report-submissions', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
+    if (!allowedOrigin(request)) return reply.code(403).send({ error: 'INVALID_ORIGIN' })
     let createdSubmissionNo = ''
     let logMeta: Partial<GenerationLogMeta> = {}
     const phaseDurationsMs: Record<string, number> = {}
@@ -25,6 +29,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance) => {
 
       const parseStartedAt = Date.now()
       const parsedInput = reportSubmissionSchema.parse(request.body)
+      await validateReportAccount(request, parsedInput.basicInfo.email)
       phaseDurationsMs.requestParse = Date.now() - parseStartedAt
       const input = {
         ...parsedInput,
@@ -59,7 +64,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance) => {
       const generationStartedAt = Date.now()
       let report
       try {
-        report = await generateReport(input, created.submission_no, {
+        report = await generate(input, created.submission_no, {
           onPhaseDuration: (phase, durationMs) => {
             phaseDurationsMs[phase] = durationMs
           },
@@ -68,6 +73,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance) => {
         phaseDurationsMs.reportGeneration = Date.now() - generationStartedAt
       }
       const dbUpdateStartedAt = Date.now()
+      await completePortalReport(request, reply, 'free', created.submission_no, report, input.basicInfo, input.channelRef)
       await updateReportSubmissionResult(created.submission_no, 'generated', report)
       phaseDurationsMs.dbUpdate = Date.now() - dbUpdateStartedAt
       await writeReportGenerationEvent({
@@ -93,6 +99,9 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance) => {
         report,
       })
     } catch (error) {
+      if (error instanceof ChannelError && !createdSubmissionNo) {
+        return reply.code(error.status).send({ error: error.message })
+      }
       if (error instanceof ZodError) {
         return reply.code(400).send({
           success: false,
@@ -131,10 +140,11 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance) => {
   })
 
   app.get('/api/report-submissions/:submissionNo', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     const { submissionNo } = request.params as { submissionNo: string }
     const row = await getReportSubmission(submissionNo)
 
-    if (!row) {
+    if (!row || !await canReadReport(request, row)) {
       return reply.code(404).send({
         success: false,
         error: 'NOT_FOUND',

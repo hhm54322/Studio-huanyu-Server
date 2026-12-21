@@ -3,6 +3,8 @@ import { pool } from './pool.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 
 export type ReportSubmissionRow = {
+  portal_account_id: string | null
+  portal_scope: string | null
   id: string
   submission_no: string
   locale: string

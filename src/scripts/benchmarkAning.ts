@@ -25,6 +25,7 @@ for (const [visitPurpose, chiefComplaint] of cases) {
     basicInfo: {
       fullName: 'QA',
       gender: 'female',
+      email: 'benchmark@example.com',
       visitPurpose,
       chiefComplaint,
     },

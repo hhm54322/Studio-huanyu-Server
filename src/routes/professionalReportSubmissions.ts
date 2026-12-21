@@ -6,6 +6,8 @@ import { type MultipartFile, type MultipartValue } from '@fastify/multipart'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { ZodError } from 'zod'
 import { config } from '../config.js'
+import { allowedOrigin, canReadReport, completePortalReport, validateReportAccount } from '../channel/portal.js'
+import { ChannelError } from '../channel/db.js'
 import {
   createProfessionalReportSubmission,
   getProfessionalReportSubmission,
@@ -188,8 +190,10 @@ const parseMultipartSubmission = async (request: FastifyRequest): Promise<Multip
   }
 }
 
-export const registerProfessionalReportSubmissionRoutes = async (app: FastifyInstance) => {
+export const registerProfessionalReportSubmissionRoutes = async (app: FastifyInstance, generate = generateProfessionalReport) => {
   app.post('/api/professional-report-submissions', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
+    if (!allowedOrigin(request)) return reply.code(403).send({ error: 'INVALID_ORIGIN' })
     let createdSubmissionNo = ''
     let logMeta: Partial<GenerationLogMeta> = {}
     const startedAt = Date.now()
@@ -201,6 +205,7 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
       const input = multipartResult
         ? multipartResult.input
         : professionalReportSubmissionSchema.parse(request.body)
+      await validateReportAccount(request, input.patient.email)
       const parseRequestDurationMs = Date.now() - parseStartedAt
       const phaseDurationsMs: Record<string, number> = {
         requestParse: parseRequestDurationMs,
@@ -238,7 +243,7 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
       const generationStartedAt = Date.now()
       let report
       try {
-        report = await generateProfessionalReport(input, created.submission_no, {
+        report = await generate(input, created.submission_no, {
           onPhaseDuration: (phase, durationMs) => {
             phaseDurationsMs[phase] = durationMs
           },
@@ -247,6 +252,9 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
         phaseDurationsMs.reportGeneration = Date.now() - generationStartedAt
       }
       const dbUpdateStartedAt = Date.now()
+      await completePortalReport(request, reply, 'professional', created.submission_no, report, {
+        ...input.patient, visitPurpose: input.medical.visitPurpose,
+      }, input.channelRef)
       await updateProfessionalReportSubmissionResult(created.submission_no, 'generated', report)
       phaseDurationsMs.dbUpdate = Date.now() - dbUpdateStartedAt
       await writeReportGenerationEvent({
@@ -268,6 +276,9 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
         report,
       })
     } catch (error) {
+      if (error instanceof ChannelError && !createdSubmissionNo) {
+        return reply.code(error.status).send({ error: error.message })
+      }
       if (error instanceof ZodError) {
         return reply.code(400).send({
           success: false,
@@ -306,10 +317,11 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
   })
 
   app.get('/api/professional-report-submissions/:submissionNo', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     const { submissionNo } = request.params as { submissionNo: string }
     const row = await getProfessionalReportSubmission(submissionNo)
 
-    if (!row) {
+    if (!row || !await canReadReport(request, row)) {
       return reply.code(404).send({
         success: false,
         error: 'NOT_FOUND',

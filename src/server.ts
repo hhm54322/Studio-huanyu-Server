@@ -1,4 +1,5 @@
 import { channelRoutes } from './channel/routes.js'
+import { portalRoutes } from './routes/portal.js'
 import {startPriceRefresh} from './report/pricing/retrieve.js'
 import cors from '@fastify/cors'
 import helmet from '@fastify/helmet'
@@ -24,6 +25,7 @@ const app = Fastify({
 await app.register(helmet)
 await app.register(cors, {
   origin: config.corsOrigin.split(',').map((origin) => origin.trim()),
+  credentials: true,
 })
 await app.register(multipart, {
   limits: {
@@ -41,6 +43,7 @@ await registerConsultationAdminRoutes(app)
 await registerExpertReviewRoutes(app)
 await registerContactAnalyticsRoutes(app)
 await app.register(channelRoutes)
+await app.register(portalRoutes)
 
 let stopPriceRefresh=()=>{}
 let shuttingDown = false

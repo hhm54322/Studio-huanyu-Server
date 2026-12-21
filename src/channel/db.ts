@@ -124,6 +124,7 @@ export class Store {
   }
   async revoke(uid: string) {
     await this.sql.query('DELETE FROM channel_sessions WHERE uid=$1', [uid])
+    await this.sql.query('DELETE FROM portal_sessions WHERE uid=$1', [uid])
   }
   async authenticate(email: string, pass: string): Promise<Row> {
     const { rows } = await this.sql.query(
@@ -136,7 +137,7 @@ export class Store {
       Buffer.from(stored),
       Buffer.from(await password(pass, stored.split(':')[0])),
     )
-    assert(valid && u?.active, '账号或密码错误')
+    assert(valid && u?.secret && u.active, '账号或密码错误')
     return u
   }
   async file(id: string, mime: string, bytes: Buffer) {
@@ -187,7 +188,7 @@ export async function transact<T>(
     } catch (error: any) {
       await client.query('ROLLBACK')
       const conflict =
-        error.code === '23505' && error.constraint === 'channel_contact'
+        error.code === '23505' && ['channel_contact', 'channel_login'].includes(error.constraint)
       if (
         attempt >= 4 ||
         !(conflict || ['40001', '40P01'].includes(error.code))

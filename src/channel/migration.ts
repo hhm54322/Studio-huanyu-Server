@@ -78,6 +78,32 @@ CREATE TABLE IF NOT EXISTS channel_sessions (
 );
 CREATE INDEX IF NOT EXISTS channel_sessions_expiry ON channel_sessions (expires);
 CREATE INDEX IF NOT EXISTS channel_sessions_uid ON channel_sessions (uid);
+CREATE TABLE IF NOT EXISTS portal_sessions (
+  token TEXT PRIMARY KEY,
+  uid UUID NOT NULL REFERENCES channel_accounts(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  scope UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+  verified BOOLEAN NOT NULL DEFAULT false,
+  expires TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS portal_sessions_uid ON portal_sessions (uid);
+CREATE INDEX IF NOT EXISTS portal_sessions_expiry ON portal_sessions (expires);
+CREATE TABLE IF NOT EXISTS portal_email_codes (
+  email TEXT PRIMARY KEY,
+  challenge TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+${['report_submissions', 'professional_report_submissions'].map((table) => `
+ALTER TABLE ${table}
+  ADD COLUMN IF NOT EXISTS portal_account_id UUID REFERENCES channel_accounts(id),
+  ADD COLUMN IF NOT EXISTS channel_ticket_id UUID REFERENCES channel_tickets(id),
+  ADD COLUMN IF NOT EXISTS portal_scope UUID;
+CREATE INDEX IF NOT EXISTS ${table}_portal_history
+  ON ${table} (portal_account_id, portal_scope, created_at DESC)
+  WHERE portal_account_id IS NOT NULL;
+`).join('')}
 CREATE TABLE IF NOT EXISTS channel_files (
   id UUID PRIMARY KEY, mime TEXT NOT NULL, data BYTEA NOT NULL
 );

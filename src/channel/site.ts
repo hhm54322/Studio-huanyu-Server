@@ -59,7 +59,7 @@ async function record(db: Store, event: Event, partner?: string) {
   })
 }
 
-async function resolvePartner(db: Store, ref: string) {
+export async function resolvePartner(db: Store, ref: string) {
   const { rows } = await db.sql.query(
     "SELECT id FROM channel_partners WHERE doc->>'code'=$1 AND doc->>'active'='true'",
     [ref],

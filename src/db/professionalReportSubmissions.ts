@@ -4,6 +4,8 @@ import { hashIp } from './reportSubmissions.js'
 import type { ProfessionalReportSubmissionInput } from '../validators/professionalReportSubmission.js'
 
 export type ProfessionalReportSubmissionRow = {
+  portal_account_id: string | null
+  portal_scope: string | null
   id: string
   submission_no: string
   locale: string

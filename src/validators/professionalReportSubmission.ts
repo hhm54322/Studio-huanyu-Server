@@ -43,6 +43,7 @@ export const professionalParsedFileSchema = z.object({
 })
 
 export const professionalReportSubmissionSchema = z.object({
+  channelRef: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{3,30}$/).optional(),
   locale: z.enum(supportedLocales).default('zh'),
   patient: z.object({
     fullName: z.string().trim().min(2).max(120),

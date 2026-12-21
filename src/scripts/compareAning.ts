@@ -8,6 +8,7 @@ const sample = reportSubmissionSchema.parse({
   basicInfo: {
     fullName: 'QA',
     gender: 'female',
+    email: 'comparison@example.com',
     visitPurpose: 'nasopharyngeal_cancer',
     chiefComplaint: '刚确诊鼻咽癌，未提供病理和分期资料，希望了解来华治疗。',
   },
