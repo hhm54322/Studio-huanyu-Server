@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg'
-import { publicDocument } from '../report/pricing/publicDocument.js'
+import { indexSchedule, lookupSchedule, readIndex, schedules } from './schedules.js'
+import { publicDocument, PublicSourceError } from '../report/pricing/publicDocument.js'
 import { visible } from '../report/pricing/projects.js'
 import { schedule } from '../report/pricing/refresh.js'
 import { pool } from '../db/pool.js'
@@ -45,28 +46,7 @@ const sections: Record<string, RegExp> = {
   '肿瘤内科/大内科': /肿瘤内科|淋巴瘤科|肿瘤新药一期/,
 }
 export function outpatient(html: string) {
-  // The hospital's schedule has unmatched tr tags. Never join a name to the preceding department.
-  const index = new Map<string, Set<string>>()
-  if (!/<title[^>]*>\s*复旦大学附属肿瘤医院\s*<\/title>/i.test(html))
-    throw Error('unexpected hospital')
-  for (const row of html
-    .replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .split(/<\/?tr\b[^>]*>/i)) {
-    const dep = row.match(/<th\b[^>]*>([^<>]+)<\/th>/i)?.[1]?.trim()
-    if (!dep) continue
-    for (const hit of row.matchAll(/<a\b[^>]*>\s*([^<>]+?)\s*<\/a>/gi)) {
-      const name = hit[1].trim()
-      if (!index.has(name)) index.set(name, new Set())
-      index.get(name)!.add(dep)
-    }
-  }
-  if (!index.size) throw Error('empty schedule')
-  return (p: Profile) => {
-    const matches = [...(index.get(p.name) ?? [])].filter((dep) =>
-      sections[p.department]?.test(dep),
-    )
-    return matches.length ? { clinic: matches.join('、') } : null
-  }
+  return lookupSchedule(indexSchedule(html), sections)
 }
 
 export function hospitalDirectory(html: string) {
@@ -106,11 +86,11 @@ const catalog: Source[] = [
     select: () => true,
     extract: hospitalDirectory,
   },
-  ...['tx2/id/320', 'expert2/id/319'].map((path, i) => ({
+  ...schedules.map((url, i) => ({
     key: 'clinic' + i,
     site: 'shca',
     kind: '门诊名单',
-    url: 'https://www.shca.org.cn/Home/menzhen/' + path,
+    url,
     select: (p: Profile) => !!sections[p.department],
     extract: outpatient,
   })),
@@ -159,9 +139,43 @@ const catalog: Source[] = [
         : null,
   },
 ]
+const indexRoot = 'https://raw.githubusercontent.com/hhm54322/Studio-huanyu-Server/public-schedules/'
+
+type Reader = (url: string) => ReturnType<typeof publicDocument>
+function retryable(error: unknown) {
+  if (error instanceof PublicSourceError) return /^http_5\d\d$/.test(error.reason)
+  const code = String((error as NodeJS.ErrnoException)?.code)
+  return ['6','7','18','28','35','52','55','56','ABORT_ERR','EAI_AGAIN','ECONNRESET','ECONNREFUSED','ETIMEDOUT','EPROTO'].includes(code)
+}
+
+async function fetchPartner(source: Source, read: Reader) {
+  let response
+  try {
+    response = await read(source.url)
+  } catch (err) {
+    if (!retryable(err)) throw err
+    if (schedules.includes(source.url)) {
+      // Only on transport failure. A changed HTML layout or missing doctor
+      // must never be overridden by an older copy of the schedule.
+      const copy = await read(indexRoot + source.key + '.json')
+      const index = readIndex(copy.doc, source.url)
+      return {
+        via: 'scheduled-index', digest: index.digest, checkedAt: index.checkedAt,
+        lookup: lookupSchedule(index.rows, sections),
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    response = await read(source.url)
+  }
+  return {
+    via: 'direct', digest: response.digest, checkedAt: response.checkedAt,
+    lookup: source.extract(response.doc),
+  }
+}
+
 export async function verifyPartners(
   db: Db,
-  read: (url: string) => ReturnType<typeof publicDocument> = publicDocument,
+  read: Reader = publicDocument,
 ) {
   const { rows } =
     await db.query<Profile>(`SELECT r.id,r.site,r.revision,s.revision AS site_revision,p.revision AS person_revision,
@@ -176,13 +190,17 @@ export async function verifyPartners(
     if (!targets.length) continue
     let lookup: ReturnType<Source['extract']> | undefined
     let digest = ''
-    const at = new Date().toISOString()
+    let at = new Date().toISOString()
+    let via = 'failed'
     try {
-      const response = await read(source.url)
-      lookup = source.extract(response.doc)
-      digest = response.digest
-    } catch {
-      console.warn('Partner source unavailable', source.key)
+      const result = await fetchPartner(source, read)
+      lookup = result.lookup
+      digest = result.digest
+      via = result.via
+      at = result.checkedAt
+    } catch (error) {
+      console.warn('Partner source unavailable', source.key,
+        error instanceof PublicSourceError ? error.reason : (error as NodeJS.ErrnoException)?.code ?? 'invalid source')
     }
     const checks = targets.map((p) => {
       const facts = lookup?.(p)
@@ -200,11 +218,13 @@ export async function verifyPartners(
  FROM jsonb_to_recordset($1::jsonb) AS x(check_id text,id text,status text,facts jsonb,revision integer,person_revision integer,site_revision integer)
  ON CONFLICT(id) DO UPDATE SET checked_at=excluded.checked_at,url=excluded.url,kind=excluded.kind,status=excluded.status,
  facts=excluded.facts,digest=excluded.digest,role_revision=excluded.role_revision,person_revision=excluded.person_revision,site_revision=excluded.site_revision
- WHERE partner_evidence.checked_at<=excluded.checked_at`,
+ WHERE partner_evidence.checked_at<=excluded.checked_at
+    OR (partner_evidence.status='来源异常' AND excluded.status<>'来源异常' AND excluded.checked_at>now()-interval '6 hours')`,
       [JSON.stringify(checks), source.kind, source.url, at, digest],
     )
     stats.push({
       key: source.key,
+      via,
       available: !!lookup,
       matched: checks.filter((r) => r.status === '有对应记录').length,
     })

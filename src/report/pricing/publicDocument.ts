@@ -54,6 +54,7 @@ export async function publicDocument(
       'www.england.nhs.uk',
       'www.cms.gov',
       'www.shca.org.cn',
+      'rjvpn2.rjh.com.cn',
       'summitks.com',
       'scottishmedicines.org.uk',
       'www.londonspine.com',

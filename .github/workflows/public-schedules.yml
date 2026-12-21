@@ -1,0 +1,48 @@
+name: Check public clinic schedules
+on:
+  schedule:
+    - cron: '23 */3 * * *'
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/public-schedules.yml
+      - ops/public-schedules.mjs
+      - src/partners/schedules.ts
+  workflow_dispatch:
+permissions: {}
+concurrency: public-clinic-schedules
+jobs:
+  refresh:
+    if: github.repository == 'hhm54322/Studio-huanyu-Server' && github.ref == 'refs/heads/master'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Update the independent schedule branch
+        run: |
+          git init -q -b public-schedules "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/out"
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          if git ls-remote --exit-code origin refs/heads/public-schedules; then
+            git fetch -q --depth=1 origin refs/heads/public-schedules
+            git checkout -q -B public-schedules FETCH_HEAD
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate both public tables
+        run: node --experimental-strip-types ops/public-schedules.mjs "$RUNNER_TEMP/out"
+      - name: Publish only department labels and comparison hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/out"
+          git add -- clinic0.json clinic1.json
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "Refresh verified clinic schedules"
+          header=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$header"
+          git -c "http.extraheader=AUTHORIZATION: basic $header" push origin HEAD:refs/heads/public-schedules
