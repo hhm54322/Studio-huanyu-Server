@@ -1,3 +1,4 @@
+import { channelRoutes } from './channel/routes.js'
 import {startPriceRefresh} from './report/pricing/retrieve.js'
 import cors from '@fastify/cors'
 import helmet from '@fastify/helmet'
@@ -39,6 +40,7 @@ await registerPatientSubmissionRoutes(app)
 await registerConsultationAdminRoutes(app)
 await registerExpertReviewRoutes(app)
 await registerContactAnalyticsRoutes(app)
+await app.register(channelRoutes)
 
 let stopPriceRefresh=()=>{}
 let shuttingDown = false

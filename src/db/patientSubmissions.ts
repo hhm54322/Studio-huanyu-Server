@@ -1,3 +1,5 @@
+import { transact } from '../channel/db.js'
+import { linkConsultation, ticketStatus } from '../channel/site.js'
 import { createHash, randomBytes } from 'node:crypto'
 import { pool } from './pool.js'
 import type { ConsultationSubmissionInput, DentalAssessmentInput } from '../validators/patientSubmissions.js'
@@ -13,21 +15,22 @@ export const hashIp = (ip?: string) => ip ? createHash('sha256').update(ip).dige
 export const createConsultationSubmission = async (
   input: ConsultationSubmissionInput,
   meta: { userAgent?: string; ip?: string },
-) => {
+) => transact(async db => {
   const payloadHash = createHash('sha256').update(JSON.stringify(input)).digest('hex')
-  const inserted = await pool.query(
+  const inserted = await db.sql.query(
     `INSERT INTO consultation_submissions
-       (request_id, name, contact, country, topic, report_status, budget, time_window, concern, locale, flow_mode, handoff_reason, source_context, payload_hash, user_agent, ip_hash${input.channelRef ? ', channel_ref' : ''})
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16${input.channelRef ? ', $17' : ''})
+       (request_id, name, contact, country, topic, report_status, budget, time_window, concern, locale, flow_mode, handoff_reason, source_context, payload_hash, user_agent, ip_hash, channel_ref)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
      ON CONFLICT (request_id) DO NOTHING
      RETURNING id, created_at, status`,
-    [input.requestId, input.name, input.contact, input.country, input.topic, input.reportStatus, input.budget, input.timeWindow, input.concern, input.locale, input.mode, input.handoffReason, input.sourceContext, payloadHash, meta.userAgent || null, hashIp(meta.ip), ...(input.channelRef ? [input.channelRef] : [])],
+    [input.requestId, input.name, input.contact, input.country, input.topic, input.reportStatus, input.budget, input.timeWindow, input.concern, input.locale, input.mode, input.handoffReason, input.sourceContext, payloadHash, meta.userAgent || null, hashIp(meta.ip), input.channelRef || null],
   )
   if (inserted.rows[0]) {
+    await linkConsultation(db, inserted.rows[0].id)
     return { ...(inserted.rows[0] as { id: string; created_at: string; status: string }), created: true }
   }
 
-  const existing = await pool.query(
+  const existing = await db.sql.query(
     `SELECT id, created_at, status, payload_hash
      FROM consultation_submissions
      WHERE request_id = $1`,
@@ -35,7 +38,7 @@ export const createConsultationSubmission = async (
   )
   if (existing.rows[0]?.payload_hash && existing.rows[0].payload_hash !== payloadHash) throw new ExpertError(409, 'CONSULTATION_CONFLICT', '咨询已提交，请勿重复更改。')
   return { ...(existing.rows[0] as { id: string; created_at: string; status: string }), created: false }
-}
+})
 
 export type ConsultationStatus = 'submitted' | 'in_progress' | 'waiting_user' | 'handoff' | 'resolved' | 'closed'
 
@@ -75,13 +78,20 @@ export const getConsultationSubmission = async (id: string) => {
   return result.rows[0] || null
 }
 
-export const updateConsultationStatus = async (id: string, status: ConsultationStatus) => {
-  const result = await pool.query(
-    `UPDATE consultation_submissions SET status = $2, updated_at = now() WHERE id = $1 RETURNING ${consultationSelect}`,
+export const updateConsultationStatus = async (id: string, status: ConsultationStatus) => transact(async db => {
+  const result = await db.sql.query(
+    `UPDATE consultation_submissions SET status = $2, updated_at = now() WHERE id = $1
+     RETURNING ${consultationSelect}, channel_ticket_id`,
     [id, status],
   )
-  return result.rows[0] || null
-}
+  if (!result.rowCount) return null
+  const { channel_ticket_id: ticketId, ...item } = result.rows[0]
+  if (ticketId) {
+    const ticket = await db.get('ticket', ticketId)
+    await db.save('ticket', { ...ticket, status: ticketStatus[status], updated: new Date().toISOString() })
+  }
+  return item
+})
 
 export type DentalUploadedFile = {
   fieldName: string

@@ -1,3 +1,4 @@
+import { channelMigrationSql } from '../channel/migration.js'
 import { closePool, pool } from './pool.js'
 import { consultationMigrationSql } from './consultationsMigration.js'
 import { migrateExpertReview } from '../expert/migration.js'
@@ -217,6 +218,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 try {
   await pool.query(baseMigrationSql)
   await pool.query(consultationMigrationSql)
+  await pool.query(channelMigrationSql)
   await migrateExpertReview(pool)
   await migrateContactAnalytics(pool)
   console.log('Database migration completed.')

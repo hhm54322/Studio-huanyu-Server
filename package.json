@@ -28,12 +28,17 @@
     "submissions:export": "tsx src/cli/submissions.ts export",
     "wa:dev": "tsx src/wa/main.ts",
     "wa:build": "tsc -p tsconfig.json && mkdir -p dist/wa/ui && cp src/wa/ui/* dist/wa/ui/",
-    "wa:test": "tsx --test src/wa/*.test.ts"
+    "wa:test": "tsx --test src/wa/*.test.ts",
+    "channel:admin": "tsx src/cli/channelAdmin.ts",
+    "channel:import": "tsx src/cli/importChannel.ts",
+    "channel:sync": "tsx src/cli/syncChannel.ts",
+    "test:channel": "tsx --test --test-concurrency=1 tests/channel/*.test.ts"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.2",
     "@fastify/helmet": "^12.0.1",
     "@fastify/multipart": "^10.0.0",
+    "@fastify/rate-limit": "^10.3.0",
     "@huggingface/transformers": "3.8.1",
     "dcmjs": "^0.51.1",
     "dotenv": "^16.4.7",

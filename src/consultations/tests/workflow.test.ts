@@ -1,3 +1,4 @@
+import { channelMigrationSql } from '../../channel/migration.js'
 import { before, after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -31,6 +32,7 @@ before(async () => {
   await pool.query(baseMigrationSql)
   await pool.query(consultationMigrationSql)
   await pool.query(consultationMigrationSql)
+  await pool.query(channelMigrationSql)
   await migrateExpertReview(pool)
   await pool.query('TRUNCATE consultation_submissions')
   for (const role of ['admin', 'expert']) {

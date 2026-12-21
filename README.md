@@ -1,5 +1,7 @@
 # Studio Huanyu Server
 
+官网、运营后台和渠道商门户共用 Fastify 与 PostgreSQL。启动、渠道管理员初始化、旧 SQLite 数据导入及切换步骤见[统一后端说明](docs/unified-backend.md)。
+
 Local backend for report submissions.
 
 ## First-party contact analytics (M05)
