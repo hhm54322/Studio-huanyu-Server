@@ -74,7 +74,6 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
       }
       const dbUpdateStartedAt = Date.now()
       await completePortalReport(request, reply, 'free', created.submission_no, report, input.basicInfo, input.channelRef)
-      await updateReportSubmissionResult(created.submission_no, 'generated', report)
       phaseDurationsMs.dbUpdate = Date.now() - dbUpdateStartedAt
       await writeReportGenerationEvent({
         event: 'generation_completed',

@@ -119,7 +119,12 @@ async function recordAssessment(db: Store, profile: Profile, type: ReportType, n
     assessment: type === 'free' ? '简易询价' : '专业评估',
     profile: { name: profile.fullName, country, contact, email: profile.email, need: profile.visitPurpose },
   })
-  return { ticketId: ticket.id, patientId: patient.id }
+  const { rows } = await db.sql.query(
+    'SELECT 1 FROM channel_accounts WHERE patient_id=$1',
+    [patient.id],
+  )
+  const canBind = !rows.length && (!existing || existing.email?.toLowerCase() === profile.email)
+  return { ticketId: ticket.id, patientId: canBind ? patient.id : undefined }
 }
 
 export async function completePortalReport(request: FastifyRequest, reply: FastifyReply,

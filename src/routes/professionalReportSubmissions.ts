@@ -255,7 +255,6 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
       await completePortalReport(request, reply, 'professional', created.submission_no, report, {
         ...input.patient, visitPurpose: input.medical.visitPurpose,
       }, input.channelRef)
-      await updateProfessionalReportSubmissionResult(created.submission_no, 'generated', report)
       phaseDurationsMs.dbUpdate = Date.now() - dbUpdateStartedAt
       await writeReportGenerationEvent({
         event: 'generation_completed',
