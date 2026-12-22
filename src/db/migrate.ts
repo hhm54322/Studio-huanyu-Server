@@ -1,4 +1,7 @@
 import { channelMigrationSql } from '../channel/migration.js'
+import {orderSql} from '../partners/orders.js'
+import { researchSql } from '../partners/research.js'
+import { partnerSql } from '../partners/directory.js'
 import { closePool, pool } from './pool.js'
 import { consultationMigrationSql } from './consultationsMigration.js'
 import { migrateExpertReview } from '../expert/migration.js'
@@ -220,6 +223,9 @@ try {
   await pool.query(consultationMigrationSql)
   await pool.query(channelMigrationSql)
   await migrateExpertReview(pool)
+  await pool.query(partnerSql)
+  await pool.query(researchSql)
+  await pool.query(orderSql)
   await migrateContactAnalytics(pool)
   console.log('Database migration completed.')
 } finally {

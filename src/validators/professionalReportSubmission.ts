@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { careNeedValues, expectedTreatmentTimeValues } from '../report/patientIntent.js'
 
-const supportedLocales = ['zh', 'en', 'id', 'ru', 'mn'] as const
+const supportedLocales = ['zh', 'en', 'id', 'ms', 'pt', 'ru', 'mn'] as const
 const genders = ['male', 'female', 'other'] as const
 const urgencyLevels = ['routine', 'priority', 'urgent'] as const
 

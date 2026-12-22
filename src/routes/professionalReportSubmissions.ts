@@ -1,3 +1,8 @@
+import { localizeStrings } from '../report/reportLocale.js'
+import { claimOrder, beginGeneration, finishGeneration, releaseOrder, canReadProfessional, owner } from '../partners/orders.js'
+import { unlockedExperts } from '../partners/freeView.js'
+import type { PartnerMatch } from '../partners/match.js'
+import { ExpertError } from '../expert/schema.js'
 import { mkdir, stat } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
 import path from 'node:path'
@@ -21,6 +26,7 @@ import {
   writeReportGenerationEvent,
 } from '../report/generationEventLog.js'
 import { generateProfessionalReport } from '../report/professionalGenerator.js'
+import type { ProfessionalReport } from '../report/professionalTypes.js'
 import {
   professionalReportSubmissionSchema,
   type ProfessionalParsedFile,
@@ -176,14 +182,8 @@ const parseMultipartSubmission = async (request: FastifyRequest): Promise<Multip
   return {
     input: professionalReportSubmissionSchema.parse({
       ...rawPayload,
-      uploadedFiles: [
-        ...(Array.isArray(rawPayload.uploadedFiles) ? rawPayload.uploadedFiles : []),
-        ...uploadedFiles,
-      ],
-      parsedFiles: [
-        ...(Array.isArray(rawPayload.parsedFiles) ? rawPayload.parsedFiles : []),
-        ...parsedFiles,
-      ],
+      uploadedFiles,
+      parsedFiles,
     }),
     phaseDurationsMs,
     parsedFileMetrics,
@@ -194,17 +194,20 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
   app.post('/api/professional-report-submissions', async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store')
     if (!allowedOrigin(request)) return reply.code(403).send({ error: 'INVALID_ORIGIN' })
+    let claim: Awaited<ReturnType<typeof claimOrder>> | undefined
+    let completed = false
     let createdSubmissionNo = ''
     let logMeta: Partial<GenerationLogMeta> = {}
     const startedAt = Date.now()
     try {
+      claim = await claimOrder(request)
       const parseStartedAt = Date.now()
-      const multipartResult = request.isMultipart()
-        ? await parseMultipartSubmission(request)
-        : null
-      const input = multipartResult
-        ? multipartResult.input
-        : professionalReportSubmissionSchema.parse(request.body)
+      if (!request.isMultipart()) throw new ExpertError(400, 'UPLOAD_REQUIRED', '请上传病历资料。')
+      const multipartResult = await parseMultipartSubmission(request)
+      const input = multipartResult.input
+      if (!input.parsedFiles.some(file => ['parsed', 'partial'].includes(file.status) && file.text.trim())) {
+        throw new ExpertError(422, 'UNREADABLE_RECORDS', '请上传清晰可读取的病历资料。')
+      }
       await validateReportAccount(request, input.patient.email)
       const parseRequestDurationMs = Date.now() - parseStartedAt
       const phaseDurationsMs: Record<string, number> = {
@@ -230,7 +233,7 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
         ip: request.ip,
       })
       createdSubmissionNo = created.submission_no
-      await updateProfessionalReportSubmissionResult(created.submission_no, 'generating', null)
+      await beginGeneration(claim,created.submission_no)
       phaseDurationsMs.dbCreate = Date.now() - dbCreateStartedAt
       await writeReportGenerationEvent({
         event: 'generation_started',
@@ -241,9 +244,11 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
       }).catch((logError) => request.log.error(logError))
 
       const generationStartedAt = Date.now()
-      let report
+      let report: ProfessionalReport
+      let matches: PartnerMatch[] = []
       try {
         report = await generate(input, created.submission_no, {
+          onPartners: selected => { matches = selected },
           onPhaseDuration: (phase, durationMs) => {
             phaseDurationsMs[phase] = durationMs
           },
@@ -252,9 +257,53 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
         phaseDurationsMs.reportGeneration = Date.now() - generationStartedAt
       }
       const dbUpdateStartedAt = Date.now()
-      await completePortalReport(request, reply, 'professional', created.submission_no, report, {
+      if (report.generatedBy !== 'llm') throw new Error('Professional report did not meet delivery criteria')
+      const experts = await unlockedExperts(matches, input.locale)
+      const { patientSnapshot, tabs, ...body } = report
+      // Keep personal names and upload metadata out of the translation batches.
+      const { patient, uploadedFiles, parsedFiles, ...summary } = patientSnapshot
+      const safeTabs = tabs?.filter(tab => tab.key !== 'topDoctors')
+      const localized = await localizeStrings({
+        body,
+        tabs: safeTabs,
+        summary,
+        fileSummaries: parsedFiles.map(file => file.summary),
+        qualifications: experts.map(({ department, title, focus, evidence }) => ({
+          department,
+          title,
+          focus,
+          facts: evidence.map(item => item.facts),
+        })),
+      }, input.locale)
+      const delivery = {
+        ...localized.body,
+        tabs: localized.tabs,
+        patientSnapshot: {
+          ...localized.summary,
+          patient,
+          uploadedFiles,
+          parsedFiles: parsedFiles.map((file, index) => ({
+            ...file,
+            summary: localized.fileSummaries[index],
+          })),
+        },
+        expertMatches: experts.map((expert, index) => {
+          const { facts, ...copy } = localized.qualifications[index]
+          return {
+            ...expert,
+            ...copy,
+            evidence: expert.evidence.map((item, factIndex) => ({
+              ...item,
+              facts: facts[factIndex],
+            })),
+          }
+        }),
+      }
+      await completePortalReport(request, reply, 'professional', created.submission_no, delivery, {
         ...input.patient, visitPurpose: input.medical.visitPurpose,
       }, input.channelRef)
+      await finishGeneration(claim, created.submission_no, delivery)
+      completed = true
       phaseDurationsMs.dbUpdate = Date.now() - dbUpdateStartedAt
       await writeReportGenerationEvent({
         event: 'generation_completed',
@@ -272,13 +321,17 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
         submissionNo: created.submission_no,
         status: 'generated',
         createdAt: created.created_at,
-        report,
+        report: delivery,
       })
     } catch (error) {
+      if (claim && !completed) {
+        await releaseOrder(claim).catch(() => request.log.error('Order release failed'))
+      }
       if (error instanceof ChannelError && !createdSubmissionNo) {
         return reply.code(error.status).send({ error: error.message })
       }
-      if (error instanceof ZodError) {
+      if (error instanceof ExpertError) return reply.code(error.status).send({success:false,error:error.code,message:error.message})
+      if (error instanceof ZodError && !createdSubmissionNo) {
         return reply.code(400).send({
           success: false,
           error: 'VALIDATION_ERROR',
@@ -290,8 +343,8 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
         })
       }
 
-      request.log.error(error)
-      if (createdSubmissionNo) {
+      request.log.error({ submissionNo:createdSubmissionNo }, "Professional submission failed")
+      if (createdSubmissionNo && !completed) {
         await writeReportGenerationEvent({
           event: 'generation_completed',
           mode: 'professional',
@@ -320,7 +373,7 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
     const { submissionNo } = request.params as { submissionNo: string }
     const row = await getProfessionalReportSubmission(submissionNo)
 
-    if (!row || !await canReadReport(request, row)) {
+    if (!row || !await canReadReport(request, row) || !await canReadProfessional(row.submission_no, owner(request))) {
       return reply.code(404).send({
         success: false,
         error: 'NOT_FOUND',

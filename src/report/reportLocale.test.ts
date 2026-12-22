@@ -46,3 +46,56 @@ test('deduplicates repeated labels across large nested reports and limits parall
   assert.equal(output[139].items[0], 'Record 139')
   assert.equal(output[139].score, 139)
 })
+
+test('localizes post-generation labels in the selected language without translating the source URL or changing amounts', async () => {
+  const url = 'https://example.org/rates/2026?a=2'
+  const note = 'Public reference CNY 24.5 · ' + url
+  const visible = {note, copy: note, count: 42, local: 'Tarifa local'}
+  const inLanguage = await localizeStrings(visible, 'pt', async (values,language) => {
+    assert.equal(language,'Portuguese')
+    assert.deepEqual(values,['Public reference CNY 24.5'])
+    return ['Referência pública CNY 24.5']
+  }, new Set([note]))
+  assert.equal(inLanguage.note, 'Referência pública CNY 24.5 · ' + url)
+  assert.equal(inLanguage.note, inLanguage.copy)
+  assert.equal(inLanguage.local,visible.local)
+  assert.equal(inLanguage.count,42)
+  for(const bad of ['CNY 245','CNY 24.5 https://example.net','CNY 24.5 <a>']) {
+    await assert.rejects(localizeStrings(note,'ms',async()=>[bad],new Set([note])),/Incomplete report localization/)
+  }
+})
+
+test('local billing terms preserve prices, citations and provenance',async()=>{
+ const {reportTerms}=await import('./reportTerms.js')
+ const url='https://example.org/course/Checked'
+ const pricing={scope:'municipal class I'}
+ const report={pricing,note:'municipal class I · IMRT CNY 1,900/session, max billed 24 sessions, base cap 45,600 · Checked 2026-12-21 · '+url}
+ for(const locale of ['id','ms','pt']){
+  const localized=reportTerms(report,locale)
+  assert.equal(localized.pricing,pricing)
+  assert.ok(localized.note.endsWith(url))
+  assert.doesNotMatch(localized.note.split('https')[0],/class I|session|base cap|Checked|max billed/)
+  assert.deepEqual(localized.note.match(/[0-9,.]+/g),report.note.match(/[0-9,.]+/g))
+ }
+ assert.deepEqual(reportTerms(report,'en'),report)
+})
+
+test('repair also covers English route notes within local prose and preserves reference ids', async () => {
+  const { repairForeignCopy } = await import('./reportLocale.js')
+  const pricing={references:[{id:'clinic',summaryEn:'Clinic with follow-up care'}]}
+  const input={aning:{pricing,world:{routes:[{method:'Screening with ECG',wait:'Precheck 1 hari'}]}}} as unknown as Parameters<typeof repairForeignCopy>[0]
+  const fixed=await repairForeignCopy(input,'id',async(values)=>{
+    assert.deepEqual(values,['Screening with ECG'])
+    return ['Pemeriksaan dengan EKG']
+  })
+  assert.equal(fixed.aning?.world.routes[0].method,'Pemeriksaan dengan EKG')
+  assert.equal(fixed.aning?.world.routes[0].wait,'Pratinjau awal 1 hari')
+  assert.deepEqual(fixed.aning?.pricing,pricing)
+  await assert.rejects(repairForeignCopy(input,'pt',async values=>values),/Incomplete report localization/)
+})
+
+test('reject an extra numeral and request stricter placeholder preservation', async () => {
+  const out = await localizeStrings('单人陪同，行程 2 天', 'en', async (_values,_lang,strict) =>
+    [strict ? 'One companion, [[N0]] days' : '1 companion, 2 days'])
+  assert.equal(out, 'One companion, 2 days')
+})

@@ -16,26 +16,35 @@ const storage = new AsyncLocalStorage<Store>()
 
 // Only embeddings of currently eligible published passages are reused. Author,
  // validity, approval, exclusions and patient applicability are checked per request.
-const publishedVectors = new Map<string, number[]>()
+const publishedVectors = new Map<string, { revision: string; vector: number[] }>()
 async function candidateVectors(candidates: MatchCandidate[]) {
  const rows = candidates.map(k => {
   const text = passageText(k), hash = semanticHash(text)
   return { k, text, hash, key: [semanticModel,k.id,k.version,hash].join(':') }
  })
- const missing = rows.filter(r => !publishedVectors.has(r.key))
- const cached = missing.length ? (await pool.query('SELECT * FROM expert_knowledge_vectors WHERE knowledge_id=ANY($1::uuid[]) AND model=$2', [missing.map(r => r.k.id), semanticModel])).rows : []
+ // A process cache hit can outlive a repair or invalidation in PostgreSQL.
+ // Check the exact version in one round trip, returning vector bytes only for changed rows.
+ const cached = (await pool.query(`
+  SELECT q.ord, v.xmin::text AS revision,
+         CASE WHEN v.xmin::text IS DISTINCT FROM q.revision THEN v.embedding END AS embedding
+  FROM unnest($1::uuid[],$2::integer[],$3::text[],$4::text[]) WITH ORDINALITY
+       AS q(id,version,hash,revision,ord)
+  LEFT JOIN expert_knowledge_vectors v ON v.knowledge_id=q.id AND v.knowledge_version=q.version
+   AND v.content_hash=q.hash AND v.model=$5 ORDER BY q.ord`,
+  [rows.map(r=>r.k.id), rows.map(r=>r.k.version), rows.map(r=>r.hash),
+   rows.map(r=>publishedVectors.get(r.key)?.revision ?? null), semanticModel])).rows
  const vectors: number[][] = []
- for (const { k,text,hash,key } of rows) {
+ for (const [i,{ k,text,hash,key }] of rows.entries()) {
   const memory = publishedVectors.get(key)
-  if (memory) { vectors.push(memory); continue }
-  const found = cached.find(v => v.knowledge_id === k.id && v.knowledge_version === k.version && v.content_hash === hash)
-  let vector = found?.embedding
+  let {revision,embedding:vector}=cached[i]
+  if (memory && revision === memory.revision) { vectors.push(memory.vector); continue }
   if (!Array.isArray(vector) || vector.length !== 384 || !vector.every((n: unknown) => typeof n === 'number' && Number.isFinite(n)) || !vector.some((n:number)=>n!==0)) {
    vector = (await embedTexts([text], 'passage'))[0]
-   await pool.query(`INSERT INTO expert_knowledge_vectors(knowledge_id,knowledge_version,model,content_hash,embedding) VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT(knowledge_id,knowledge_version,model,content_hash) DO UPDATE SET embedding=EXCLUDED.embedding`, [k.id, k.version, semanticModel, hash, JSON.stringify(vector)])
+   const saved=await pool.query(`INSERT INTO expert_knowledge_vectors(knowledge_id,knowledge_version,model,content_hash,embedding) VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT(knowledge_id,knowledge_version,model,content_hash) DO UPDATE SET embedding=EXCLUDED.embedding RETURNING xmin::text AS revision`, [k.id, k.version, semanticModel, hash, JSON.stringify(vector)])
+   revision=saved.rows[0].revision
   }
   if (publishedVectors.size >= 2048) publishedVectors.delete(publishedVectors.keys().next().value!)
-  publishedVectors.set(key,vector)
+  publishedVectors.set(key,{revision,vector})
   vectors.push(vector)
  }
  return vectors

@@ -1,3 +1,5 @@
+import {bindUpgrade} from '../partners/orders.js'
+import { publicReport } from '../partners/freeView.js'
 import type { FastifyInstance } from 'fastify'
 import { ZodError } from 'zod'
 import { createReportSubmission, getReportSubmission, updateReportSubmissionResult } from '../db/reportSubmissions.js'
@@ -85,6 +87,8 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
         generatedBy: report.generatedBy,
       }).catch((logError) => request.log.error(logError))
 
+      await bindUpgrade(request,reply,created.submission_no)
+      reply.header('Cache-Control','private, no-store')
       return reply.code(201).send({
         success: true,
         submissionId: created.id,
@@ -95,13 +99,13 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
         selectedRegions: input.selectedRegions,
         uploadedFiles: input.uploadedFiles,
         parsedFiles: input.parsedFiles,
-        report,
+        report: await publicReport(report,input.locale),
       })
     } catch (error) {
       if (error instanceof ChannelError && !createdSubmissionNo) {
         return reply.code(error.status).send({ error: error.message })
       }
-      if (error instanceof ZodError) {
+      if (error instanceof ZodError && !createdSubmissionNo) {
         return reply.code(400).send({
           success: false,
           error: 'VALIDATION_ERROR',
@@ -151,6 +155,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
       })
     }
 
+    reply.header('Cache-Control','private, no-store')
     return reply.send({
       success: true,
       submissionId: row.id,
@@ -177,7 +182,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
       selectedRegions: row.selected_regions,
       uploadedFiles: row.uploaded_files,
       parsedFiles: row.parsed_files,
-      report: row.report_result,
+      report: await publicReport(row.report_result,row.locale),
     })
   })
 }

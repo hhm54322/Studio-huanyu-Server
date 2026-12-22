@@ -193,7 +193,7 @@ export const generatedReportSchema = z.object({
   layoutSections: z.array(reportLayoutSectionSchema).optional(),
   disclaimer: z.string(),
   generatedBy: z.enum(['llm', 'rules']),
-  aning: aningSchema.optional(),
+  aning: aningSchema,
   freeAssessmentVersion: z.literal(1).optional(),
   generatedAt: z.string().datetime().optional(),
 })

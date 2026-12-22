@@ -4,13 +4,10 @@ type Budget = z.infer<typeof budget>
 type Range = Budget['alternativeCny']
 export function total(items: Budget['medical']): Range {
   if (!items.length || items.some((i) => !i.cny)) return null
-  return items.reduce<[number, number]>(
-    (a, b) => [a[0] + b.cny![0], a[1] + b.cny![1]],
-    [0, 0],
-  )
+  return items.reduce<[number, number]>((a, b) => [a[0] + b.cny![0], a[1] + b.cny![1]], [0, 0])
 }
 export const estimate = budget.omit({ score: true }).extend({
-  medical: budget.shape.medical.min(5),
+  medical: budget.shape.medical.max(9),
   stayDays: z.number().int().positive().max(730),
   living: budget.shape.living.length(4),
   extras: z.array(budget.shape.medical.element).max(4),
@@ -29,9 +26,7 @@ function overlapsBase(row: Budget['medical'][number], x: Estimate) {
   const pet = /PET[\s/–-]*CT/i
   return (
     pet.test(row.item) &&
-    x.medical.some(
-      (m) => pet.test(m.item) && !/不含|除外|excluding/i.test(m.item),
-    )
+    x.medical.some((m) => pet.test(m.item) && !/不含|除外|excluding/i.test(m.item))
   )
 }
 export function review(x: Estimate) {
@@ -45,8 +40,7 @@ export function review(x: Estimate) {
     const key = row.item.toLowerCase().replace(/[\s，、（）()]/g, '')
     if (seen.has(key)) issues.push('重复项目 ' + row.item)
     seen.add(key)
-    if (row.cny && row.cny[1] > row.cny[0] * 2.5)
-      issues.push('跨度需解释 ' + row.item)
+    if (row.cny && row.cny[1] > row.cny[0] * 2.5) issues.push('跨度需解释 ' + row.item)
   }
   const sum = total(x.medical)
   if (sum && sum[1] > 2.5 * sum[0]) issues.push('常规总额跨度需解释')
@@ -69,13 +63,7 @@ const labels = {
     'Зөрүү их тул эмнэлгээс тодруулна уу',
     'Эмчилгээ ба амьжиргааны зардал',
   ],
-  zh: [
-    '按条件另计',
-    '含此项的医疗合计',
-    '待核实',
-    '区间较宽，请先向医院核实',
-    '医疗与生活合计',
-  ],
+  zh: ['按条件另计', '含此项的医疗合计', '待核实', '区间较宽，请先向医院核实', '医疗与生活合计'],
   en: [
     'Conditional extra',
     'Medical total with this item',
@@ -121,15 +109,10 @@ export function finalizeEstimate(x: Estimate, locale: string): Budget {
       Number(weeks[2] ?? weeks[1]) >= Number(weeks[1])
     ) {
       stayDays = Number(weeks[2] ?? weeks[1]) * 7
-      base.stay =
-        '完整疗程按 ' +
-        stayDays +
-        ' 天计算生活预算，另需向医院确认评估和等候时间。'
+      base.stay = '完整疗程按 ' + stayDays + ' 天计算生活预算，另需向医院确认评估和等候时间。'
     }
   }
-  const extras = x.extras.filter(
-    (r) => !isAlternative(r, x) && !overlapsBase(r, x),
-  )
+  const extras = x.extras.filter((r) => !isAlternative(r, x) && !overlapsBase(r, x))
   const unit =
     {
       zh: '天',
@@ -146,22 +129,11 @@ export function finalizeEstimate(x: Estimate, locale: string): Budget {
     return {
       ...row,
       cny: [Math.round(lo * stayDays), Math.round(hi * stayDays)],
-      note:
-        'CNY ' +
-        lo +
-        '–' +
-        hi +
-        ' × ' +
-        stayDays +
-        ' ' +
-        unit +
-        ' · ' +
-        row.note,
+      note: 'CNY ' + lo + '–' + hi + ' × ' + stayDays + ' ' + unit + ' · ' + row.note,
     }
   })
   const issues = review({ ...x, extras })
-  if (issues.some((s) => s.startsWith('重复')))
-    throw Error('Overlapping budget lines')
+  if (issues.some((s) => s.startsWith('重复'))) throw Error('Overlapping budget lines')
   const fmt = (r: Range) =>
     r ? 'CNY ' + r.map((n) => n.toLocaleString('en-US')).join('–') : unknown
   const additions = extras.map((row) =>
@@ -172,10 +144,7 @@ export function finalizeEstimate(x: Estimate, locale: string): Budget {
     ].join(' · '),
   )
   const notice = issues.length ? wide + ' · ' : ''
-  const advice = [
-    notice + trip + ' ' + fmt(total([...base.medical, ...base.living])),
-    ...additions,
-  ]
+  const advice = [notice + trip + ' ' + fmt(total([...base.medical, ...base.living])), ...additions]
   return budget.parse({
     ...base,
     extras,
@@ -188,6 +157,6 @@ export const scope =
   '对比国家仅用于横向比较，不代表住址、国籍、签证、保险或出发地，禁止据此称患者来自某地。以患者能做预算决策为目标，先讲在中国能解决什么、适用前提，再给出下一步和最大不确定性。按国际患者全额自费、中国可接诊的公立三级医院普通部（海外用当地同等级常规自费渠道）、常规非特需、单次完整标准疗程估算，不混国际部/VIP、医保报销价、复发救治与并发症极端开支。无法确认普通部接诊需注明。各地保持相同项目和治疗阶段，分开常规与替代；明确仅为模型情景估算，未取得医院报价。不能把单项技术价格当全疗程。未提供病理分期时明确标注假设，不当作个人方案。'
 export const budgetPrompt = `仅输出对象，以下键全部必填。
 disease 病名和待确认信息。factors 为对象{access,pathway,logistics,readiness}，只填整数。评估来华服务可行性，不是治愈概率。access 0-35 国内对应专科与技术可获得性，pathway 0-30 评估与诊疗路径可落实程度，logistics 0-20 接诊、行程及随访可操作性，readiness 0-15 现有材料准备度。每项充分取高、存在障碍取低，未知如实说明；材料缺失本身仅影响准备度，不重复扣分。不要输出总分，程序计算。
-message 阿宁对你说，第二人称先答是否值得进一步评估、解释优势与限制，不复述分数。next 优先补齐的资料及下一步，uncertainty 最大变数和如何消除，stay 在华停留，firstVisit 抵达至初诊，course 完整主要疗程。区分仅评估和做完治疗。standard 常规基准情景名称，standardNote 写明机构口径、自费、疗程、包含和排除项、非正式报价。alternative 备选名称，alternativeNote 适用限制与同口径费用构成，alternativeCny 独立备选医疗总价。
-medical 是5至9项不重叠的基准医疗明细；按实际收费单元拆分，检查、核心治疗、必要支持、复查等，打包收费不能重复计算，禁止凑数或兜底杂费，核对血检与复查、定位与打包照射无重叠。extras 是1至4个独立可选增量，每一项必须能单独加在基准上，note写触发条件、计价单位与假设，不得含粒子治疗、国际部升级、替代方案或已计入项目。非必要项目对总额影响大的优先，不含陪护、翻译和生活费。stayDays 是一名患者做完整个常规疗程的住宿天数，取与stay一致的单一整数。living 严格依序四项：住宿、市内交通、餐饮日常、签证保险备用金。前三项cny必须填每天的人民币单价区间，不填总价，由程序乘stayDays，最后一项填一次性总价。note只写计价依据，不重复单价天数。以上数组元素均为{item,cny,note}，item短名称，note说明包括什么、按几次或几天、价格变化原因、已带资料能否免重复。cny和alternativeCny用人民币元[低,高]或null。上下限必须是同一场景同一服务量的合理区间，不能拼接最便宜和最贵医院；不确定时保留不确定性，不可为了缩小跨度编造单价或精度。不自行输出合计。
+message 阿宁对你说，第二人称先答是否值得进一步评估、解释优势与限制，不复述分数。next 优先补齐的资料及下一步，uncertainty 最大变数和如何消除，stay 在华停留，firstVisit 抵达至初诊，course 完整主要疗程。区分仅评估和做完治疗。planComparison 用一句话说明两类情景的关键区别。standardDescription、alternativeDescription 分别用一句话解释各方案的作用和适用限制，省略名称和价格，不重复报价构成，不作个体治疗建议。standard 常规基准情景名称，standardNote 写明机构口径、自费、疗程、包含和排除项、非正式报价。alternative 备选名称，alternativeNote 适用限制与同口径费用构成，alternativeCny 独立备选医疗总价。
+medical 是1至9项不重叠的基准医疗明细；按实际收费单元拆分，检查、核心治疗、必要支持、复查等，打包收费不能重复计算，禁止凑数或兜底杂费，核对血检与复查、定位与打包照射无重叠。extras 是0至4个独立可选增量，每一项必须能单独加在基准上，note写触发条件、计价单位与假设，不得含粒子治疗、国际部升级、替代方案或已计入项目。非必要项目对总额影响大的优先，不含陪护、翻译和生活费。stayDays 是完整常规疗程的在华生活预算天数，取与stay一致的1至730的单一整数。当日往返按1天估算交通餐饮，未住宿则住宿金额为null，备注说明无需住宿。living 严格依序四项：住宿、市内交通、餐饮日常、签证保险备用金。前三项cny必须填每天的人民币单价区间，不填总价，由程序乘stayDays，最后一项填一次性总价。note只写计价依据，不重复单价天数。以上数组元素均为{item,cny,note}，item短名称，医疗明细可以另带chartLabel作为图例短名称（保留项目含义，省略细节，不带数字和价格），note说明包括什么、按几次或几天、价格变化原因、已带资料能否免重复。cny和alternativeCny用人民币元[低,高]或null。上下限必须是同一场景同一服务量的合理区间，不能拼接最便宜和最贵医院；不确定时保留不确定性，不可为了缩小跨度编造单价或精度。不自行输出合计。
 costAdvice 解释最大开支和先询价的项目，reminders 三条字符串分别解释估价依据及局限、浮动因素、除外项。`

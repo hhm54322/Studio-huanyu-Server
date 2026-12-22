@@ -1,5 +1,7 @@
 import { channelRoutes } from './channel/routes.js'
 import { portalRoutes } from './routes/portal.js'
+import {registerOrders} from './partners/orders.js'
+import { startPartnerChecks } from './partners/verify.js'
 import {startPriceRefresh} from './report/pricing/retrieve.js'
 import cors from '@fastify/cors'
 import helmet from '@fastify/helmet'
@@ -24,8 +26,8 @@ const app = Fastify({
 
 await app.register(helmet)
 await app.register(cors, {
-  origin: config.corsOrigin.split(',').map((origin) => origin.trim()),
   credentials: true,
+  origin: config.corsOrigin.split(',').map((origin) => origin.trim()),
 })
 await app.register(multipart, {
   limits: {
@@ -36,6 +38,7 @@ await app.register(multipart, {
 
 app.get('/health', async () => ({ ok: true }))
 
+await registerOrders(app)
 await registerReportSubmissionRoutes(app)
 await registerProfessionalReportSubmissionRoutes(app)
 await registerPatientSubmissionRoutes(app)
@@ -45,6 +48,7 @@ await registerContactAnalyticsRoutes(app)
 await app.register(channelRoutes)
 await app.register(portalRoutes)
 
+let stopPartnerChecks = () => {}
 let stopPriceRefresh=()=>{}
 let shuttingDown = false
 
@@ -52,6 +56,7 @@ const shutdown = async () => {
   if (shuttingDown) return
   shuttingDown = true
   app.log.info('Shutting down server...')
+  stopPartnerChecks()
   stopPriceRefresh()
   await app.close()
   await closePool()
@@ -64,3 +69,4 @@ process.on('SIGTERM', shutdown)
 await app.listen({ port: config.port, host: config.host })
 
 stopPriceRefresh=startPriceRefresh()
+stopPartnerChecks = startPartnerChecks()

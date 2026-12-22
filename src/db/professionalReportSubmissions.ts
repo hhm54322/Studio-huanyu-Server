@@ -126,8 +126,9 @@ export const updateProfessionalReportSubmissionResult = async (
   submissionNo: string,
   status: 'generating' | 'generated' | 'failed',
   reportResult: unknown,
+  db: Pick<import('pg').PoolClient, 'query'> = pool,
 ) => {
-  const result = await pool.query<Pick<ProfessionalReportSubmissionRow, 'id' | 'submission_no' | 'report_status' | 'report_result' | 'updated_at'>>(
+  const result = await db.query<Pick<ProfessionalReportSubmissionRow, 'id' | 'submission_no' | 'report_status' | 'report_result' | 'updated_at'>>(
     `
     UPDATE professional_report_submissions
     SET report_status = $2,

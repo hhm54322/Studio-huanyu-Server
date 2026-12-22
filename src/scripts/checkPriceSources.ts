@@ -1,11 +1,15 @@
-import { sourceIds } from '../report/pricing/catalog.js'
-import { retrieve } from '../report/pricing/retrieve.js'
-const e = await retrieve(sourceIds)
-for (const r of e.records)
+import { refreshAll } from '../report/pricing/retrieve.js'
+import { centreIds } from '../report/pricing/centres.js'
+import { dataDir } from '../report/pricing/refresh.js'
+const { fees, counts, refs } = await refreshAll()
+for (const r of fees.records)
   console.log(
     r.id,
     r.checkedAt,
-    r.items.map((i) => i.method + ' ' + i.amount).join(', '),
+    r.items.map((i) => i.method + ' ' + i.currency + ' ' + i.amount).join(', '),
   )
-console.log(e.status, e.missing)
-if (e.status !== 'matched') process.exitCode = 1
+for (const r of counts) console.log(r.id, r.checkedAt, r.count)
+for (const r of refs.references) console.log(r.id, r.checkedAt, r.summary)
+console.log(fees.status, fees.missing, refs.flags, dataDir())
+if (fees.status !== 'matched' || counts.length !== centreIds.length || refs.flags.length)
+  process.exitCode = 1
