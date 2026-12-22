@@ -1,8 +1,8 @@
 {
  "index": {
   "url": "https://www.shca.org.cn/Home/menzhen/expert2/id/319",
-  "checkedAt": "2026-12-21T17:19:18.150Z",
-  "digest": "9d6319a467a20e54867eb1eaed154d85aecea4ff480854bf0bf58e86e4fda8cf",
+  "checkedAt": "2026-12-22T00:53:03.035Z",
+  "digest": "2477e2c5a6072fa37cf8868d4a90056f15fd7eaf09751a75f619cb11a410cf0a",
   "rows": [
    [
     "胸外科",
@@ -365,6 +365,7 @@
     "乳腺及泌尿肿瘤内科",
     [
      "0660d43f81cc790928b5e65df88676045f677c3dd951c7fefab2223f0aeeb8cf",
+     "5f9adfbce328fe485ffe964160e3eb8ecee3e5aceeb14f9e0ef5c594b7c0f67c",
      "86567615548b2b3bf4693e0d3666612b7ae7a49b525e9b02b4666ce4b619c98d",
      "9ce7cdd62bd7416a70b20237c9bd6a8001edfd0ba68c937fc61cbda99d45c3b0",
      "bd7f91f7368ee4ef095aa789555989773be095202c5c72e58d2d6c72c24cae2b",
@@ -519,7 +520,6 @@
      "10d56ddd2735880986042f11edca1e5b65005e4a4c96dbd4a0470feb5dc96cdc",
      "1b8cdebe8cea652c0caf4ceb4596a4b9305cd867aa3ded536ae234d4257ed64b",
      "21cf2c79038a5dd872b453233fd0cd8cb36c4d8085b5f5f614d1d773d6cb0bd8",
-     "31d4a782a45a1baf1710234dc1d84ff779ecdd3ac4e110ca04d9ef10b40fa576",
      "3494ced3102f4c51406402ab9ca911010beb2f804badb4e0278c4ae380075fa2",
      "394c93bd65ab72da18af8a041cb6ac8c9a56e2754f88003c42ee8168546c280c",
      "3e03151ad96ef9781e175f9b615dfced62bbadc9714efb21bd4d1137d1984317",
@@ -570,6 +570,7 @@
      "33c524d2c6da1ac37e829da4a12c4173e7df4d66ad95934c4f797f36fb4b59b0",
      "5e7cdddaf5469e7ba09856acc5e6e1e3cabfced8dcb20c1942127e36d1b8f47a",
      "669eec7b460330440a7f57023cf8dd22b52195266a5f859b382cf604ace3ab74",
+     "ad3de04b006d4dceb27fd026af502c885e9c2f64d226052e0ee4fda032c9c74e",
      "afc4e98353b7b36c54cdeb7fc0668be4469dd7698fcf34d2c794f6ee5b5d1e00",
      "ccb08d71693adab8d268ba058cc390edabbe79c2cb6458c50837943bd0b65679",
      "e2f8dfe03d5e83e2cfe80346d57276dbdba71384ea50c19c837f212667f9586e",
@@ -630,6 +631,12 @@
     ]
    ],
    [
+    "原发不明肿瘤和肉瘤恶黑",
+    [
+     "81719bcf61def1806cdcd24d7ac5c3e6981ee6bacd82a4901b0ab08f200850d1"
+    ]
+   ],
+   [
     "东院麻醉科",
     [
      "012dbe9e667046611f089a85912b4d5a1fa573625a1ce087bd2d8973ab86e9b4",
@@ -668,14 +675,8 @@
     [
      "04c200767b4e0bb66a358adc6600e7d73e137955bd173e4bf8ed338e8aa06a9a"
     ]
-   ],
-   [
-    "原发不明肿瘤和肉瘤恶黑",
-    [
-     "81719bcf61def1806cdcd24d7ac5c3e6981ee6bacd82a4901b0ab08f200850d1"
-    ]
    ]
   ]
  },
- "checksum": "b2f07108b0357a282b3be75d89390be923d5c692fcb3a108de38d2844cf74649"
+ "checksum": "834e4ef4646b94655df084926efab07a719750340af06727a204562b7504560c"
 }

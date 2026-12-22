@@ -1,8 +1,8 @@
 {
  "index": {
   "url": "https://www.shca.org.cn/Home/menzhen/tx2/id/320",
-  "checkedAt": "2026-12-21T17:19:16.996Z",
-  "digest": "21189a29e0fd8eadf95a8a1766dbb6ea1cb9737c3a6ab09dfa2d9afed2538350",
+  "checkedAt": "2026-12-22T00:53:01.988Z",
+  "digest": "63a1933f79fb518c9f50a5273ee9c1bfc3ce794da98f0cf1848428875fcc805b",
   "rows": [
    [
     "胸外科",
@@ -217,6 +217,13 @@
     ]
    ],
    [
+    "神经内分泌肿瘤中心",
+    [
+     "a3bbaed74cdc6b9ab4f7aee80a87e3608529478f579c0c9531c2931b2e7c5607",
+     "ab45ecba5efb013eb12200d922d73c5cfc5ec8d1d1c89219bc7ffc10d1476fc3"
+    ]
+   ],
+   [
     "消化肿瘤内科",
     [
      "0a40dc1f14e85d1cb16167683edb24cf55ed36a31b95fd20ac6c9cd300441c3a",
@@ -228,6 +235,13 @@
      "bb93e8c48106d0182aadca7d4da9b62ffd47c2fb0c2b17f3a7948f940c528ce2",
      "d4f923c2524b0aed9d56105d76f964d48a715c9d7980a8dc2addbfc2fc0902bf",
      "dbc9c07cdee55b87b6841063c21947150d9fb3ee3f10c0bc286b340e3447522c"
+    ]
+   ],
+   [
+    "核医学",
+    [
+     "0e1cff5f3abec16057899370b0e7d6a6c6a27c10302347b1ae8c636ab9b0a9de",
+     "b069e645e0cab36f94161649677c3fc7afba89a2414e596fb5c59dedb680e20f"
     ]
    ],
    [
@@ -330,20 +344,6 @@
     ]
    ],
    [
-    "神经内分泌肿瘤中心",
-    [
-     "a3bbaed74cdc6b9ab4f7aee80a87e3608529478f579c0c9531c2931b2e7c5607",
-     "ab45ecba5efb013eb12200d922d73c5cfc5ec8d1d1c89219bc7ffc10d1476fc3"
-    ]
-   ],
-   [
-    "核医学",
-    [
-     "0e1cff5f3abec16057899370b0e7d6a6c6a27c10302347b1ae8c636ab9b0a9de",
-     "b069e645e0cab36f94161649677c3fc7afba89a2414e596fb5c59dedb680e20f"
-    ]
-   ],
-   [
     "麻醉科",
     [
      "6e3d7ae161574b57ed1f2bd501a3fe2c7decdc85735ce6cba03d42d5b17f730c"
@@ -412,6 +412,12 @@
     ]
    ],
    [
+    "东院介入治疗科",
+    [
+     "fa971e04bbd2127963bd200a10d7fe5421db1c59315eb70efc7307d492dc2b72"
+    ]
+   ],
+   [
     "肿瘤内科头颈肿瘤",
     [
      "3d1d29e6b64423aadd42120c8cdb48c52617794dbcee806cdcf372d4c270f60b",
@@ -457,6 +463,7 @@
     "肿瘤内科(胸部肿瘤)",
     [
      "3a83303a5afc1e507d3c79cd4335987560a679ba51464fb838711b27cccb5dae",
+     "42c50036866bec5b9604b7fcfce2a77abf848de7101ef5de7d2315e0d28c6d07",
      "7b8e9bf04c375046295a72c83b1327d6d8259074b533ea12daee064c52dfc7ca"
     ]
    ],
@@ -497,14 +504,8 @@
      "2d2294060d2431ab92052ed914b75c0dc88afe1b9de2a3ba8bef8c5dde7e4ac1",
      "de8d55efc6acbc129dad46b503b18e270265fdac5acde66af0f72a10f44052fa"
     ]
-   ],
-   [
-    "东院介入治疗科",
-    [
-     "fa971e04bbd2127963bd200a10d7fe5421db1c59315eb70efc7307d492dc2b72"
-    ]
    ]
   ]
  },
- "checksum": "77d79e00ceda59ee5f9b6abc5e0acf5144f050d718065c507f9d55e92a392580"
+ "checksum": "fc5a145cc9fd0b4ac31782a2b04bbd8175ed17b3f97c1cec29555783abd8dfc7"
 }
