@@ -250,3 +250,16 @@ test('Shanghai published ceilings need both the expected table and the right cod
   assert.deepEqual(readTariffs('sh', header + body).map(t => t.amount), [8889, 9988])
   assert.equal(readTariffs('sh', header + body.replace('330609015', '330609014')).length, 1)
 })
+
+test('an applicable unit cap is named separately and never counted as a full course quote',()=>{
+ const r=report()
+ r.budget.alternativeCny=null
+ guardTotals(r.budget,r.world,sample(),'zh')
+ assert.equal(r.budget.alternativeCny,null)
+ assert.match(r.budget.alternativeNote,/单项疗程上限.*170,000/)
+ const other=report()
+ other.budget.alternativeCny=null
+ other.budget.alternative='other service'
+ guardTotals(other.budget,other.world,sample(),'zh')
+ assert.doesNotMatch(other.budget.alternativeNote??'',/170,000/)
+})

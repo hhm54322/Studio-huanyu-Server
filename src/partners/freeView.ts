@@ -163,6 +163,7 @@ export async function publicReport(raw: unknown, locale: string) {
         { length: Math.min(3, ids.length || view.aning.team.hospitals.length) },
         async (_, i) => ({
           role,
+          hospitalIndex: ids[i]?.hospitalIndex ?? i,
           department: departments[ids[i]?.hospitalIndex ?? i] ?? role,
           locked: true,
           upgrade,

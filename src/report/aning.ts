@@ -1,3 +1,5 @@
+import { readiness } from './readiness.js'
+import { reviewMissingRoutes } from './routeReview.js'
 import {populationReferences} from './pricing/cohorts.js'
 import { partnerMatches, prioritize, type PartnerMatch } from '../partners/match.js'
 import { scopeInstruction, sectionConflict, checkServiceScope } from './serviceScope.js'
@@ -117,7 +119,7 @@ function sections(
     ...new Set(input.selectedRegions.map((k) => regions[k]?.[0]?.name || k)),
   ].slice(0, 6)
   const comparisonScope = disease.includes('鼻咽癌')
-    ? '为了同范围比较，常规为完整IMRT基准预算（不代表建议单独放疗），不含化疗，化疗只在extras按一种明确假设的联合情景增量单列，备选栏为质子或重离子评估（不是推荐）。各地按适用技术区分，不能将备用放疗与化疗互换。常规医疗费用按病理复核、分期影像、化验、放疗定位与计划、全疗程照射、必要支持分列；若计划已打包在放疗内应合并。预算extras限定为同步化疗、普通病房短期住院、额外PET-CT三项独立增量；这三项不得在基准中计费，粒子治疗只能在alternative中出现。'
+    ? '为了同范围比较，常规为完整IMRT基准预算（不代表建议单独放疗），不含化疗，化疗只在extras按一种明确假设的联合情景增量单列，备选栏仅选择一种粒子技术的完整疗程作为预算情景（假设经评估适用，不是推荐）。仅咨询适用性时分开说明，不能用评估或计划价格代替疗程。各地按适用技术区分，不能将备用放疗与化疗互换。常规医疗费用按病理复核、分期影像、化验、放疗定位与计划、全疗程照射、必要支持分列；若计划已打包在放疗内应合并。预算extras限定为同步化疗、普通病房短期住院、额外PET-CT三项独立增量；这三项不得在基准中计费，粒子治疗只能在alternative中出现。'
     : sharedScope(disease, p.chiefComplaint)
   const countries = ['中国', ...destinations.filter((x) => x !== '中国')]
   const routeOrder = countries.flatMap((country) =>
@@ -208,10 +210,11 @@ function sections(
               '依据context的专科要求、病历证据及诉求生成。未上传或无法识别时不得声称读取到病历。资料不足只描述评估情景。urgent时先提示当地急诊排险，稳定后再考虑行程。mismatch时优先重新分诊。不适用的治疗字段按评估、筛查、复查的实际内容表达。' +
               scopeInstruction(p.chiefComplaint) +
               spec[key] +
+              '各地常规和备选必须采用相同服务范围。若基准为治疗，所有备选费用均指另一项完整治疗，不能用评估费替代。未明确备选时以一种具体技术为假设，不把多种技术合写成同一报价。' +
               (key === 'hospitals'
                 ? `只列出${count}家机构。有reviewedCentres时仅使用这些候选，按所给机构名称和城市依次逐一列出，标明合作机构，不得输出医生姓名或可识别个人的履历。无确切数据时不杜撰接诊量和排期，医生只写岗位。publicDepartmentContext仅供相关专科候选参考，不能据此断言适用、已接诊、医生可约或院方报价。每项说明限25字，volume、wait、fee无依据时用待询院方。机构名称与城市原样复制，不翻译，由系统单独本地化。`
                 : key === 'budget'
-                  ? 'disease只写短病名，病史放在message。病名限14字，方案名限16字，时间字段保留适用条件并控制在18字内。只预算所咨询部位。medical须按独立收费环节列出1到9行，打包价允许单行，每个note限40字，重点写计价范围和变动原因。若选常规IMRT且预算按明确次数，请填写imrtSessions并在course写同一预算假设，不得用计费上限倒推次数。'
+                  ? 'disease只写短病名，病史放在message。病名限14字，方案名限16字，时间字段保留适用条件并控制在18字内。只预算所咨询部位。备选方案也只选一种具体可比技术，不能将多种术式或仅评估混为一项。若有合理依据可给同口径情景总价区间及包含范围，不能因非正式报价直接省略，也不能把单项公示价冒充全程价。核对术语与错字。medical须按独立收费环节列出1到9行，打包价允许单行，每个note限40字，重点写计价范围和变动原因。若选常规IMRT且预算按明确次数，请填写imrtSessions并在course写同一预算假设，不得用计费上限倒推次数。'
                   : key === 'pathway'
                     ? '时间线区分出发准备、在华和回国后。每项说明限32字。optional、requiredRecords、requiredTests 必须为纯字符串，不能输出对象、数组或空值。'
                     : '各行用短语，method限18字，tech、outcome、experience各限20字，wait限30字。三条结论各限45字。未获证实的数字不能写成事实。') +
@@ -421,6 +424,14 @@ function sections(
             '本次仅修复medical、standardNote。按一个假设预算明确专用制剂的费用范围，制剂药品费单列或列为明确含制剂的打包费，制备与制剂不能重复收取。不得据历史报价补写患者实际价格。无依据时该行cny填null。'
           continue
         }
+        // Keep the validated primary estimate. Recheck only the missing alternative,
+        // accepting null when there is still no defensible comparable estimate.
+        if (result.success && key === 'budget' && attempt === 0 &&
+            result.data.alternativeCny == null && result.data.alternative) {
+          repair = { original: result.data, fields: ['alternative', 'alternativeDescription', 'alternativeNote', 'alternativeCny'] }
+          correction = '仅返回所列备选字段。核对单一备选完整疗程是否有合理自费预算范围。明确估算假设，不混用多种术式或评估费；缺依据保留null并简述询价所需资料，不得捏造价格。'
+          continue
+        }
         if (result.success && key === 'hospitals') {
           const hs = result.data.hospitals as z.infer<typeof team>['hospitals']
           if (centres && (await partners).length)
@@ -493,10 +504,8 @@ export async function generateAningBudget(input: ReportSubmissionInput, disease:
     retrieve(selectSources(disease, false)),
     sections(input, disease)('budget', estimate),
   ])
-  return finalizeEstimate(
-    await reviewFees(raw, prices, input.locale, started + 28500),
-    input.locale,
-  )
+  const b=finalizeEstimate(await reviewFees(raw, prices, input.locale, started + 28500),input.locale)
+  return Object.assign(b,readiness(input,prices,false))
 }
 export async function generateAning(
   input: ReportSubmissionInput,
@@ -536,7 +545,7 @@ export async function generateAning(
       const prices = planIds.some((id) => !ids.includes(id)) ? await lookup(planIds) : initial
       const checked = await reviewFees(original, prices, input.locale, started + 28500)
       if (process.env.ANING_QA === '1') console.log('reviewed ms', Date.now() - started)
-      const refs = await lookupReferences(plan, false, input.selectedRegions, intent)
+      const refs = await lookupReferences(plan, false, input.selectedRegions, intent, checked.standard)
       return {
         raw: checked,
         prices: { ...prices, references: refs.references, flags: [...prices.flags, ...refs.flags] },
@@ -545,7 +554,7 @@ export async function generateAning(
   )
   const [{ raw, prices }, w, h, path] = await Promise.all([
     budgetTask,
-    part('world', world),
+    part('world', world).then(reviewMissingRoutes),
     part('hospitals', team.pick({ hospitals: true, selection: true })),
     part('pathway', team.omit({ hospitals: true, selection: true })),
   ])
@@ -627,8 +636,10 @@ export function assembleAning(
     throw Error('Missing domestic comparison')
   guardTotals(b, w, prices, input.locale)
   const aning = reconcile({ budget: b, world: w, team: t, rate })
+  // Keep the three patient-facing notes separate from audit and provenance notes.
+  aning.budget.patientReminders = raw.reminders.slice()
   attachEvidence(aning, prices, input.locale, input.basicInfo.chiefComplaint)
-  if (aning.pricing) aning.pricing.studySamples = populationReferences(aning.pricing,disease+' '+p.chiefComplaint)
+  if (aning.pricing) aning.pricing.studySamples = populationReferences(aning.pricing,disease+' '+p.chiefComplaint, b.standard)
   verifyClinical(aning, disease, input.locale)
   for (const hospital of aning.team.hospitals) {
     const selected = partners.find(({hospital:h}) => h.name===hospital.name && h.city===hospital.city)
@@ -638,12 +649,12 @@ export function assembleAning(
     }
   }
   qualifyComparisons(aning, input.locale)
-  const f = b.factors!
-  b.reminders.push(
-    input.locale === 'zh'
-      ? `可行性评分由模型分项评估。专科与技术可及性 ${f.access}/35，诊疗路径 ${f.pathway}/30，行程与随访 ${f.logistics}/20，材料准备度 ${f.readiness}/15，合计 ${b.score}/100。此分数不代表治愈概率。`
-      : `Model feasibility score. Access ${f.access}/35, pathway ${f.pathway}/30, travel and follow-up ${f.logistics}/20, records ${f.readiness}/15. Total ${b.score}/100. This is not a recovery probability.`,
-  )
+  // Only post-filter evidence can affect readiness. Never rank treatment efficacy
+  // using a model's comparison, a fee estimate or the size of a study.
+  const listed = partners.some(m=>aning.team.hospitals.some(h=>h.name===m.hospital.name && h.city===m.hospital.city))
+  Object.assign(b,readiness(input,aning.pricing ?? {status:'no_match',records:[],flags:[],missing:[]},listed))
+  Object.assign(aning.budget,{score:b.score,factors:b.factors,scoreBasis:b.scoreBasis})
+  for (const route of aning.world.routes) route.scores=[null,null,null,null,null]
   const now = new Date()
   return generatedReportSchema.parse({
     id,

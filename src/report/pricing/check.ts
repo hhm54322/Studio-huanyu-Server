@@ -532,6 +532,23 @@ export function guardTotals(b: Report['budget'], w: Report['world'], e: Evidence
     r.scores[0] = null
     e.flags.push('single_service_as_total:' + r.currency)
   }
+  // Show a single named component where a full quote is unavailable. Never
+  // fold a unit price into a total, an FX conversion, or a comparison score.
+  if (!b.alternativeCny && b.alternative) {
+    const matched = e.records.flatMap(record => record.items
+      .filter(item => item.currency === 'CNY' && item.cap && item.unit === 'session' &&
+        (item.method === 'proton' ? proton.test(b.alternative)
+          : item.method === 'imrt' ? imrt.test(b.alternative) : components.includes(item) && matches(item,b.alternative)))
+      .map(item=>({record,item})))
+    if (matched.length && new Set(matched.map(x=>x.item.method)).size === 1) {
+      const {record,item}=matched[0]
+      const label=zh ? record.issuer : sources[record.id].en
+      const detail=zh ? label+'（'+record.date+'）公示的单项疗程上限为 ¥'+number(item.cap!)+'，不含其他项目，不是全程报价。'
+        : label+' ('+record.date+'): component cap CNY '+number(item.cap!)+', excluding other services. Not a total quote.'
+      const note = [b.alternativeNote, detail].filter(Boolean).join(' ')
+      if (note.length <= 1000) b.alternativeNote=note
+    }
+  }
   const hasPrice =
     /(?:\d[\d,.]*\s*(?:万|元|美元|日元|人民币|USD|CNY|JPY|SGD)|(?:USD|CNY|JPY|SGD|[$¥￥])\s*\d)/i
   w.interpretation = w.interpretation.map((s) =>

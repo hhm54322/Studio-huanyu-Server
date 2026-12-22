@@ -121,10 +121,11 @@ const fixture = () =>
     costAdvice: 'verify',
     reminders: ['a', 'b', 'c'],
   })
-test('score uses four bounded dimensions, independent extras never stack', () => {
+test('model factors cannot set the score, independent extras never stack', () => {
   const x = fixture(),
     b = finalizeEstimate(x, 'zh')
-  assert.equal(b.score, 77)
+  assert.equal(b.score, 0)
+  assert.equal(b.factors, undefined)
   assert.deepEqual(total(b.medical), [500, 750])
   assert.match(b.reminders[0], /540–830/)
   assert.match(b.reminders[1], /540–810/)
@@ -319,4 +320,16 @@ test('different payer channels and different techniques must not produce a compa
   assert.equal(a.world.routes[0].scores[0], null)
   assert.equal(a.world.routes[3].scores[0], null)
   assert.match(a.world.routes[3].tech, /不宜直接比价/)
+})
+
+import {applyRouteReview} from './routeReview.js'
+test('route review preserves known values and refuses currency or method changes',()=>{
+ const w={routes:[route('China'),route('China'),route('Canada'),route('Australia',[100,200])]} as z.infer<typeof world>
+ const valid=route('Canada',[30,60])
+ for(const bad of [{...valid,method:'B'},{...valid,currency:'EUR'},{...valid,local:[200,800]}]){
+   applyRouteReview(w,{routes:[bad]})
+   assert.equal(w.routes[2].usd,null)
+ }
+ applyRouteReview(w,{routes:[valid,route('Australia',[1,2]),route('China',[1,3])]})
+ assert.deepEqual(w.routes.map(r=>r.usd),[null,null,[30,60],[100,200]])
 })

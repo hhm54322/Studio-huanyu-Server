@@ -32,7 +32,7 @@ test('volume parser rejects contradictory values and distinguishes institutions'
   assert.equal(parseVolume('sysu', note), null)
 })
 
-test('feasibility is the factor sum, allowing ties and preserving a one point change', () => {
+test('model factor changes never affect evidence-based readiness', () => {
   const line = {item:'检查',cny:[100,150] as [number,number],note:'基础'}
   const score = (logistics: number, readiness: number) => finalizeEstimate({
     disease:'示例',stay:'三天',stayDays:3,firstVisit:'预约',course:'门诊',message:'说明',next:'材料',uncertainty:'评估',
@@ -40,7 +40,22 @@ test('feasibility is the factor sum, allowing ties and preserving a one point ch
     medical:[line],living:[{...line,item:'住宿'}],extras:[],costAdvice:'核实',reminders:['一','二','三'],
     factors:{access:30,pathway:24,logistics,readiness},
   } as Parameters<typeof finalizeEstimate>[0], 'zh').score
-  assert.equal(score(14,5),73)
-  assert.equal(score(15,4),73)
-  assert.equal(score(15,5),74)
+  assert.equal(score(14,5),0)
+  assert.equal(score(15,4),0)
+  assert.equal(score(15,5),0)
+})
+
+test('reject comparing evaluation alone against treatment when treatment costs requested', () => {
+  const only = { standard: '会诊', standardNote: '仅含评估复核，不含完整治疗', medical: [{ item: '会诊' }] }
+  assert.ok(sectionConflict('budget', only, '想了解手术费用'))
+  assert.ok(sectionConflict('budget', only, 'What is the cost of treatment?'))
+  assert.equal(sectionConflict('budget', only, '只做评估，不考虑治疗，费用如何？'), '')
+  assert.equal(sectionConflict('budget', {...only,standard:'手术',standardNote:'包含术前检查和手术'}, '手术费用'), '')
+})
+
+import { isOptionalReserve } from './aningBudget.js'
+test('an unknown core cost cannot be dropped to make a total',()=>{
+  assert.ok(isOptionalReserve({item:'材料预备金',cny:null,note:'需要时另计'}))
+  assert.ok(!isOptionalReserve({item:'核心手术',cny:null,note:'材料另计'}))
+  assert.ok(!isOptionalReserve({item:'材料预备金',cny:[5,10],note:'按需'}))
 })

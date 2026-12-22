@@ -1,4 +1,4 @@
-import {cohorts,isCohort,readStudy} from './cohorts.js'
+import {cohortMatches,cohorts,isCohort,readStudy} from './cohorts.js'
 import { technology } from './technology.js'
 import { departmental, dentalDirectory } from './departmentProfiles.js'
 import { publicDocument } from './publicDocument.js'
@@ -786,13 +786,17 @@ export async function lookupReferences(
   force = false,
   regions: string[] = [],
   intent = plan,
+  standard = plan,
 ) {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return { references: [], flags: [] }
   const ids = monitorIds.filter((id) => {
     if (force) return true
-    if (id==='npcUS' && !regions.includes('north_america')) return false
-    if (id==='npcJapan' && !regions.includes('japan_korea')) return false
-    if (isCohort(id)) return matchesReference(id,intent)
+    if (isCohort(id)) {
+      const country = cohorts[id].country
+      if (country === 'US' && !regions.includes('north_america')) return false
+      if (country === 'JP' && !regions.includes('japan_korea')) return false
+      return cohortMatches(id, intent, standard)
+    }
     if (['usCourse', 'usArch', 'usLung'].includes(id) && !regions.includes('north_america'))
       return false
     if (['ukFusion', 'ukLung'].includes(id) && !regions.includes('europe')) return false

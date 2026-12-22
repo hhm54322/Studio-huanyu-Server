@@ -70,7 +70,7 @@ test('clinical study arms stay separate, out-of-scope or failed evidence is excl
     populationReferences(e, '鼻咽癌')
       .map((r) => r.count)
       .sort((a, b) => a - b),
-    [28, 49, 348, 2607],
+    [28, 49, 75, 348, 2607],
   )
   assert.deepEqual(populationReferences(e, '牙科'), [])
   assert.deepEqual(
@@ -97,4 +97,20 @@ test('the built-in free preview contains only the greyscale mosaic', async () =>
     if (x % 14) variation += Math.abs(pixels[y*126+x] - pixels[y*126+x-1])
   }
   assert.ok(variation / pixels.length < 2)
+})
+
+test('study selection uses the chosen arch protocol, not the department or alternative', () => {
+  const references = Object.entries(cohorts).map(([id, c]) => ({
+    id, url: 'https://doi.org/' + c.doi, checkedAt: new Date().toISOString(),
+  }))
+  const e = { references, flags: [] } as unknown as Evidence
+  for (const standard of ['单颗种植', 'All-on-6', '覆盖义齿', 'All-on-40']) {
+    assert.deepEqual(populationReferences(e, '牙科 备选All-on-4', standard), [])
+  }
+  for (const plan of ['All-on-4', '下颌单颌四植体固定修复', 'All on Four']) {
+    const samples = populationReferences(e, '牙科', plan)
+    assert.deepEqual(samples.map(s => s.count), [69, 152, 561])
+    assert.equal(populationReferences({ ...e, flags: ['missing_reference:archUS'] }, '牙科', plan)
+      .some(s => s.country === 'US'), false)
+  }
 })

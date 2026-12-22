@@ -149,6 +149,12 @@ export const budget = z.object({
   costAdvice: text,
   extras: z.array(line).max(4).optional(),
   factors: factors.optional(),
+  scoreBasis: z.object({
+    version: z.literal(1),
+    checks:z.object({site:z.boolean(),domesticStudy:z.boolean(),tariff:z.boolean(),secondIssuer:z.boolean(),
+      publication:z.boolean(),language:z.boolean(),timing:z.boolean(),request:z.boolean(),records:z.boolean()}),
+  }).optional(),
+  patientReminders: z.array(text).length(3).optional(),
   reminders: z.array(text).min(3).max(64),
 })
 export const world = z.object({
