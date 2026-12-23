@@ -33,8 +33,9 @@ export const dentalAdvantages = [
   },
 ]
 
+const singleArchReference = 98000
 export const dentalImplantPriceItems = [
-  { item: '半口即刻负重（上半口/下半口，一般All-on-6）', cost: dual(98000), note: '特殊病例可能增加1-2颗植体；最终以CBCT、骨量和医生方案为准。' },
+  { item: '半口即刻负重（上半口/下半口，一般All-on-6）', cny: singleArchReference, cost: dual(singleArchReference), note: '特殊病例可能增加1-2颗植体；最终以CBCT、骨量和医生方案为准。' },
   { item: '半口即刻负重需双侧穿翼或下颌复杂技术', cost: dual(128000), note: '适用于部分上半口双侧穿翼、下半口神经游离或穿下颌骨等复杂路径。' },
   { item: '上半口穿颧/穿翼复杂即刻负重', cost: dual(198000, 298000), note: '覆盖双穿颧双穿翼、四穿颧双穿翼等复杂场景，需医生确认适应证。' },
 ]
@@ -78,3 +79,19 @@ export const dentalComparableRegionFees: Record<string, string> = {
 
 export const isFullArchImplantNeed = (text: string) => /半口|全口|all\s*on|即刻负重|穿颧|穿翼|骨量不足|缺骨|无牙颌/i.test(text)
 export const isVeneerNeed = (text: string) => /贴面|美学修复|瓷贴面|veneer/i.test(text)
+
+// Catalogue prices are indicative until the clinic confirms scope and validity.
+export function partnerEstimate(standard:string){
+  if(/全口|双颌|both arches|delayed loading|不(?:做|建议)?即刻|without immediate/i.test(standard)) return
+  if(!/半口|单颌|full.arch|all[ -]?on/i.test(standard)||!/即刻负重|immediate loading|carga imediata/i.test(standard))return
+  if(/all[ -]?on[ -]?(?!6\b)\d|[四五七八4578][颗枚]|穿颧|穿翼|复杂|zygomatic|pterygoid/i.test(standard))return
+  return dentalImplantPriceItems.find(row=>row.item.includes('一般All-on-6'))
+}
+
+// Match the patient's requested scope, not a plan inferred by the writer.
+// Never turn a generic first consultation into a binding treatment quote.
+export function singleArchOffer(text: string) {
+  if (!/半口|单颌|single[ -]arch/i.test(text) || !/种植|植体|implant/i.test(text)) return
+  if (/双颌|上下颌|全口|双侧|穿颧|穿翼|复杂|分期种植|延期|延迟|传统|单颗|不要|拒绝|不愿|暂不|不考虑|不做|不想|仅(?:咨询|想|评估|检查)|只(?:咨询|想|做|考虑)|比较|对比|还是|all[\s-]*on[\s-]*(?!6\b)\d|(?:\d{2,}|[一二三四五七八九十012345789])\s*(?:颗|枚|根)|\b(?!6\b)\d+ implants\b|both arches|\b(?:without|no|not|delayed|only|vs)\b|zygomatic|pterygoid/i.test(text)) return
+  return dentalImplantPriceItems[0]
+}

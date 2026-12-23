@@ -263,3 +263,21 @@ test('an applicable unit cap is named separately and never counted as a full cou
  guardTotals(other.budget,other.world,sample(),'zh')
  assert.doesNotMatch(other.budget.alternativeNote??'',/170,000/)
 })
+
+test('isolated treatment charge in a note needs explicit scope and separate planning',()=>{
+  for (const [note, separate, applies] of [
+    ['基础照射预算单列。请医院确认定位、计划是否另收。', true,true],
+    ['基础照射预算单列。',false,false],
+    ['全疗程费用，含计划与定位。',true,false],
+    ['单列基础照射，费用还包括定位。',true,false],
+    ['按全疗程预估。',true,false],
+  ] as const) {
+    const r=report(),e=sample()
+    const row={item:'调强放疗全疗程', note, cny:[70000,150000] as [number,number]}
+    Object.assign(r.budget,{standard:'常规IMRT',disease:'鼻咽癌',standardNote:'按预算假设',imrtSessions:33,
+      medical:separate?[row,{item:'放疗定位与计划',note:'按次核算',cny:[500,1500]}]:[row]})
+    const hospitals=[{city:'北京',fee:'待确认'}] as Report['team']['hospitals']
+    applyLocalExample(r.budget,{hospitals},e,'zh')
+    assert.deepEqual(row.cny,applies?[45600,45600]:[70000,150000])
+  }
+})

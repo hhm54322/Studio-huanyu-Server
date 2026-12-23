@@ -1,3 +1,4 @@
+import { guide, schedule } from './patientGuide.js'
 import { evidence } from './pricing/catalog.js'
 import { z } from 'zod'
 const text = z
@@ -120,19 +121,29 @@ const route = z.object({
   experience: text,
   scores,
 })
-export const factors = z.object({
+export const resourceFactors = z.object({
+  access: z.number().int().min(0).max(30),
+  technology: z.number().int().min(0).max(30),
+  pathway: z.number().int().min(0).max(20),
+  cost: z.number().int().min(0).max(15),
+  timing: z.number().int().min(0).max(10),
+  support: z.number().int().min(0).max(5),
+})
+export const factors = resourceFactors.or(z.object({
   access: z.number().int().min(0).max(35),
   pathway: z.number().int().min(0).max(30),
   logistics: z.number().int().min(0).max(20),
   readiness: z.number().int().min(0).max(15),
-})
+}))
 export const budget = z.object({
   imrtSessions: z.number().int().min(1).max(365).nullish(),
   disease: text,
-  score: z.number().min(0).max(100).int(),
+  score: z.number().min(0).max(100).int().nullable(),
   message: text,
   next: checklist,
   uncertainty: text,
+  schedule: schedule.optional(),
+  guide: guide.optional(),
   stay: text,
   firstVisit: text,
   course: text,
@@ -153,7 +164,17 @@ export const budget = z.object({
     version: z.literal(1),
     checks:z.object({site:z.boolean(),domesticStudy:z.boolean(),tariff:z.boolean(),secondIssuer:z.boolean(),
       publication:z.boolean(),language:z.boolean(),timing:z.boolean(),request:z.boolean(),records:z.boolean()}),
-  }).optional(),
+  }).or(z.object({
+    version:z.union([z.literal(2),z.literal(3),z.literal(4)]),
+    audit:z.object({gaps:z.array(z.string()).default([]),price:z.string(),states:z.record(z.string(),z.string()),sourceIds:z.array(z.string()),partnerEstimate:z.string().optional()}).optional(),
+    spans:z.array(z.object({id:z.string(),digest:z.string(),kind:z.enum(['phase','course','cadence']),quote:z.string()})).optional(),
+    detail:z.record(z.string(),z.record(z.string(),z.number().int().min(0).max(15))).optional(),
+    status:z.enum(['urgent','mismatch','insufficient','scored']),
+    checks:z.object({
+      site:z.boolean(), technology:z.boolean(), pathway:z.boolean(), tariff:z.boolean(),
+      secondIssuer:z.boolean(), timing:z.boolean(), international:z.boolean(),
+    }),
+  })).optional(),
   patientReminders: z.array(text).length(3).optional(),
   reminders: z.array(text).min(3).max(64),
 })
@@ -180,7 +201,7 @@ export const team = z.object({
   rolesHeading: text.optional(),
   coordination: text.optional(),
   requiredRecords: checklist.optional(),
-  requiredTests: checklist.optional(),
+  requiredTests: z.preprocess(v=>typeof v==='string' && !v.trim()?undefined:v, checklist.optional()),
   teamOverview: text.optional(),
   upgradeIntro: text.optional(),
   costFactors: text.optional(),

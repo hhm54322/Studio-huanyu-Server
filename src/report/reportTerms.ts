@@ -113,7 +113,7 @@ export function reportTerms<T>(value: T, locale: string): T {
     if (Array.isArray(part)) return part.map(visit)
     if (part && typeof part === 'object')
       return Object.fromEntries(
-        Object.entries(part).map(([key, v]) => [key, key === 'pricing' ? v : visit(v)]),
+        Object.entries(part).map(([key, v]) => [key, key === 'pricing' || key === 'scoreBasis' ? v : visit(v)]),
       )
     if (typeof part !== 'string') return part
     const at = part.search(/https?:\/\//i)

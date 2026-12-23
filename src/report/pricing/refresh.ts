@@ -25,25 +25,31 @@ export class SourceStore<T extends Checked> {
     private dir: () => string = dataDir,
     private now = Date.now,
   ) {}
+  // Read a background result that finished after a preview timed out.
+  // Never start or extend a request, read a disk snapshot or serve an expired entry.
+  current(id: string): T | null {
+    const hit = this.cache.get(id)
+    return hit && hit.until > this.now() ? hit.value : null
+  }
   // Only current, validated responses go into reports. Disk snapshots are audit-only.
-  get(id: string, read: () => Promise<T | null>, force = false, compare?: (value: T) => string) {
+  get(id: string, read: () => Promise<T | null>, force = false, compare?: (value: T) => string, budgetMs = 9000) {
     const hit = this.cache.get(id)
     if (!force && hit && hit.until > this.now()) return Promise.resolve(hit.value)
     const pending = this.running.get(id)
-    if (pending) return force ? pending : this.withinBudget(pending)
+    if (pending) return force ? pending : this.withinBudget(pending, budgetMs)
     const task = this.fetch(id, read, compare).finally(() => this.running.delete(id))
     this.running.set(id, task)
-    return force ? task : this.withinBudget(task)
+    return force ? task : this.withinBudget(task, budgetMs)
   }
   // A slow public server may finish in the background. Do not delay the medical
   // report for both network retries. Only a verified result populates the cache.
-  private async withinBudget(task: Promise<T | null>) {
+  private async withinBudget(task: Promise<T | null>, budgetMs: number) {
     let timer: NodeJS.Timeout | undefined
     try {
       return await Promise.race([
         task,
         new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), 9000)
+          timer = setTimeout(() => resolve(null), budgetMs)
           timer.unref()
         }),
       ])

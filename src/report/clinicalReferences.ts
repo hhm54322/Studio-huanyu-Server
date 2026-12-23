@@ -84,7 +84,7 @@ export function verifyClinical(report: Report, disease: string, locale: string) 
   for (const h of t.hospitals) {
     if (h.contacts)
       h.contacts = h.contacts.filter((c) => !/(?:https?:|www\.|@|\d[\s().+\d-]{5,}\d)/i.test(c))
-    h.wait = zh ? '提交完整资料后向院方确认首诊与开治日期' : check
+    h.wait = zh ? '先约初诊，再由接诊科室确认后续日期' : check
     // A reviewed service price is not a signed offer from this institution.
     h.fee = zh ? '向院方索取分项报价' : 'Request an itemised hospital quote'
     h.feeLabel = zh ? '费用确认' : 'Price confirmation'
@@ -133,7 +133,7 @@ export function verifyClinical(report: Report, disease: string, locale: string) 
   }
   if (zh) {
     w.warning =
-      '各地费用和等待时间为规划估算，未取得医院正式报价或排期。评分仅供方案比较。' + w.warning
+      '费用为自费估算。请向医院分别确认门诊日期和开始治疗的时间。' + w.warning
     t.duration = '含出发准备与回国随访的规划时间 · ' + t.duration
     if (!t.optional) t.optional = '既往诊疗记录或外院检查原件（如有）'
   }
@@ -142,7 +142,7 @@ export function verifyClinical(report: Report, disease: string, locale: string) 
       r.days = null
       r.scores[2] = null
     }
-    if (zh) r.wait = (r.days ? '规划参考，非院方排期。' : '排期待确认。') + r.wait
+    if (zh && r.days) r.wait = '规划参考，非院方排期。' + r.wait
     if (/[%％]|治愈率|生存率|保证治愈/.test(r.outcome))
       r.outcome = zh ? '需结合病理、分期和随访口径评估，无法据此判断个人预后。' : check
   }

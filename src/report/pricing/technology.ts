@@ -46,6 +46,7 @@ export const technology = {
     en: 'SUSTech records O-arm assisted TiRobot spine surgery in 2019. Current equipment and availability require confirmation.',
   },
   axiHistory: {
+    facts:[] as const,
     url: 'https://yjj.sh.gov.cn/ypjgyw/20210623/c99a0f481b4d47208ceb1b190f93f0a0.html',
     match: (s: string) =>
       cart.test(s) &&
@@ -72,6 +73,7 @@ export const technology = {
     en: 'The proton system project involving Ruijin Hospital uses a synchrotron and pencil-beam scanning. This does not establish carbon-ion capacity.',
   },
   particleVolume: {
+    facts:['institution'] as const,
     url: 'https://www.shanghai.gov.cn/nw4411/20250111/0cf84c46390f42ac8060a168e24517ed.html?siteId=1',
     match: (s: string) => proton(s) || /重离子|carbon.ion/i.test(s),
     verify: [

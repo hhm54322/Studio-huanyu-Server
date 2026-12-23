@@ -1,3 +1,4 @@
+import {clinicalResources,clinicalResource,loadedArch,primary,imrt} from './clinicalResources.js'
 import {cohortMatches,cohorts,isCohort,readStudy} from './cohorts.js'
 import { technology } from './technology.js'
 import { departmental, dentalDirectory } from './departmentProfiles.js'
@@ -30,11 +31,13 @@ export const isProfile = (id: string) =>
     'shLung',
   ].includes(id)
 const monitors = {
+  ...clinicalResources,
   ...technology,
   ...cohorts,
   ...departmental,
   ...dentalDirectory,
   cnMisFusion: {
+    facts:['clinicalFamily','inpatient','institution'] as const,
     url: 'https://pmc-oa-opendata.s3.amazonaws.com/PMC10088165.1/PMC10088165.1.xml',
     match: (s: string) =>
       applies('fusion', s) && !/多节段|双节段|两节段|[二两2三3]个?节段|multi[ -]?level/i.test(s),
@@ -48,6 +51,7 @@ const monitors = {
     en: 'China 2023 single-level lumbar study, 2020–21 mean admission costs CNY 66,813.68 for BE-LIF and 58,968.95 for MIS-TLIF. Not decompression alone or an international price',
   },
   cnTeld: {
+    facts:['clinicalFamily','inpatient','institution'] as const,
     url: 'https://pmc-oa-opendata.s3.amazonaws.com/PMC11751196.1/PMC11751196.1.xml',
     match: (s: string) =>
       applies('decompression', s) && /椎间孔镜|TELD|transforaminal endoscop/i.test(s),
@@ -60,6 +64,7 @@ const monitors = {
     en: 'Anhui Medical University study, 2019–20. Disc herniation with grade I degenerative spondylolisthesis, mean TELD admission CNY 11,692.26. Historical cohort only',
   },
   cnPeld: {
+    facts:['clinicalFamily','inpatient','institution'] as const,
     url: 'https://pmc-oa-opendata.s3.amazonaws.com/PMC9251283.1/PMC9251283.1.xml',
     match: (s: string) =>
       applies('decompression', s) && /椎间孔镜|PELD|endoscopic lumbar discectomy/i.test(s),
@@ -86,6 +91,7 @@ const monitors = {
     en: 'China 2015–19 trial with free CAR-T product, 34 non-Hodgkin lymphoma patients. Median inpatient cost USD 5,707. Never use as a full quote or add to a commercial product price',
   },
   shRelmaIntl: {
+    facts:['delivery', 'contact'] as const,
     url: 'https://www.jiahui.com/en/news/235',
     match: (s: string) =>
       cart.test(s) &&
@@ -279,6 +285,7 @@ const monitors = {
     en: 'Qiqihar Medical University Second Hospital, Qiao Hongwang. Selected endoscopy cases with discharge within one week. Not fusion or travel guidance.',
   },
   jlFixedSix: {
+    facts:['delivery', 'direction','component'] as const,
     url: 'https://jdkq.jlu.edu.cn/info/1007/3908.htm',
     match: (s: string) => implantPlan(s) && /六颗|六枚|6颗|6枚|all[ -]?on[ -]?6/i.test(s),
     verify: [
@@ -355,6 +362,7 @@ const monitors = {
     en: 'Heilongjiang 2023 procurement, historical averages per thoracolumbar kit, about CNY 4,500 for posterior fixation and fusion and 5,600 for minimally invasive surgery. Separate groups, not patient quotes.',
   },
   dentalSupply: {
+    facts:['component'] as const,
     url: 'https://www.nhsa.gov.cn/art/2024/1/12/art_109_11954.html',
     match: (s: string) => implantPlan(s),
     verify: [
@@ -366,12 +374,37 @@ const monitors = {
     zh: '国家医保局 2024 年公开资料，种植体系统 548–1855 元，牙冠 100–656 元。单项耗材，不能直接推算整颌价格',
     en: 'NHSA 2024 procurement ranges in CNY, 548–1,855 per implant system and 100–656 per crown. Do not extrapolate to an arch.',
   },
+  npcExternalTime: {
+    timing:{kinds:['course','cadence'], accepts:(s:string,d:string)=>imrt.test(s)&&primary(d+' '+s)} as const,
+    url: 'https://www.cancerresearchuk.org/about-cancer/nasopharyngeal-cancer/treatment/radiotherapy/external',
+    match: (s: string) => /鼻咽|nasofaring|nasopharyn/i.test(s) && /IMRT|调强/i.test(s),
+    verify: ['nasopharyngealcancer', 'IMRT', 'fromMondaytoFriday', 'between5and7weeks'],
+    zh: '英国癌症研究中心介绍鼻咽癌常规外照射一般为5至7周，通常工作日每天一次。仅指照射阶段，不代表个人处方、医院排期或在华天数。',
+    en: 'Cancer Research UK describes a typical nasopharyngeal external beam course of 5–7 weeks, usually once each weekday. This is not an individual schedule or a travel estimate.',
+  },
+  archTime: {
+    timing:{kinds:['course'], accepts:(s:string)=>loadedArch(s)&&!/局部|临时修复为止|provisional only|partial arch/i.test(s)} as const,
+    url: 'https://www.ebi.ac.uk/europepmc/webservices/rest/PMC7391463/fullTextXML',
+    match: (s:string) => /半口|全口|全牙弓|full.arch|all[ -]on/i.test(s) && /即刻负重|immediate[ -]loading|carga imediata|pembebanan segera/i.test(s),
+    verify: ['10.1186/s40729-020-00232-8','immediateloading','fourtosixdental','Finalrestorationwasperformedaftera3to6monthshealingperiod'],
+    zh: '单中心研究中，无牙颌全弓即刻负重从临时桥至最终修复间隔3至6个月。该研究流程不代表个人疗程或连续在华时长。',
+    en: 'A single-centre full-arch immediate loading study in edentulous jaws reported 3–6 months from the provisional bridge to final restoration. Study protocol only, not individual timing or length of stay.',
+  },
+  implantLoadingTime: {
+    timing:{kinds:['phase'], accepts:(s:string)=>!/不(?:做|考虑|建议|采用)?即刻负重|without immediate loading/i.test(s)} as const,
+    url: 'https://network.iti.org/academy/consensus-database/consensus-statement/-/consensus/implant-placement-and-loading-protocols/1802',
+    match: (s: string) => /即刻负重|immediate[ -]loading|carga imediata|pembebanan segera/i.test(s),
+    verify: ['Immediateloading:', 'prosthesisinocclusion', 'within1weeksubsequenttoimplantplacement'],
+    zh: '国际口腔种植学会将即刻负重界定为植入后一周内连接参与咬合的修复体。仅指负重阶段，不能推断最终修复时间、适用性或在华天数。',
+    en: 'The ITI definition of immediate loading refers to connection in occlusion within one week of placement. It does not establish the final restoration date, eligibility or length of stay.',
+  },
   dentalTime: {
+    timing:{kinds:['phase','cadence'],accepts:(s:string)=>/常规|conventional|convencionai|konvensional/i.test(s)&&!/即刻|immediate|imediata|segera/i.test(s)} as const,
     url: 'https://news.smu.edu.cn/info/1019/4837.htm',
     match: (s: string) => implantPlan(s),
     verify: ['吴补领', '一般需要经过3-6个月的愈合时间', '常规种植修复大概需要复诊4-6次'],
-    zh: '南方医科大学科普，常规种植愈合可需 3–6 个月。不能据此安排即刻负重或推断停留时间',
-    en: 'Southern Medical University, conventional healing may take 3–6 months. This does not determine immediate loading or travel duration.',
+    zh: '南方医科大学科普，常规种植愈合可需 3–6 个月，复诊约4至6次。不能据此安排即刻负重或推断停留时间',
+    en: 'Southern Medical University, conventional healing may take 3–6 months with about 4–6 visits. This does not determine immediate loading or travel duration.',
   },
   pkuSpine: {
     url: 'https://english.pkuph.cn/ClinicalDepartments_detail/155.html',
@@ -386,6 +419,8 @@ const monitors = {
     en: 'Peking University People’s Hospital, Spinal Surgery. Department lists micro-endoscopic discectomy and interbody fusion. Faculty includes Liu Haiying.',
   },
   shInternational: {
+    timing:{kinds:['course'],accepts:(s:string)=>cart.test(s)} as const,
+    facts:['contact','delivery','followup'] as const,
     url: 'https://english.shanghai.gov.cn/en-Latest-WhatsNew/20250523/1b9d2a15fcaf4b73a938460ea0a60b06.html',
     match: (s: string) => cart.test(s),
     verify: [
@@ -413,6 +448,8 @@ const monitors = {
     en: 'Second Affiliated Hospital of Hainan Medical University, Li Limei and Hu Lihua. Individual lymphoma combination treatment case only.',
   },
   cartTime: {
+    facts:['assessment','followup'] as const,
+    timing:{kinds:['course'],accepts:(s:string)=>cart.test(s)} as const,
     url: 'https://kexie.dhu.edu.cn/2022/0208/c16075a293384/page.psp',
     match: (s: string) => cart.test(s),
     verify: ['东华大学科学技术协会', 'CAR-T细胞治疗大约需要5周', '适应证评估', '疗效评估'],
@@ -420,6 +457,7 @@ const monitors = {
     en: 'Donghua University overview, about five weeks for the process described. Scope varies. This is not inpatient duration.',
   },
   cartPolicy: {
+    facts:['component'] as const,
     url: 'https://jrj.wuhan.gov.cn/ztzl_57/xyrd/bxy/202611/t20261126_2885268.shtml',
     match: (s: string) => cart.test(s),
     verify: [
@@ -431,6 +469,7 @@ const monitors = {
     en: 'Wuhan government policy coverage of relmacabtagene. Neither earlier list price nor insurance reimbursement establishes international cash cost.',
   },
   protonTime: {
+    timing:{kinds:['course','cadence'],accepts:(s:string)=>/质子|proton/i.test(s)} as const,
     url: 'https://news.hust.edu.cn/info/1002/50630.htm',
     match: (s: string) => /质子|proton/i.test(s),
     verify: ['华中科技大学', '质子治疗', '一般需每周治疗5天，持续5～7周', '严格的适应症'],
@@ -709,6 +748,19 @@ export async function readReference(id: Monitor, get = publicDocument): Promise<
     const study=readStudy(id,doc)
     return study ? {id,checkedAt,digest,...study}:null
   }
+  const resource=clinicalResource(id)
+  if(resource){
+    let body=doc
+    if('pmid' in resource){
+      const json=JSON.parse(doc)
+      const paper=json.resultList?.result?.[0]
+      if(json.hitCount!==1||paper?.pmid!==resource.pmid||paper?.doi!==resource.doi||paper.isRetracted==='Y')return null
+      body=[paper.abstractText,paper.affiliation].join(' ')
+    }else if(!doc.includes(resource.doi)||/article-type="retraction"|ref-type="retraction-in"/i.test(doc))return null
+    const clean=visible(body).replace(/\s/g,'')
+    if(!resource.verify.every(token=>clean.includes(token)))return null
+    return {id,url:'https://doi.org/'+resource.doi,checkedAt,digest,summary:resource.zh,summaryEn:resource.en}
+  }
   let text = visible(doc)
   let url = meta.url
   if (id === 'usCourse') {
@@ -762,6 +814,7 @@ export async function readReference(id: Monitor, get = publicDocument): Promise<
   }
 }
 const publications: Partial<Record<Monitor, string>> = {
+  archTime: '10.1186/s40729-020-00232-8',
   cnMisFusion: '10.1186/s12891-023-06374-1',
   cnTeld: '10.1007/s40122-024-00676-5',
   cnPeld: '10.1111/os.13313',
@@ -770,6 +823,8 @@ const publications: Partial<Record<Monitor, string>> = {
   usLung: '10.21037/tlcr.2018.03.27',
 }
 export function approvedReference(id: Monitor, url: string) {
+  const resource=clinicalResource(id)
+  if(resource)return url==='https://doi.org/'+resource.doi
   if (isCohort(id)) return url === 'https://doi.org/'+cohorts[id].doi
   if (publications[id]) return url === 'https://doi.org/' + publications[id]
   if (id === 'usCourse') return url === 'https://doi.org/10.1093/jncics/pkae059'
@@ -777,6 +832,15 @@ export function approvedReference(id: Monitor, url: string) {
     url === monitors[id].url ||
     ((id === 'nhsa' || id === 'dentalSupply') && url === secondary[id].url)
   )
+}
+// A reviewed interval can be classified at source. Other references remain
+// eligible for exact-span extraction, without assigning weights to sources.
+export function timeScope(id:string,disease:string,standard:string){
+  if(!Object.hasOwn(monitors,id)) return
+  const meta=monitors[id as Monitor]
+  if(!('timing' in meta)) return
+  const plan=disease+' '+standard
+  return meta.match(plan) && meta.timing.accepts(standard,disease) ? meta.timing.kinds : []
 }
 export function matchesReference(id: string, plan: string) {
   return Object.hasOwn(monitors, id) && monitors[id as Monitor].match(plan)
@@ -787,10 +851,13 @@ export async function lookupReferences(
   regions: string[] = [],
   intent = plan,
   standard = plan,
+  scoringSnapshot = false,
 ) {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return { references: [], flags: [] }
   const ids = monitorIds.filter((id) => {
     if (force) return true
+    const resource=clinicalResource(id)
+    if(resource)return resource.match(intent+' '+standard)
     if (isCohort(id)) {
       const country = cohorts[id].country
       if (country === 'US' && !regions.includes('north_america')) return false
@@ -828,6 +895,9 @@ export async function lookupReferences(
         () => readReference(id),
         force,
         (v) => v.url + v.summary + v.summaryEn,
+        // A cold, verified source can exceed the preview budget. Rejoin
+        // its current request for the final score without forcing a refetch.
+        scoringSnapshot && (clinicalResource(id) || 'timing' in monitors[id]) ? 39000 : 9000,
       ),
     ),
   )
@@ -835,4 +905,21 @@ export async function lookupReferences(
     references: rows.filter((r) => r !== null),
     flags: ids.filter((_, i) => !rows[i]).map((id) => 'missing_reference:' + id),
   }
+}
+
+export function resourceFacts(id:string, disease:string,standard:string):readonly string[]{
+  if(!Object.hasOwn(monitors,id))return []
+  const source=monitors[id as Monitor]
+  const plan=disease+' '+standard
+  if(!source.match(plan))return []
+  if(Object.hasOwn(technology,id)){
+    if(!source.match(standard))return []
+    return 'facts' in source ? source.facts : ['delivery','technicalReport']
+  }
+  if('facts' in source){
+    if ('timing' in source && !timeScope(id,disease,standard)?.length) return []
+    if (source.facts.some(tag=>tag==='component'||tag==='inpatient') && !clinicalResource(id) && !source.match(standard)) return []
+    return source.facts
+  }
+  return isProfile(id)&&id!=='btGeneral'?['specialtyProfile']:[]
 }

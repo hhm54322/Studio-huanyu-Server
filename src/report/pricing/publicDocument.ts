@@ -39,7 +39,7 @@ export async function publicDocument(
   // Use compression for large tables and a compatible TLS client. The client never follows redirects automatically.
   let body: Buffer
   if (
-    [
+    url.endsWith('/fullTextXML') || [
       'ybj.huaibei.gov.cn',
       'ybj.fujian.gov.cn',
       'www.nkjx.gov.cn',
@@ -65,6 +65,7 @@ export async function publicDocument(
       [
         '-qsS',
         '--compressed',
+        ...(url.endsWith('/fullTextXML') ? ['-H', 'Accept: application/xml'] : []),
         '--proto',
         '=https',
         '--max-time',

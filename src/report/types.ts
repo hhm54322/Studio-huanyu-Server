@@ -150,7 +150,7 @@ export const generatedReportSchema = z.object({
   treatment: z.string(),
   need: z.string(),
   countries: z.array(reportCountrySchema).min(1),
-  score: z.number().int().min(0).max(100),
+  score: z.number().int().min(0).max(100).nullable(),
   advantages: z.array(z.object({
     label: z.string(),
     value: z.string(),

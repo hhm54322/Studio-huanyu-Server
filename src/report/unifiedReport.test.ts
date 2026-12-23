@@ -22,20 +22,38 @@ test('one structured pipeline for every intake, including package prices, urgenc
   let patchedDuration = false
   let shortPatches = 0
   let incompleteNotes = 0
+  let scopeMode: 'off' | 'fix' | 'repeat' = 'off'
+  let scopeRepairs = 0
   let invalid = false
   let worldCalls = 0
   let repairWorld = false
+  let interruptComparison=false
+  const routeBatches:string[][]=[]
   t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
     const { messages } = JSON.parse(String(options.body))
     const sys = messages[0].content
     const facts = JSON.parse(messages.at(-1).content)
     if (facts.context) uploadStatus = facts.context.uploadStatus
+    if(facts.plan && facts.standard) return Response.json({choices:[{message:{content:'{"consistent":true}'}}]})
+    if(facts.reviewLines) return Response.json({choices:[{message:{content:'{"edits":[]}'}}]})
+    if(facts.requiredJSON){
+      const rows=(n:number)=>repeat(n,i=>['问题'+'甲乙丙丁戊己庚'[i],'解答'])
+      const guide={courseTitle:'检查周期',timingLabels:['按阶段','按预约','复诊决定'],captions:['检查范围','行程安排','提前预约门诊','分步评估'],
+        opening:facts.facts.score==null?'先核实专科能否接诊。':'可行性评分为'+facts.facts.score+'分',priority:'先咨询',next:facts.facts.urgent ? '先在当地就诊' : '先确认手头材料能否用于付费专业版，核对费用并匹配医院。',uncertainty:'还需面诊',
+        interpretation:repairWorld?['修正一','修正二','修正三']:['一','二','三'],timeline:repeat(4,()=>({...task,time:'预约'})),duration:'行程摘要',
+        faq:[['语言不通怎么办？','预约时可说明翻译需求。'],['需要多少费用？','先分开看医疗费和生活预算。'],['还有额外收费吗？','问清哪些检查另算。'],['怎么选医院？','找能接诊的科室。'],['比较什么方案？','请医生判断是否适合。'],['如何复查？','与当地医生约好复诊。'],['何时出发？','先确认预约。']],family:[...rows(2),['自己','轮换休息']],serviceIntro:['先看材料','当面交流','联合讨论']}
+      return Response.json({choices:[{message:{content:JSON.stringify(guide)}}]})
+    }
     let result
     if (facts.correctionContext?.fields?.includes('interpretation')) {
       assert.ok(facts.correctionContext.routes.length>=2)
       result={interpretation:['修正一','修正二','修正三'],routes:[],warning:'不可覆盖'}
     } else if (facts.mandatoryRows) {
       worldCalls++
+      if (interruptComparison) {
+        routeBatches.push(facts.mandatoryRows.map((r:{country:string})=>r.country))
+        if(routeBatches.length===1)return Response.json({choices:[{finish_reason:'abort',message:{content:'{"routes":['}}]})
+      }
       result = {
         warning:'核实', interpretation:repairWorld ? null : ['一','二','三'],
         routes:facts.mandatoryRows.slice(invalid ? 1 : 0).map(({ country }: {country:string}) => ({
@@ -46,7 +64,7 @@ test('one structured pipeline for every intake, including package prices, urgenc
     } else if (sys.includes('factors')) {
       result = {
         disease:facts.disease, message:'先评估',next:'核实资料',uncertainty:'需面诊',
-        stay:'三天',stayDays:3,firstVisit:'按预约',course:'门诊',standard:'检查',standardNote:'含检查',standardDescription:'说明检查目的',
+        schedule:{trips:[[3,3]],arrival:null,treatmentDays:[1,1],continuous:true},stay:'三天',stayDays:3,firstVisit:'按预约',course:'门诊',standard:'检查',standardNote:'含检查',standardDescription:'说明检查目的',
         alternative:'复查',alternativeNote:'按需',alternativeCny:null,medical:[line],extras:[],
         factors:{access:25,pathway:16,logistics:12,readiness:9},
         living:repeat(4,i=>({...line,item:'生活'+i,cny:[50,80]})), costAdvice:'先询价',reminders:['一','二','三'],
@@ -61,6 +79,19 @@ test('one structured pipeline for every intake, including package prices, urgenc
       result = {roles:repeat(5,()=>task),support:[doctor],timeline:repeat(4,()=>({...task,time:'预约'})),
         duration:'三天',preparation:repeat(5,()=>task),optional:'既往',background:'背景',upgrade:'评估',upgradeIntro:'需核对的资料',coordination:'分工协作',requiredRecords:'已有病历',
         advancedQuestion:'疑问',advancedAnswer:'核实',family:'陪同'}
+    }
+    if (scopeMode !== 'off' && result && 'reminders' in result) {
+      if (facts.correctionContext) {
+        scopeRepairs++
+        assert.deepEqual(facts.correctionContext.fields, ['standardNote', 'reminders'])
+        assert.equal(facts.correctionContext.medical[0].item,'打包检查')
+        if (scopeMode === 'fix')
+          return Response.json({choices:[{message:{content:JSON.stringify({
+            standardNote:'自费估算含打包检查，不含交通。', reminders:['一','二','不含交通。'],
+            medical: [{...line,cny:[1,2]}],
+          })}}]})
+      }
+      result={...result,standardNote:'不含打包检查。',reminders:['一','二','不含打包检查。']}
     }
     if (incompleteNotes>0 && result && 'reminders' in result) {
       incompleteNotes--
@@ -94,8 +125,8 @@ test('one structured pipeline for every intake, including package prices, urgenc
     const data = aningSchema.parse(result.aning)
     assert.equal(result.generatedBy,'llm')
     assert.deepEqual(data.world.routes[0].local,[1000,1500])
-    assert.equal(data.budget.score,5)
-    assert.equal(data.budget.scoreBasis?.checks.request,true)
+    assert.equal(data.budget.score,null)
+    assert.equal(data.budget.scoreBasis?.version,4)
     assert.equal(result.score,data.budget.score)
     assert.equal(data.budget.standardDescription,'说明检查目的')
     assert.equal(data.team.hospitals[0].choiceSummary,'复查可咨询该院')
@@ -111,6 +142,15 @@ test('one structured pipeline for every intake, including package prices, urgenc
       assert.ok(data.alert)
     }
   }
+  scopeMode='fix'
+  const corrected = aningSchema.parse((await generateReport(input('dental'),'QA')).aning)
+  assert.equal(scopeRepairs,1)
+  assert.equal(corrected.budget.standardNote,'自费估算含打包检查，不含交通。')
+  assert.deepEqual(corrected.world.routes[0].local,[1000,1500])
+  scopeMode='repeat'
+  await assert.rejects(generateReport(input('dental'),'QA'),/Invalid report section budget/)
+  assert.equal(scopeRepairs,3)
+  scopeMode='off'
   incompleteNotes=3
   const fixedNotes=aningSchema.parse((await generateReport(input('dental'),'QA')).aning)
   assert.equal(incompleteNotes,0)
@@ -119,12 +159,12 @@ test('one structured pipeline for every intake, including package prices, urgenc
   missingDuration=true
   const repaired=aningSchema.parse((await generateReport(input('dental'),'QA')).aning)
   assert.ok(patchedDuration)
-  assert.equal(repaired.team.duration,'含出发准备与回国随访的规划时间 · 核对后的时长')
+  assert.equal(repaired.team.duration,'行程摘要')
   assert.equal(repaired.team.family,'陪同')
   shortPatches=2
   const retried=aningSchema.parse((await generateReport(input('dental'),'QA')).aning)
   assert.equal(retried.team.family,'陪同')
-  assert.equal(retried.team.duration,'含出发准备与回国随访的规划时间 · 核对后的时长')
+  assert.equal(retried.team.duration,'行程摘要')
   shortPatches=4
   await assert.rejects(generateReport(input('dental'),'QA'),/Invalid report section pathway/)
   assert.equal(shortPatches,1)
@@ -139,6 +179,16 @@ test('one structured pipeline for every intake, including package prices, urgenc
   assert.ok(patchedWorld.world.routes.length >= 2)
   assert.ok(!patchedWorld.world.warning.includes('不可覆盖'))
   repairWorld = false
+  interruptComparison=true
+  const multiple=input('dental')
+  multiple.selectedRegions=['north_america','japan_korea']
+  const rebuilt=(await generateReport(multiple,'QA')).aning!.world
+  assert.equal(routeBatches.length,3)
+  assert.deepEqual([...routeBatches[1],...routeBatches[2]],routeBatches[0])
+  assert.equal(routeBatches[1].length%2,0)
+  assert.deepEqual(rebuilt.routes.map(r=>r.country),routeBatches[0])
+  assert(rebuilt.routes.every(r=>r.days===null && r.scores.every(score=>score===null)))
+  interruptComparison=false
   invalid = true
   worldCalls = 0
   await assert.rejects(generateReport(input('dental'),'QA'), /Invalid report section world/)

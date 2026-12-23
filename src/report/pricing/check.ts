@@ -595,11 +595,17 @@ export function applyLocalExample(
     /大分割|非常规分割|立体定向|超分割|SBRT/i.test(b.standard + ' ' + b.standardNote)
   )
     return
-  const beams = b.medical.filter(
-    (row) =>
-      imrt.test(row.item) &&
-      /照射|基础费/.test(row.item) &&
-      !/定位|计划|引导|加收|大分割|套餐|联合|验证|化疗|打包/.test(row.item),
+  // A method label alone is not a billable component. Some providers name
+  // the component in the note instead. Only accept that when planning is
+  // a separate row, the note expressly isolates the charge and there is no
+  // suggestion that a combined package is being priced.
+  const planningSeparate = b.medical.some(r=>/放疗(?:定位|计划)|定位.{0,4}计划|模拟定位/.test(r.item))
+  const beams = b.medical.filter(({item,note}) =>
+    imrt.test(item) &&
+    (/照射|基础费/.test(item) ||
+      (planningSeparate && /(?:仅(?:含|计|算)|单列|只含|只计)(?:常规|基础|基本)?照射|(?:基础|基本)照射(?:预算|费用|费)?单列/.test(note))) &&
+    !/定位|计划|引导|加收|大分割|套餐|联合|验证|化疗|打包|同步|粒子|质子|全包/.test(item) &&
+    !/(?<!不|未)(?:含|包括|覆盖|涵盖)[^。；，]{0,14}(?:定位|计划|引导|化疗|加收)|打包价|套餐价/.test(note)
   )
   if (beams.length !== 1) return
   if (beams[0].cny && !npc) return

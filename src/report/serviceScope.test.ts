@@ -50,7 +50,10 @@ test('reject comparing evaluation alone against treatment when treatment costs r
   assert.ok(sectionConflict('budget', only, '想了解手术费用'))
   assert.ok(sectionConflict('budget', only, 'What is the cost of treatment?'))
   assert.equal(sectionConflict('budget', only, '只做评估，不考虑治疗，费用如何？'), '')
-  assert.equal(sectionConflict('budget', {...only,standard:'手术',standardNote:'包含术前检查和手术'}, '手术费用'), '')
+  const treatment = { ...only, standard: '手术', standardNote: '包含术前检查和手术' }
+  // A treatment title cannot turn a single consultation into the cost of surgery.
+  assert.match(sectionConflict('budget', treatment, '手术费用'), /明细只有评估/)
+  assert.equal(sectionConflict('budget', { ...treatment, medical: [{ item: '术前检查和手术' }] }, '手术费用'), '')
 })
 
 import { isOptionalReserve } from './aningBudget.js'

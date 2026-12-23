@@ -63,7 +63,9 @@ export function amend(b: Estimate, targets: ReturnType<typeof flaggedFees>, resp
   return estimate.parse(out)
 }
 export async function reviewFees(b: Estimate, prices: Evidence, locale: string, deadline: number) {
-  const targets = flaggedFees(b, prices)
+  // The tariff reconciliation pass owns referenced lines. amend() cannot
+  // overwrite a reference or turn a missing amount into a quoted price.
+  const targets = flaggedFees(b, prices).filter(row=>row.cny && !row.refs.length)
   const ms = Math.min(5000, deadline - Date.now())
   if (!targets.length || ms < 1200) return b
   try {
@@ -76,6 +78,7 @@ export async function reviewFees(b: Estimate, prices: Evidence, locale: string, 
       temperature: 0,
       stream: false,
       responseFormat: 'json_object',
+      requireComplete: true,
       messages: [
         {
           role: 'system',

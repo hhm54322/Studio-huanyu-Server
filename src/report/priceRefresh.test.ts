@@ -243,8 +243,10 @@ test('delayed refresh cannot stall a report, successful background result remain
   const report = store.get('temporary', async () => null)
   t.mock.timers.tick(9001)
   assert.equal(await report, null)
+  assert.equal(store.current('temporary'),null)
   finish(sample)
   assert.deepEqual(await refresh, sample)
+  assert.deepEqual(store.current('temporary'),sample)
   assert.deepEqual(await store.get('temporary', async () => null), sample)
 })
 

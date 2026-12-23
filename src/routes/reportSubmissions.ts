@@ -4,11 +4,12 @@ import type { FastifyInstance } from 'fastify'
 import { ZodError } from 'zod'
 import { createReportSubmission, getReportSubmission, updateReportSubmissionResult } from '../db/reportSubmissions.js'
 import { type ReportGenerationEvent, writeReportGenerationEvent } from '../report/generationEventLog.js'
+import { createMedicalLlmUsageMetrics, medicalLlmUsageByModel, medicalLlmUsageTotals, runWithMedicalLlmUsageMetrics } from '../report/medicalLlmProvider.js'
 import { generateReport } from '../report/generator.js'
 import { reportSubmissionSchema } from '../validators/reportSubmission.js'
 
 const getErrorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
-type GenerationLogMeta = Pick<ReportGenerationEvent, 'locale' | 'visitPurpose' | 'selectedRegionCount' | 'hasUploads' | 'uploadedFileCount' | 'parsedFileCount' | 'phaseDurationsMs'>
+type GenerationLogMeta = Pick<ReportGenerationEvent, 'locale' | 'visitPurpose' | 'selectedRegionCount' | 'hasUploads' | 'uploadedFileCount' | 'parsedFileCount' | 'phaseDurationsMs' | 'llmUsage' | 'llmUsageByModel'>
 
 export const registerReportSubmissionRoutes = async (app: FastifyInstance) => {
   app.post('/api/report-submissions', async (request, reply) => {
@@ -60,13 +61,17 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance) => {
 
       const generationStartedAt = Date.now()
       let report
+      const usage = createMedicalLlmUsageMetrics()
       try {
-        report = await generateReport(input, created.submission_no, {
+        report = await runWithMedicalLlmUsageMetrics(usage, () => generateReport(input, created.submission_no, {
           onPhaseDuration: (phase, durationMs) => {
             phaseDurationsMs[phase] = durationMs
           },
-        })
+        }))
       } finally {
+        // Aggregate counts only. Never copy provider bodies or prompts into telemetry.
+        logMeta.llmUsage = medicalLlmUsageTotals(usage)
+        logMeta.llmUsageByModel = medicalLlmUsageByModel(usage)
         phaseDurationsMs.reportGeneration = Date.now() - generationStartedAt
       }
       const dbUpdateStartedAt = Date.now()

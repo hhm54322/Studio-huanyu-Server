@@ -1,3 +1,4 @@
+import {imrt,primary} from './clinicalResources.js'
 import { z } from 'zod'
 import { visible } from './projects.js'
 import type { Evidence } from './catalog.js'
@@ -135,6 +136,13 @@ type Key = keyof typeof cohorts
 export function cohortMatches(id: Key, intent: string, standard: string) {
   const {match} = cohorts[id]
   return match(match === fourImplants ? standard : intent)
+}
+// Population comparisons can span modalities, clinical scoring cannot.
+export function studyMatchesTreatment(id:Key,intent:string,standard:string){
+  if(!cohortMatches(id,intent,standard))return false
+  const {arms}=cohorts[id]
+  if(arms.some(([method])=>method==='IMRT'))return primary(intent+' '+standard)&&imrt.test(standard)
+  return cohorts[id].match(standard)
 }
 export function isCohort(id: string): id is Key {
   return Object.hasOwn(cohorts, id)
