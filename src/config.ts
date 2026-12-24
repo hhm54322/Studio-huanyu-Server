@@ -37,6 +37,7 @@ export const config = {
   medicalLlmResponseFormat: process.env.MEDICAL_LLM_RESPONSE_FORMAT || 'json_object',
   medicalLlmStrictReports: process.env.MEDICAL_LLM_STRICT_REPORTS !== 'false',
   reportGenerationLogDir: process.env.REPORT_GENERATION_LOG_DIR || 'logs',
+  reportComparisonCatalogPath: process.env.REPORT_COMPARISON_CATALOG_PATH || '',
   ocrProvider: (process.env.OCR_PROVIDER || 'baidu_medical').toLowerCase(),
   ocrFallbackProvider: (process.env.OCR_FALLBACK_PROVIDER || 'none').toLowerCase(),
   uploadDir: process.env.UPLOAD_DIR || 'uploads',

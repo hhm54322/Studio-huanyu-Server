@@ -1,6 +1,7 @@
 import {aningSchema} from './aningSchema.js'
 import { z } from 'zod'
 import { reportLayoutSectionSchema } from './layoutTypes.js'
+import { reportComparisonFields } from './comparisonEvidenceTypes.js'
 
 export const reportCountrySchema = z.object({
   flag: z.string(),
@@ -191,6 +192,7 @@ export const generatedReportSchema = z.object({
   highlights: z.array(z.string()).min(1),
   paymentAndInsurance: z.array(z.string()).min(2).optional(),
   layoutSections: z.array(reportLayoutSectionSchema).optional(),
+  ...reportComparisonFields,
   disclaimer: z.string(),
   generatedBy: z.enum(['llm', 'rules']),
   aning: aningSchema,

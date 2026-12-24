@@ -79,6 +79,10 @@ Existing installations must update `MEDICAL_LLM_MODEL` in the runtime environmen
 
 If `MEDICAL_LLM_API_KEY` is empty, report generation falls back to the existing `OPENAI_*` OpenAI-compatible report model. OCR is independent: backend defaults route uploaded medical records to Baidu OCR; production still needs `BAIDU_OCR_API_KEY` and `BAIDU_OCR_SECRET_KEY` in `.env`. Set `OCR_FALLBACK_PROVIDER=openai` only if you intentionally want oversized images to fall back to the old vision path.
 
+Free reports can load an optional reference catalog at startup using `REPORT_COMPARISON_CATALOG_PATH`. The file contains `sources`, `options` and `teams`. Use the [schema](src/report/comparisonEvidenceTypes.ts) and [synthetic test fixture](src/report/tests/fixtures/comparison-catalog.demo.json) as the format reference. Deploy reviewed source records with unique IDs, source titles and verification dates. Use the form's disease and region keys for filtering and assign the same `comparisonGroup` only to options with comparable populations. Clinical outcome scores require a separate reviewed score and rubric reference.
+
+Store quote amounts in whole units of the stated currency. An `itinerary` quote with item ranges that sum to both quote bounds can supply the reference budget. Both model calls receive the same option and quote IDs. The report stores catalog-backed comparisons, team roles and the reference budget in its JSON result. Missing evidence stays pending, and a team's published clinicians remain candidates until case-specific acceptance is obtained.
+
 `MEDICAL_LLM_STRICT_REPORTS` is kept in generation logs for operational visibility. Report content no longer falls back to the old rule-based hospital/fee/treatment baseline when medical LLM output is missing or invalid; affected sections render user-facing "资料不足/暂不估算" guidance instead, while logs keep the failure reason for debugging.
 
 `OCR_PROVIDER` supports:
