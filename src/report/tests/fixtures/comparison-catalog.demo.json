@@ -1,0 +1,140 @@
+{
+  "sources": [
+    { "id": "demo-a", "title": "模拟来源甲（测试）", "verifiedOn": "2026-12-15" },
+    { "id": "demo-b", "title": "模拟来源乙（测试）", "verifiedOn": "2026-12-15" }
+  ],
+  "options": [
+    {
+      "id": "demo-standard",
+      "diseaseKey": "premium_checkup",
+      "regionKey": "china",
+      "region": "中国（演示）",
+      "treatment": "基础评估（演示）",
+      "comparisonGroup": "synthetic-checkup",
+      "population": "虚构体检案例",
+      "sourceId": "demo-a",
+      "hospitalId": "demo-hospital",
+      "city": "演示城市",
+      "technologySummary": "演示资料预审和记录复核",
+      "quote": {
+        "id": "demo-budget-1",
+        "scopeId": "itinerary",
+        "scope": "模拟预算（含医疗、配套服务和生活费用）",
+        "currency": "CNY",
+        "min": 1800,
+        "max": 3000,
+        "sourceId": "demo-a",
+        "items": [
+          { "group": "medical", "label": "演示医疗服务", "min": 1200, "max": 2000 },
+          { "group": "support", "label": "演示协调服务", "min": 300, "max": 500 },
+          { "group": "living", "label": "演示生活支出", "min": 300, "max": 500 }
+        ]
+      },
+      "wait": {
+        "from": "records_received",
+        "to": "first_consultation",
+        "unit": "business_days",
+        "min": 3,
+        "max": 7,
+        "sourceId": "demo-a"
+      },
+      "outcome": {
+        "metric": "演示随访指标",
+        "horizonMonths": 12,
+        "value": "测试值",
+        "sourceId": "demo-a",
+        "reviewedScore": { "value": 8, "rubricId": "demo-review", "sourceId": "demo-b" }
+      },
+      "technology": {
+        "criteriaId": "demo-technology",
+        "checks": { "remote-intake": true, "record-review": true },
+        "sourceId": "demo-a"
+      },
+      "experience": {
+        "criteriaId": "demo-experience",
+        "checks": { "translation": true, "follow-up": true },
+        "sourceId": "demo-a"
+      }
+    },
+    {
+      "id": "demo-extended",
+      "diseaseKey": "premium_checkup",
+      "regionKey": "china",
+      "region": "中国（演示）",
+      "treatment": "扩展评估（演示）",
+      "comparisonGroup": "synthetic-checkup",
+      "population": "虚构体检案例",
+      "sourceId": "demo-b",
+      "hospitalId": "demo-hospital",
+      "city": "演示城市",
+      "technologySummary": "演示资料预审及扩展资料核对",
+      "quote": {
+        "id": "demo-budget-2",
+        "scopeId": "itinerary",
+        "scope": "模拟预算（含医疗、配套服务和生活费用）",
+        "currency": "CNY",
+        "min": 2200,
+        "max": 3400,
+        "sourceId": "demo-b"
+      },
+      "wait": {
+        "from": "records_received",
+        "to": "first_consultation",
+        "unit": "business_days",
+        "min": 8,
+        "max": 12,
+        "sourceId": "demo-b"
+      },
+      "outcome": {
+        "metric": "演示随访指标",
+        "horizonMonths": 12,
+        "value": "测试值",
+        "sourceId": "demo-b",
+        "reviewedScore": { "value": 7, "rubricId": "demo-review", "sourceId": "demo-b" }
+      },
+      "technology": {
+        "criteriaId": "demo-technology",
+        "checks": { "remote-intake": true, "record-review": true },
+        "sourceId": "demo-b"
+      },
+      "experience": {
+        "criteriaId": "demo-experience",
+        "checks": { "translation": true, "follow-up": false },
+        "sourceId": "demo-b"
+      }
+    },
+    {
+      "id": "demo-other",
+      "diseaseKey": "premium_checkup",
+      "regionKey": "other",
+      "region": "其他地区（演示）",
+      "treatment": "常规评估（演示）",
+      "comparisonGroup": "synthetic-checkup",
+      "population": "虚构体检案例",
+      "sourceId": "demo-b"
+    }
+  ],
+  "teams": [
+    {
+      "id": "demo-hospital",
+      "hospital": "演示机构（虚构）",
+      "roles": [
+        {
+          "step": "资料预审",
+          "department": "演示资料组",
+          "role": "资料复核人员",
+          "responsibility": "核对虚构测试资料",
+          "sourceId": "demo-a"
+        },
+        {
+          "step": "结果沟通",
+          "department": "演示评估组",
+          "role": "评估医生",
+          "responsibility": "说明演示流程",
+          "clinician": "演示医生（虚构）",
+          "sourceId": "demo-b"
+        }
+      ]
+    }
+  ]
+}

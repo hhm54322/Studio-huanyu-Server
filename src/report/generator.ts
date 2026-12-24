@@ -2,6 +2,10 @@ import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 import { jsonrepair } from 'jsonrepair'
 import { withExpertKnowledge } from '../expert/knowledge.js'
 import { matchProfile } from '../expert/profile.js'
+import {
+  attachComparisonEvidence, comparisonPromptData, readBudgetReference, readOptionAssessments, selectComparisonEvidence,
+} from './comparisonEvidence.js'
+import type { BudgetReference, ComparisonCatalog, OptionAssessment } from './comparisonEvidenceTypes.js'
 import { getKnowledgeForFreeReport, type DocumentKnowledgeBlock } from './documentKnowledge.js'
 import {
   dentalAdvantages,
@@ -35,6 +39,8 @@ type FreeReportPatch = Partial<Pick<
   | 'paymentAndInsurance'
 > & {
   plan?: Partial<GeneratedReport['plan']>
+  optionAssessments?: OptionAssessment[]
+  budgetReference?: BudgetReference
 }>
 
 type LlmPatchEnvelope = FreeReportPatch & {
@@ -76,6 +82,12 @@ type LlmPatchEnvelope = FreeReportPatch & {
 
 type FreeGenerationOptions = {
   onPhaseDuration?: (phase: string, durationMs: number) => void
+}
+
+type FreeGenerationResult = {
+  report: GeneratedReport
+  optionAssessments?: OptionAssessment[]
+  budgetReference?: BudgetReference
 }
 
 const sanitizeGenerationError = (error: unknown) => (
@@ -141,6 +153,7 @@ type ReportContext = {
   selectedRegionItems: ReturnType<typeof getRegionItems>
   documentKnowledge: DocumentKnowledgeBlock[]
   medicalFacts: MedicalFactBundle
+  comparisonEvidence: ComparisonCatalog
 }
 
 type SymptomSignalGroup = {
@@ -1845,12 +1858,15 @@ const freeAssessmentOutputRules = [
   '费用应给可解释范围，区分医疗、生活和配套服务；没有可比地区、治疗范围和计价依据时不可输出节省比例。套餐价格与权益按给定档位保持一致。',
 ]
 
+const optionAssessmentPrompt = '可选。每项 {optionId, reason, missingInformation}。optionId 必须来自 comparisonOptions。reason 仅说明资料范围、适配理由和待核对条件，金额、排期、姓名和疗效数值由后端读取参考记录。'
+
 const buildPatchPrompt = (
   context: ReportContext,
   ruleReport: GeneratedReport,
   previousError?: string,
 ): MedicalLlmMessage[] => {
   const { input, disease, diseaseKey, personalization, medicalFacts, documentKnowledge } = context
+  const comparisonOptions = comparisonPromptData(context.comparisonEvidence)
   const careNeedLabel = getCareNeedLabel(input.basicInfo.careNeed, input.basicInfo.careNeedOther)
   const expectedTreatmentTimeLabel = getExpectedTreatmentTimeLabel(input.basicInfo.expectedTreatmentTime)
 
@@ -1910,8 +1926,10 @@ const buildPatchPrompt = (
           'plan.timeline',
           'plan.preparation',
           'paymentAndInsurance',
+          ...(comparisonOptions ? ['optionAssessments'] : []),
         ],
         outputSchema: {
+          optionAssessments: comparisonOptions ? optionAssessmentPrompt : undefined,
           disease: '必填，简短方向名称，不超过16个汉字',
           treatment: '必填，建议120-260字，回应用户主诉、当前限制、下一步医学判断并保持医学审慎',
           countries: '必填，沿用 baselineRuleReport.countries 的国家/地区和 flag，可重写 fee/wait/tech/service/visa/follow/recommended',
@@ -1949,6 +1967,7 @@ const buildPatchPrompt = (
           selectedRegions: input.selectedRegions,
           hasUploadedMedicalRecords: input.uploadedFiles.length > 0,
         },
+        comparisonOptions,
         personalization,
         matchedKnowledge: {
           diseaseKey,
@@ -2004,6 +2023,7 @@ const buildCorePatchPrompt = (
   previousError?: string,
 ): MedicalLlmMessage[] => {
   const { input, disease, diseaseKey, personalization, medicalFacts, documentKnowledge } = context
+  const comparisonOptions = comparisonPromptData(context.comparisonEvidence)
   const careNeedLabel = getCareNeedLabel(input.basicInfo.careNeed, input.basicInfo.careNeedOther)
   const expectedTreatmentTimeLabel = getExpectedTreatmentTimeLabel(input.basicInfo.expectedTreatmentTime)
 
@@ -2040,6 +2060,7 @@ const buildCorePatchPrompt = (
           'paymentAndInsurance',
         ],
         outputSchema: {
+          optionAssessments: comparisonOptions ? optionAssessmentPrompt : undefined,
           disease: '必填，当前病例就医方向，短句，不写待医生确认',
           treatment: '必填，120-260字，回应主诉、诊疗方向、资料限制和下一步医学判断',
           countries: '必填，2-4项；沿用 countriesShape 的国家/地区和 flag，可重写 fee/wait/tech/service/visa/follow/recommended',
@@ -2070,6 +2091,7 @@ const buildCorePatchPrompt = (
           hasUploadedMedicalRecords: input.uploadedFiles.length > 0,
         },
         personalization,
+        comparisonOptions,
         matchedKnowledge: {
           diseaseKey,
           disease: compactDiseaseForPrompt(disease),
@@ -2577,6 +2599,7 @@ const buildSupplementalPatchPrompt = (
   ruleReport: GeneratedReport,
 ): MedicalLlmMessage[] => {
   const { input, disease, diseaseKey, personalization, medicalFacts, documentKnowledge } = context
+  const comparisonOptions = comparisonPromptData(context.comparisonEvidence)
   const careNeedLabel = getCareNeedLabel(input.basicInfo.careNeed, input.basicInfo.careNeedOther)
   const expectedTreatmentTimeLabel = getExpectedTreatmentTimeLabel(input.basicInfo.expectedTreatmentTime)
   const treatmentExecutionHints = getTreatmentExecutionPromptHints(context)
@@ -2607,7 +2630,9 @@ const buildSupplementalPatchPrompt = (
         '你只生成当前病例的 supplemental JSON，不输出 Markdown，不解释。',
         '所有费用、服务包权益、前沿疗法、药品费用对比、新药治愈判断都必须由你根据当前用户信息生成。',
         '禁止复述或复制用户消息中的 task、requiredTopLevelKeys、outputSchema、hardRules、patientInput、matchedKnowledge、generatedReportBaseline 等字段。',
-        '最终 JSON 顶层只能包含 costBreakdown 和 advancedCare；不得把输入说明当作输出。',
+        comparisonOptions
+          ? '最终 JSON 顶层为 costBreakdown、advancedCare 和可选的 budgetReference。已核对报价由后端读取，请用原始编号引用。'
+          : '最终 JSON 顶层只能包含 costBreakdown 和 advancedCare；不得把输入说明当作输出。',
         '系统不会自行补药名、补疗法、补医学费用项目或补服务内容；后端只会对你返回的有依据金额做格式化、换算和区间合计。',
         '资料不足是最后选项，能审慎估算或给待确认条件时必须由你返回。',
         treatmentCostExamples.length ? `本例可参考这些实际治疗费用项，金额须有依据：${treatmentCostExamples.join('；')}。检查、会诊、MDT或方案评估不能替代这些治疗费用。` : '',
@@ -2622,6 +2647,9 @@ const buildSupplementalPatchPrompt = (
         task: '一次性生成简易报告 supplemental JSON',
         requiredTopLevelKeys: ['costBreakdown', 'advancedCare'],
         outputSchema: {
+          budgetReference: comparisonOptions
+            ? '可选。返回 {optionId, quoteId}，两者必须来自同一条 comparisonOptions，且该报价 eligibleForBudget 为 true。没有适用记录时省略。'
+            : undefined,
           costBreakdown: {
             currencyNote: '按预审估算汇率约 ￥7.2 = $1 折算，最终以医院报价和付款日汇率为准',
             coreMedical: {
@@ -2754,6 +2782,7 @@ const buildSupplementalPatchPrompt = (
           hasUploadedMedicalRecords: input.uploadedFiles.length > 0,
         },
         personalization,
+        comparisonOptions,
         matchedKnowledge: {
           diseaseKey,
           disease: compactDiseaseForPrompt(disease),
@@ -4324,6 +4353,7 @@ const callLlmPatch = async (
           advancedCare: normalizeAdvancedCare(getLlmAdvancedCare(envelope), context),
           highlights: getLlmHighlights(envelope),
           paymentAndInsurance: getLlmPaymentAndInsurance(envelope),
+          optionAssessments: readOptionAssessments(envelope.optionAssessments, context.comparisonEvidence),
         }
       } catch (error) {
         throw error
@@ -4471,6 +4501,7 @@ const callLlmSupplementalPatch = async (
     return {
       plan: { costBreakdown },
       advancedCare,
+      budgetReference: readBudgetReference(envelope.budgetReference, context.comparisonEvidence),
     }
   } catch (error) {
     throw new Error(`LLM_STAGE_SUPPLEMENTAL_PATCH: ${sanitizeGenerationError(error)}`)
@@ -5188,7 +5219,7 @@ const generateLlmFreeReport = async (
   context: ReportContext,
   ruleReport: GeneratedReport,
   options?: FreeGenerationOptions,
-) => {
+): Promise<FreeGenerationResult> => {
   const [mainPatchResult, supplementalPatchResult] = await Promise.allSettled([
     trackGenerationPhase('mainPatch', options, () => (
       callLlmPatchWithFeedback(context, ruleReport)
@@ -5215,11 +5246,11 @@ const generateLlmFreeReport = async (
   }
   if (!llmPatch && !supplementalPatch) {
     console.warn('Free report medical LLM did not return main or supplemental content; returning section-level insufficient report')
-    return buildUnavailableFreeReport(context, ruleReport)
+    return { report: buildUnavailableFreeReport(context, ruleReport) }
   }
   if (!llmPatch) {
     console.warn('Free report medical LLM did not return usable main content; returning section-level insufficient report')
-    return buildUnavailableFreeReport(context, ruleReport)
+    return { report: buildUnavailableFreeReport(context, ruleReport) }
   }
 
   let costBreakdown = supplementalPatch?.plan?.costBreakdown ||
@@ -5285,10 +5316,14 @@ const generateLlmFreeReport = async (
     hospitals,
   )
   if (!hasAnyModelContent) {
-    return buildUnavailableFreeReport(context, ruleReport)
+    return { report: buildUnavailableFreeReport(context, ruleReport) }
   }
 
-  return enforceReportGuardrails(mergeLlmPatch(mergedPatch, context, ruleReport), context, ruleReport)
+  return {
+    report: enforceReportGuardrails(mergeLlmPatch(mergedPatch, context, ruleReport), context, ruleReport),
+    optionAssessments: llmPatch.optionAssessments,
+    budgetReference: supplementalPatch?.budgetReference,
+  }
 }
 
 export const generateReport = async (
@@ -5308,17 +5343,26 @@ export const generateReport = async (
     selectedRegionItems: getRegionItems(input.selectedRegions),
     documentKnowledge: getKnowledgeForFreeReport(input, match.key),
     medicalFacts,
+    comparisonEvidence: selectComparisonEvidence(match.mismatch || match.weakMatch ? '' : match.key, input.selectedRegions),
   }
   const profile = matchProfile({ chiefComplaint: input.basicInfo.chiefComplaint, careNeed: input.basicInfo.careNeed, careNeedOther: input.basicInfo.careNeedOther, summaries: input.parsedFiles.map(f => f.summary) }, medicalFacts,
     [input.basicInfo.fullName, input.basicInfo.phone, input.basicInfo.email, input.basicInfo.dateOfBirth])
   return withExpertKnowledge('free', submissionNo, match.key, profile, async () => {
-  const ruleReport = buildRuleReport(context)
-  try {
-    const llmReport = await generateLlmFreeReport(context, ruleReport, options)
-    return sanitizeReportText(withFreeLayoutSections(llmReport, context))
-  } catch (error) {
-    console.warn(`Report LLM generation failed after section retries; returning section-level insufficient report: ${sanitizeGenerationError(error).slice(0, 1000)}`)
-    return sanitizeReportText(withFreeLayoutSections(buildUnavailableFreeReport(context, ruleReport), context))
-  }
+    const ruleReport = buildRuleReport(context)
+    let result: FreeGenerationResult
+    try {
+      result = await generateLlmFreeReport(context, ruleReport, options)
+    } catch (error) {
+      console.warn(`Report LLM generation failed after section retries; returning section-level insufficient report: ${sanitizeGenerationError(error).slice(0, 1000)}`)
+      result = { report: buildUnavailableFreeReport(context, ruleReport) }
+    }
+    const report = attachComparisonEvidence(
+      sanitizeReportText(result.report),
+      context.comparisonEvidence,
+      result.optionAssessments,
+      result.budgetReference,
+    )
+    const withLayout = withFreeLayoutSections(report, context)
+    return { ...withLayout, layoutSections: sanitizeReportText(withLayout.layoutSections) }
   })
 }
