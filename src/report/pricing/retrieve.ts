@@ -1,3 +1,4 @@
+import {refreshDiscovery} from './discovery.js'
 import { eligible, serviceGroups, type Group } from './departmentFees.js'
 import { resolvePackage } from './directory.js'
 import { SourceStore, schedule, dataDir, refreshInterval } from './refresh.js'
@@ -210,6 +211,17 @@ export async function retrieve(
   return result
 }
 
+// An initial lookup is time-limited. By the time the clinical evidence is
+// ready, some tariffs may have completed. Recheck their validity without I/O.
+export async function includeArrivedTariffs(evidence: Evidence): Promise<Evidence> {
+  if (!evidence.missing.length) return evidence
+  const ids = [...new Set([...evidence.records.map(r => r.id), ...evidence.missing])]
+  const fresh = await retrieve(ids, async (id) =>
+    evidence.records.find(row => row.id === id) ?? store.current(id),
+  )
+  return { ...evidence, records: fresh.records, missing: fresh.missing, status: fresh.status }
+}
+
 export async function refreshAll() {
   if (process.env.REPORT_PRICE_LOOKUP === 'false')
     return { fees: await retrieve(sourceIds), counts: [], refs: { references: [], flags: [] } }
@@ -239,6 +251,7 @@ export function startPriceRefresh() {
     const startedAt = new Date().toISOString()
     const previousStartedAt = lastStartedAt
     lastStartedAt = startedAt
+    void refreshDiscovery().catch(()=>console.warn('Literature discovery unavailable'))
     const { fees, counts, refs } = await refreshAll()
     const missing = [
       ...fees.missing,

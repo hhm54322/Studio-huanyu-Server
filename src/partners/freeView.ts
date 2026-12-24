@@ -72,6 +72,7 @@ export function freeView(
   const result = structuredClone(raw) as Record<string, any>
   const [specialist, upgrade, confirm] = locked[locale] ?? locked.en
   const data = result.aning
+  if(data?.budget?.scoreBasis?.version===4){delete data.budget.scoreBasis.audit;delete data.budget.scoreBasis.spans}
   const refs: Ref[] = data?.pricing?.references ?? []
   const privateLinks = refs
     .filter((r) => protectedRef(r.id))
@@ -174,6 +175,7 @@ export async function publicReport(raw: unknown, locale: string) {
         { length: Math.min(3, ids.length || view.aning.team.hospitals.length) },
         async (_, i) => ({
           role,
+          hospitalIndex: ids[i]?.hospitalIndex ?? i,
           department: departments[ids[i]?.hospitalIndex ?? i] ?? role,
           locked: true,
           upgrade,

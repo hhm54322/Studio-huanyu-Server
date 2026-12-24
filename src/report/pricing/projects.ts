@@ -16,7 +16,7 @@ export const spine =
 export const cart =
   /CAR[\s‐‑–-]?T(?:细胞|\b)|嵌合抗原受体|阿基仑赛|瑞基奥仑赛|axicabtagene|relmacabtagene/i
 export const dental =
-  /牙科|口腔|牙弓|种植牙|种植体|单颌|植体固定|种植修复|牙列|全口缺牙|半口缺牙|dental|full[ -]arch|edentulous|all[ -]?on[ -]?[46]/i
+  /牙科|口腔|牙弓|种植牙|种植体|单颌|implantes? (?:dent[áa]rios?|convencionais)|implan gigi|gigi implan|植体固定|种植修复|牙列|全口缺牙|半口缺牙|dental|full[ -]arch|edentulous|all[ -]?on[ -]?[46]/i
 export const radiation =
   /鼻咽|头颈|前列腺癌|胰腺癌|肺癌|肝癌|乳腺癌|nasopharyngeal|head.{0,8}neck|(?:prostate|pancrea\w*|breast|lung|liver)[ _-](?:cancer|carcinoma)|放疗|放射治疗|质子|重离子|IMRT|radiotherapy|proton (?:beam|therapy)|(?:carbon|heavy)[ -]?ion/i
 const lumbar =
@@ -88,8 +88,7 @@ function source(
 ) {
   return { url, name, en, date, scope, scopeEn, required, region }
 }
-const zju = (id: string, joint: 'hip' | 'knee', nights: number) =>
-  source(
+const zju = (id: string, joint: 'hip' | 'knee', nights: number) => ({packageScope:'partial' as const,...source(
     'https://en.z2hospital.com/list/' + id + '.html',
     '浙大二院国际医疗',
     'ZJU-SAH Global Health',
@@ -99,7 +98,7 @@ const zju = (id: string, joint: 'hip' | 'knee', nights: number) =>
       nights +
       ' nights, excludes implant and upgrades, subject to change',
     [joint, joint === 'hip' ? 'robotHip' : 'robotKnee'],
-  )
+  )})
 const sg = (code: string, method: ProjectMethod, zh: string, en: string) =>
   source(
     'https://www.moh.gov.sg/managing-expenses/bills-and-fee-benchmarks/cost-financing/tosp-' +

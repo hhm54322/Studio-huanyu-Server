@@ -1,5 +1,6 @@
 import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
+import type { medicalLlmUsageTotals, medicalLlmUsageByModel } from './medicalLlmProvider.js'
 import { config } from '../config.js'
 
 export type ReportGenerationMode = 'free' | 'professional'
@@ -45,6 +46,8 @@ export type ReportGenerationEvent = {
   parsedFileStatuses?: Record<string, number>
   uploadedTotalBytes?: number
   phaseDurationsMs?: Record<string, number>
+  llmUsage?: ReturnType<typeof medicalLlmUsageTotals>
+  llmUsageByModel?: ReturnType<typeof medicalLlmUsageByModel>
   parsedFileMetrics?: ParsedFileMetric[]
   generatedBy?: 'llm' | 'rules'
   errorCode?: string

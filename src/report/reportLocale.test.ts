@@ -99,3 +99,17 @@ test('reject an extra numeral and request stricter placeholder preservation', as
     [strict ? 'One companion, [[N0]] days' : '1 companion, 2 days'])
   assert.equal(out, 'One companion, 2 days')
 })
+test('internal score evidence stays verbatim in every locale',async()=>{
+  const scoreBasis={version:4,spans:[{quote:'复诊4至6次'}],audit:{price:'partner'}}
+  for(const locale of ['en','pt','ms','id'] as const){
+    const out=await localizeStrings({scoreBasis},locale,async()=>{throw Error('sent evidence to translator')},new Set(['partner']))
+    assert.deepEqual(out.scoreBasis,scoreBasis)
+  }
+})
+test('foreign prose repair excludes private scoring provenance',async()=>{
+ const {repairForeignCopy}=await import('./reportLocale.js')
+ const scoreBasis={version:4,spans:[{quote:'The treatment lasts five weeks.'}]}
+ const report={aning:{budget:{scoreBasis}}} as unknown as Parameters<typeof repairForeignCopy>[0]
+ const result=await repairForeignCopy(report,'pt',async()=>assert.fail('no translation of evidence'))
+ assert.deepEqual(result.aning?.budget.scoreBasis,scoreBasis)
+})

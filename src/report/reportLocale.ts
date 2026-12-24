@@ -77,8 +77,14 @@ export async function localizeStrings<T>(
   function visit(item: unknown): unknown {
     if (Array.isArray(item)) return item.map(visit)
     if (item && typeof item === 'object')
-      return Object.fromEntries(Object.entries(item).map(([k, v]) => [k, visit(v)]))
+      return Object.fromEntries(Object.entries(item).map(([k, v]) => [k, k==='scoreBasis'?v:visit(v)]))
     if (typeof item !== 'string' || (!han.test(item) && !added?.has(item))) return item
+    // Preserve the boundary between the feasibility answer and the next decision.
+    if (item.includes('\n')) return item.split('\n').map(line=>{
+      if(!line.trim())return line
+      if(!translations.has(line))pending.add(line)
+      return translations.get(line)??line
+    }).join('\n')
     // A trailing source URL is data. Never send it to a translation model.
     const source = item.match(/(\s*·\s*https?:\/\/\S+)$/u)?.[0]
     if (source) {
@@ -168,7 +174,7 @@ export async function localizeStrings<T>(
 export function displayStrings(value: unknown, result = new Set<string>()) {
   if (typeof value === 'string') result.add(value)
   else if (value && typeof value === 'object') {
-    for (const part of Object.values(value)) displayStrings(part, result)
+    for (const [key,part] of Object.entries(value)) if(key!=='scoreBasis' && key!=='reference') displayStrings(part, result)
   }
   return result
 }

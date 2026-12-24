@@ -532,6 +532,23 @@ export function guardTotals(b: Report['budget'], w: Report['world'], e: Evidence
     r.scores[0] = null
     e.flags.push('single_service_as_total:' + r.currency)
   }
+  // Show a single named component where a full quote is unavailable. Never
+  // fold a unit price into a total, an FX conversion, or a comparison score.
+  if (!b.alternativeCny && b.alternative) {
+    const matched = e.records.flatMap(record => record.items
+      .filter(item => item.currency === 'CNY' && item.cap && item.unit === 'session' &&
+        (item.method === 'proton' ? proton.test(b.alternative)
+          : item.method === 'imrt' ? imrt.test(b.alternative) : components.includes(item) && matches(item,b.alternative)))
+      .map(item=>({record,item})))
+    if (matched.length && new Set(matched.map(x=>x.item.method)).size === 1) {
+      const {record,item}=matched[0]
+      const label=zh ? record.issuer : sources[record.id].en
+      const detail=zh ? label+'（'+record.date+'）公示的单项疗程上限为 ¥'+number(item.cap!)+'，不含其他项目，不是全程报价。'
+        : label+' ('+record.date+'): component cap CNY '+number(item.cap!)+', excluding other services. Not a total quote.'
+      const note = [b.alternativeNote, detail].filter(Boolean).join(' ')
+      if (note.length <= 1000) b.alternativeNote=note
+    }
+  }
   const hasPrice =
     /(?:\d[\d,.]*\s*(?:万|元|美元|日元|人民币|USD|CNY|JPY|SGD)|(?:USD|CNY|JPY|SGD|[$¥￥])\s*\d)/i
   w.interpretation = w.interpretation.map((s) =>
@@ -578,11 +595,17 @@ export function applyLocalExample(
     /大分割|非常规分割|立体定向|超分割|SBRT/i.test(b.standard + ' ' + b.standardNote)
   )
     return
-  const beams = b.medical.filter(
-    (row) =>
-      imrt.test(row.item) &&
-      /照射|基础费/.test(row.item) &&
-      !/定位|计划|引导|加收|大分割|套餐|联合|验证|化疗|打包/.test(row.item),
+  // A method label alone is not a billable component. Some providers name
+  // the component in the note instead. Only accept that when planning is
+  // a separate row, the note expressly isolates the charge and there is no
+  // suggestion that a combined package is being priced.
+  const planningSeparate = b.medical.some(r=>/放疗(?:定位|计划)|定位.{0,4}计划|模拟定位/.test(r.item))
+  const beams = b.medical.filter(({item,note}) =>
+    imrt.test(item) &&
+    (/照射|基础费/.test(item) ||
+      (planningSeparate && /(?:仅(?:含|计|算)|单列|只含|只计)(?:常规|基础|基本)?照射|(?:基础|基本)照射(?:预算|费用|费)?单列/.test(note))) &&
+    !/定位|计划|引导|加收|大分割|套餐|联合|验证|化疗|打包|同步|粒子|质子|全包/.test(item) &&
+    !/(?<!不|未)(?:含|包括|覆盖|涵盖)[^。；，]{0,14}(?:定位|计划|引导|化疗|加收)|打包价|套餐价/.test(note)
   )
   if (beams.length !== 1) return
   if (beams[0].cny && !npc) return
