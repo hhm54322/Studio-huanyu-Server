@@ -8,6 +8,7 @@ import { consultationSubmissionSchema, dentalAssessmentSchema } from '../validat
 import { ExpertError } from '../expert/schema.js'
 import { contactAnalyticsClientIp } from './contactAnalytics.js'
 import { config } from '../config.js'
+import { consultationOwner } from '../channel/portal.js'
 
 const errorResponse = (error: unknown) => {
   if (error instanceof ExpertError) return { status: error.status, body: { success: false, error: error.code, message: error.message } }
@@ -38,7 +39,10 @@ export const registerPatientSubmissionRoutes = async (app: FastifyInstance) => {
     requests.set(key, current)
     try {
       const input = consultationSubmissionSchema.parse(request.body)
-      const created = await createConsultationSubmission(input, { userAgent: request.headers['user-agent'], ip: request.ip })
+      const created = await createConsultationSubmission(input, {
+        userAgent: request.headers['user-agent'], ip: request.ip,
+        owner: db => consultationOwner(db, request),
+      })
       return reply.code(created.created ? 201 : 200).send({ success: true, submissionId: created.id, status: created.status, createdAt: created.created_at })
     } catch (error) {
       request.log.warn({ code: error instanceof ExpertError ? error.code : error instanceof ZodError ? 'VALIDATION_ERROR' : 'CONSULTATION_FAILED' }, 'Consultation submission failed')

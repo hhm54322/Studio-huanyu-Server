@@ -6,6 +6,11 @@ const str = z.string().trim().min(1).max(500)
 const id = z.string().uuid()
 const cents = z.number().int().min(1).max(1000000000)
 const rate = z.number().int().min(0).max(10000)
+const attachment = z.object({
+  file: id,
+  name: z.string().trim().min(1).max(160),
+  size: z.number().int().positive().max(50 * 1024 * 1024),
+})
 const roles = z.enum([
   'admin',
   'service',
@@ -76,6 +81,10 @@ const schemas = {
     note: memo,
     version: z.number().int().positive().optional(),
   }),
+  simulateDeposit: z.object({
+    id,
+    result: z.enum(['success', 'pending', 'failure', 'cancel']),
+  }),
   payment: z.object({
     id,
     type: z.enum(['定金', '尾款', '退款', '开票']),
@@ -95,26 +104,50 @@ const schemas = {
     date: z.string().date(),
     note: memo,
     status: z.enum(['待处理', '进行中', '待补资料', '已完成', '无需办理']),
+    attachments: z.array(attachment).max(10).optional(),
   }),
   cancel: z.object({ id, note: memo }),
-  close: z.object({ id, note: memo }),
+  close: z.object({ id, note: memo.optional() }),
   settle: z.object({ id, ref: str, file: id }),
 }
+// Derive the pre-departure step for existing orders too. Only a journey
+// update can confirm departure or a later milestone.
+export function serviceStage(o: Row): number {
+  // Older closed orders may have no recorded journey. New orders retain
+  // their actual milestone, even when the commission has already been issued.
+  const stage = o.stage ?? (o.status === '已结案' ? 6 : 0)
+  if (o.status === '已结案' && stage === 5) return 6
+  if (!['服务中', '已结案'].includes(o.status) || stage > 0) return stage
+  const visa = o.tasks.find((task: Row) => task.title === '签证')
+  return ['已完成', '无需办理'].includes(visa?.status) ? 1 : 0
+}
+
 export function balance(o: Row) {
   const sum = (type: string) =>
     o.payments.reduce(
       (n: number, x: Row) => n + (x.type === type ? x.amount : 0),
       0,
     )
-  const paid = sum('定金') + sum('尾款'),
+  const depositPaid = sum('定金'),
+    tailPaid = sum('尾款'),
+    paid = depositPaid + tailPaid,
     refund = sum('退款')
+  const tailDue = o.status === '已取消' ? 0 : Math.max(0, o.total - o.deposit - tailPaid)
+  let tailState = '未支付'
+  if (o.status === '已取消') tailState = '已停止'
+  else if (o.total === o.deposit) tailState = '无需尾款'
+  else if (!tailDue) tailState = '已支付'
+  else if (tailPaid > 0) tailState = '部分支付'
   return {
     paid,
     refund,
     due: o.total - paid,
     net: paid - refund,
     invoiced: sum('开票'),
-    depositPaid: sum('定金'),
+    depositPaid,
+    tailPaid,
+    tailDue,
+    tailState,
   }
 }
 const partnerOK = async (db: Store, pid: string) => {
@@ -299,6 +332,7 @@ export async function action(
       break
     }
     case 'confirm':
+    case 'simulateDeposit':
     case 'payment':
     case 'task':
     case 'cancel':
@@ -310,12 +344,11 @@ export async function action(
         !o.pending || reviewed || op === 'task',
         '请先处理患者的取消或退款申请',
       )
-      const lateRefund =
-        o.status === '已结案' && op === 'payment' && d.type === '退款'
+      const afterClose =
+        o.status === '已结案' &&
+        (op === 'task' || (op === 'payment' && d.type !== '定金'))
       assert(
-        (op === 'payment' && o.status === '已结案' && d.type === '开票') ||
-          lateRefund ||
-          !['已取消', '已结案'].includes(o.status),
+        afterClose || !['已取消', '已结案'].includes(o.status),
         '订单已结束',
       )
       if (op === 'confirm') {
@@ -327,6 +360,26 @@ export async function action(
         o.confirmation = d.note
         o.confirmedVersion = o.version || 1
         o.status = '待定金'
+      }
+      if (op === 'simulateDeposit') {
+        assert(process.env.PORTAL_SIMULATED_PAYMENTS === 'true', '模拟支付未启用')
+        assert(u.role === 'patient' && u.patient === p.id && o.status === '待定金' && o.confirmedVersion,
+          '请先确认本人方案，已生效订单无需重复支付')
+        const status = { success: '已到账', pending: '到账确认中', failure: '支付失败', cancel: '支付已取消' }[d.result as string]
+        const ref = 'SIM-' + randomUUID()
+        const at = new Date().toISOString()
+        o.depositState = status
+        o.simulated = true
+        o.notices = [...(o.notices || []), { status, ref, at, note: '模拟支付' }]
+        if (d.result === 'success') {
+          o.status = '服务中'
+          o.effectiveAt = at
+          const entry = await db.save('payment', {
+            order: o.id, type: '定金', amount: o.deposit, ref, payee: '模拟支付',
+            simulated: true, date: at.slice(0, 10), by: u.name,
+          })
+          o.payments.push(entry)
+        }
       }
       if (op === 'payment') {
         assert(finance && o.status !== '待确认')
@@ -342,16 +395,11 @@ export async function action(
           o.status = '服务中'
           o.depositState = '已到账'
           o.effectiveAt = new Date().toISOString()
-        } else
-          assert(
-            o.status === '服务中' ||
-              (o.status === '已结案' && d.type === '开票') ||
-              lateRefund,
-          )
+        } else assert(o.status === '服务中' || afterClose, '请先确认定金到账')
         if (d.type === '尾款')
           assert(
-            o.stage >= 3 && d.file && d.amount <= b.due,
-            '请先确认患者抵达、上传尾款凭证并核对未收金额',
+            d.file && d.amount <= b.tailDue,
+            '请上传尾款凭证并核对剩余尾款',
           )
         if (d.type === '退款') assert(d.amount <= b.net, '退款超过净收款')
         if (d.type === '开票')
@@ -359,7 +407,7 @@ export async function action(
         const { id: order, ...fields } = d
         const entry = await db.save('payment', { ...fields, order, by: u.name })
         o.payments.push(entry)
-        if (lateRefund) {
+        if (afterClose && d.type === '退款') {
           const ledger: Row[] = (
             await db.sql.query(
               'SELECT doc FROM channel_commissions WHERE order_id=$1',
@@ -403,14 +451,40 @@ export async function action(
         }
       }
       if (op === 'task') {
-        assert(o.status === '服务中')
+        assert(o.status === '服务中' || afterClose)
         const task = o.tasks[d.index],
           a = await db.get('user', d.owner)
+        assert(task, '服务任务不存在')
         assert(
           owns(u, p) ||
             (u.role === 'guide' && task.owner === u.id && d.owner === u.id),
         )
         assert(a.active && ['guide', 'service', 'admin'].includes(a.role))
+        const uploaded = d.attachments || []
+        if (uploaded.length) {
+          const count = (
+            await db.sql.query(
+              `SELECT count(*)::int AS n
+               FROM channel_documents
+               WHERE doc->>'parent'=$1
+                 AND doc->>'kind'='task'
+                 AND doc->>'taskIndex'=$2`,
+              [o.id, String(d.index)],
+            )
+          ).rows[0].n
+          assert(count + uploaded.length <= 10, '每个服务任务最多 10 个附件')
+          for (const file of uploaded)
+            await db.save('document', {
+              ...file,
+              kind: 'task',
+              parent: o.id,
+              taskIndex: d.index,
+              number: o.number,
+              patient: o.patient,
+              status: '已上传',
+              uploadedBy: u.id,
+            })
+        }
         o.tasks[d.index] = {
           title: task.title,
           owner: a.id,
@@ -419,6 +493,7 @@ export async function action(
           status: d.status,
           note: d.note,
           date: d.date,
+          attachments: [...(task.attachments || []), ...uploaded],
         }
       }
       if (op === 'cancel') {
@@ -428,20 +503,9 @@ export async function action(
       }
       if (op === 'close') {
         assert(finance && o.status === '服务中')
-        assert(
-          o.stage === 5 &&
-            o.discharge &&
-            o.payments.every((a: Row) => a.type !== '尾款' || a.file) &&
-            !b.due &&
-            b.net > 0 &&
-            o.tasks.every((t: Row) =>
-              ['已完成', '无需办理'].includes(t.status),
-            ),
-          '请发布出院交接说明，核实已回国、尾款及凭证齐全、服务完成',
-        )
+        assert(b.net > 0, '请核对全额退款记录')
         o.status = '已结案'
-        o.stage = 6
-        o.handover = d.note
+        if (d.note) o.handover = d.note
         o.closed = new Date().toISOString()
         if (p.partner) {
           const c = await db.get('partner', p.partner)
@@ -454,6 +518,7 @@ export async function action(
             channel: c.name,
             rate: c.rate,
             basis: 'confirmedQuote',
+            simulated: o.simulated || undefined,
             base: o.total,
             amount: Math.round((o.total * c.rate) / 10000),
             status: '待结算',
@@ -555,6 +620,7 @@ export async function snapshot(db: Store, u: Row): Promise<any> {
       return p
     }),
     orders: visible.map((o) => {
+      const stage = serviceStage(o)
       const {
         id,
         patient,
@@ -572,7 +638,7 @@ export async function snapshot(db: Store, u: Row): Promise<any> {
           id,
           patient,
           number,
-          stage: o.stage,
+          stage,
           status,
           tasks: o.tasks
             .map((t: Row, index: number) => ({ ...t, index }))
@@ -582,7 +648,8 @@ export async function snapshot(db: Store, u: Row): Promise<any> {
         return {
           id,
           patient,
-          stage: o.stage,
+          stage,
+          simulated: o.simulated,
           events: o.events,
           ...(o.confirmedVersion ||
           ['待定金', '服务中', '已结案'].includes(status)
@@ -610,7 +677,7 @@ export async function snapshot(db: Store, u: Row): Promise<any> {
         return {
           id,
           patient,
-          stage: o.stage,
+          stage,
           events: o.events,
           title,
           city,
@@ -629,11 +696,12 @@ export async function snapshot(db: Store, u: Row): Promise<any> {
           items: o.items,
           discharge: o.discharge,
           depositState: o.depositState,
+          simulated: o.simulated,
           pending: o.pending,
           tasks: o.tasks,
           balance: balance(o),
         }
-      return { ...o, balance: balance(o) }
+      return { ...o, stage, balance: balance(o) }
     }),
     commissions: commissions.map((c) =>
       partner
@@ -647,6 +715,7 @@ export async function snapshot(db: Store, u: Row): Promise<any> {
             version: c.version,
             basis: c.basis,
             amount: c.amount,
+            simulated: c.simulated,
             rate: c.rate,
             base: c.base,
             status: c.status,

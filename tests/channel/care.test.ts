@@ -415,13 +415,14 @@ test('多次收款、多凭证、退款驳回与部分退款、履约、结案�
     (await getState()).orders.find((o: any) => o.id === id)
   assert.equal((await state()).status, '待定金')
   await act(finance, 'payment', payment(id, '定金', 10000))
-  await api(finance, 'payment', payment(id, '尾款', 5000), 400, true)
+  await api(finance, 'payment', payment(id, '尾款', 5000), 400)
   await api(service, 'journey', { id, stage: 4, note: 'skip' }, 400)
   for (let stage = 1; stage <= 3; stage++)
     await act(service, 'journey', { id, stage, note: '服务动态' })
   await api(finance, 'payment', payment(id, '尾款', 5000), 400, 4)
   await api(finance, 'payment', payment(id, '尾款', 15000), 200, 3)
   assert.equal((await state()).balance.due, 25000)
+  assert.equal((await state()).balance.tailState, '部分支付')
   const paymentRow = (await finance('state')).orders.find(
     (o: any) => o.id === id,
   ).payments[1]
@@ -462,10 +463,10 @@ test('多次收款、多凭证、退款驳回与部分退款、履约、结案�
       note: '私密',
       external: '对外进度',
     })
-  await api(finance, 'close', { id, note: 'early' }, 400)
+  await api(service, 'close', { id, note: '无结案权限' }, 400)
   for (let stage = 4; stage <= 5; stage++)
     await act(service, 'journey', { id, stage, note: '服务动态' })
-  await api(finance, 'close', { id, note: '必须有交接' }, 400)
+  await api(service, 'close', { id }, 400)
   await act(service, 'discharge', { id, note: '出院资料交接' })
   await act(finance, 'close', { id, note: '已交接' })
   assert.equal((await state()).handover, '已交接')
@@ -645,6 +646,109 @@ test('无效附件不能创建评估记录，二次上传不可读取他人资�
     400,
   )
   await client()('files/' + doc.file, undefined, 401)
+})
+test('定金到账后即可结案分佣，服务按实际进度推进，回国前不能发起随访', async () => {
+  const id = await newPlan()
+  const order = async (client: typeof patient) =>
+    (await client('state')).orders.find((o: any) => o.id === id)
+  await act(finance, 'payment', payment(id, '定金', 10000))
+  await act(ops, 'close', { id })
+  const closed = await order(patient)
+  assert.equal(closed.status, '已结案')
+  assert.equal(closed.stage, 0)
+  assert.equal(closed.balance.tailState, '未支付')
+  const commissions = async () => (await partner('state')).commissions
+    .filter((c: any) => c.number === closed.number)
+  const first = await commissions()
+  assert.equal(first.length, 1)
+  assert.equal(first[0].amount, 6250)
+  await api(patient, 'followup', { id, note: '尚未回国' }, 400)
+  await api(finance, 'close', { id }, 400)
+  await act(service, 'task', {
+    id, index: 0, owner, date: '2026-01-01', status: '已完成', note: '签证完成',
+  })
+  for (const client of [patient, service, partner, finance]) {
+    assert.equal((await order(client)).stage, 1)
+  }
+  await api(service, 'journey', { id, stage: 3, note: '跳过启程' }, 400)
+  for (let stage = 2; stage <= 5; stage++) {
+    await act(service, 'journey', { id, stage, note: '服务动态' })
+    const current = await order(patient)
+    assert.equal(current.stage, stage === 5 ? 6 : stage)
+    assert.equal(current.status, '已结案')
+  }
+  await act(patient, 'followup', { id, note: '已回国' })
+  assert.deepEqual(await commissions(), first)
+})
+test('已回国即可确认结案并分佣，补录任务、交接和分次尾款不重复分佣', async () => {
+  const id = await newPlan()
+  const order = async (client: typeof patient) =>
+    (await client('state')).orders.find((o: any) => o.id === id)
+  const task = (index: number, status: string) =>
+    act(service, 'task', { id, index, owner, date: '2026-01-01', status, note: '内部安排' })
+  await act(finance, 'payment', payment(id, '定金', 10000))
+  await task(1, '已完成')
+  assert.equal((await order(patient)).stage, 0)
+  await task(0, '已完成')
+  // The persisted manual milestone is still 0, as on historical orders.
+  assert.equal((await transact((db) => db.get('order', id))).stage, 0)
+  for (const client of [patient, service, partner, finance]) {
+    const current = await order(client)
+    assert.equal(current.stage, 1)
+    assert.equal(current.tasks[0].status, '已完成')
+    if (client === partner) assert.equal(current.balance, undefined)
+    else assert.equal(current.balance.tailState, '未支付')
+  }
+  await task(0, '待补资料')
+  assert.equal((await order(patient)).stage, 0)
+  await task(0, '无需办理')
+  assert.equal((await order(patient)).stage, 1)
+  await api(service, 'journey', { id, stage: 3, note: '不能跳过启程' }, 400)
+  await act(service, 'journey', { id, stage: 2, note: '出发' })
+  await task(0, '已完成')
+  assert.equal((await order(patient)).stage, 2)
+  for (let stage = 3; stage <= 5; stage++)
+    await act(service, 'journey', { id, stage, note: '服务动态' })
+  await api(partner, 'close', { id }, 400)
+  await act(finance, 'close', { id })
+  await api(finance, 'close', { id }, 400)
+  const closed = await order(patient)
+  assert.equal(closed.status, '已结案')
+  assert.equal(closed.tasks[2].status, '待处理')
+  assert.equal(closed.tasks[3].status, '待处理')
+  assert.equal(closed.discharge, undefined)
+  assert.equal(closed.handover, undefined)
+  assert.equal(closed.balance.tailState, '未支付')
+  assert.equal(closed.balance.tailDue, 40000)
+  const commissions = async () => (await partner('state')).commissions
+    .filter((c: any) => c.number === closed.number)
+  const before = await commissions()
+  assert.equal(before.length, 1)
+  assert.equal(before[0].amount, 6250)
+  assert.equal(before[0].status, '待结算')
+  await task(2, '已完成')
+  await task(3, '无需办理')
+  await act(service, 'discharge', { id, note: '补录交接说明' })
+  const updated = await order(patient)
+  assert.equal(updated.tasks[2].status, '已完成')
+  assert.equal(updated.tasks[3].status, '无需办理')
+  assert.equal(updated.discharge, '补录交接说明')
+  assert.equal(updated.stage, 6)
+  assert.deepEqual(await commissions(), before)
+  await api(service, 'payment', payment(id, '尾款', 10000), 400, true)
+  await api(finance, 'payment', payment(id, '尾款', 10000), 400)
+  await act(finance, 'payment', payment(id, '尾款', 10000), true)
+  assert.equal((await order(patient)).balance.tailState, '部分支付')
+  await api(finance, 'payment', payment(id, '尾款', 30001), 400, true)
+  await act(finance, 'payment', payment(id, '尾款', 30000), true)
+  const paid = await order(patient)
+  assert.equal(paid.balance.tailState, '已支付')
+  assert.equal(paid.balance.tailPaid, 40000)
+  assert.equal(paid.balance.tailDue, 0)
+  assert.equal(paid.stage, 6)
+  assert.equal(paid.status, '已结案')
+  assert.deepEqual(paid.events, closed.events)
+  assert.deepEqual(await commissions(), before)
 })
 test('停用账号使原会话立即失效，恢复后需重新认证', async () => {
   const a = client(),

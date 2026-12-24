@@ -1,4 +1,4 @@
-import { transact } from '../channel/db.js'
+import { transact, type Store } from '../channel/db.js'
 import { linkConsultation, ticketStatus } from '../channel/site.js'
 import { createHash, randomBytes } from 'node:crypto'
 import { pool } from './pool.js'
@@ -14,7 +14,7 @@ export const hashIp = (ip?: string) => ip ? createHash('sha256').update(ip).dige
 
 export const createConsultationSubmission = async (
   input: ConsultationSubmissionInput,
-  meta: { userAgent?: string; ip?: string },
+  meta: { userAgent?: string; ip?: string; owner?: (db: Store) => Promise<string | undefined> },
 ) => transact(async db => {
   const payloadHash = createHash('sha256').update(JSON.stringify(input)).digest('hex')
   const inserted = await db.sql.query(
@@ -26,7 +26,7 @@ export const createConsultationSubmission = async (
     [input.requestId, input.name, input.contact, input.country, input.topic, input.reportStatus, input.budget, input.timeWindow, input.concern, input.locale, input.mode, input.handoffReason, input.sourceContext, payloadHash, meta.userAgent || null, hashIp(meta.ip), input.channelRef || null],
   )
   if (inserted.rows[0]) {
-    await linkConsultation(db, inserted.rows[0].id)
+    await linkConsultation(db, inserted.rows[0].id, await meta.owner?.(db))
     return { ...(inserted.rows[0] as { id: string; created_at: string; status: string }), created: true }
   }
 

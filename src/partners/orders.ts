@@ -11,6 +11,7 @@ import {
 import { ExpertError } from '../expert/schema.js'
 import { transaction } from '../expert/reviews.js'
 import { updateProfessionalReportSubmissionResult } from '../db/professionalReportSubmissions.js'
+import { appendSetCookie } from '../channel/portal.js'
 
 export const orderSql = `
 ALTER TABLE report_submissions ADD COLUMN IF NOT EXISTS upgrade_owner text;
@@ -49,21 +50,15 @@ export async function bindUpgrade(
     [existing || tokenHash(token), no],
   )
   if (!existing) {
-    const previous = reply.getHeader('Set-Cookie')
-    const cookies = Array.isArray(previous)
-      ? previous.filter((value): value is string => typeof value === 'string')
-      : typeof previous === 'string'
-        ? [previous]
-        : []
-    reply.header(
-      'Set-Cookie',
-      [...cookies, cookie +
+    appendSetCookie(
+      reply,
+      cookie +
         '=' +
         token +
         '; Path=/api; HttpOnly; SameSite=Strict; Max-Age=31536000' +
         (process.env.NODE_ENV === 'production' || req.protocol === 'https'
           ? '; Secure'
-          : '')],
+          : ''),
     )
   }
 }

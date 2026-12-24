@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod/v4'
 import { assert, password, type Store, type Row } from './db.js'
-import { action, balance, contactKey } from './domain.js'
+import { action, balance, contactKey, serviceStage } from './domain.js'
 
 const id = z.string().uuid(),
   txt = z.string().trim().min(1).max(2000),
@@ -25,7 +25,7 @@ const profile = z.object({
   name: short,
   gender: short,
   nationality: optional,
-  birth: date.optional(),
+  birth: z.union([date, z.literal('')]).optional(),
   country: short,
   docType: optional,
   docNo: optional,
@@ -410,7 +410,7 @@ export async function care(
         const o = await db.get('order', d.id)
         assert(
           o.patient === p.id &&
-            (o.stage >= 5 || o.status === '已结案') &&
+            serviceStage(o) >= 5 &&
             o.status !== '已取消',
           '回国后可发起随访',
         )
@@ -478,7 +478,7 @@ export async function care(
           { status: d.status, reply: d.reply, at: now() },
         ],
       })
-      if (r.source === 'website') {
+      if (r.source === 'website' && r.type === 'consult') {
         // The expert queue has two separate states for an open follow-up.
         // Keep its handoff flag when staff add a reply without closing it.
         const queueStatus: Record<string, string> = {
@@ -749,7 +749,7 @@ export async function care(
       const o = await db.get('order', d.id)
       assert(
         staff(u, await patientOf(db, o)) &&
-          o.status === '服务中' &&
+          ['服务中', '已结案'].includes(o.status) &&
           o.stage >= 4,
       )
       r = await db.save('order', { ...o, discharge: d.note })
@@ -757,15 +757,16 @@ export async function care(
     }
     case 'journey': {
       const o = await db.get('order', d.id)
+      const currentStage = serviceStage(o)
       assert(
         staff(u, await patientOf(db, o)) ||
           (u.role === 'guide' && o.tasks.some((t: Row) => t.owner === u.id)),
       )
       assert(
-        o.status === '服务中' &&
+        ['服务中', '已结案'].includes(o.status) &&
           !o.pending &&
-          d.stage >= (o.stage || 0) &&
-          d.stage <= (o.stage || 0) + 1,
+          d.stage >= currentStage &&
+          d.stage <= currentStage + 1,
         '请依次推进服务阶段',
       )
       r = await db.save('order', {
@@ -914,7 +915,7 @@ export async function careState(db: Store, u: Row, patients: Row[]) {
     stages,
     categories,
     content: permitted ? await visibleContent(db, u) : [],
-    tickets: patient ? tickets.filter((t) => t.source !== 'website') : tickets,
+    tickets: patient ? tickets.filter((t) => t.source !== 'website' || t.patientSubmitted) : tickets,
     consultations: permitted
       ? patients.flatMap((p) =>
           p.history
@@ -955,12 +956,13 @@ export async function careState(db: Store, u: Row, patients: Row[]) {
         : [],
   }
 }
-export async function patientState(db: Store, u: Row) {
+export async function patientState(db: Store, u: Row, space: 'patient' | 'portal' = 'patient') {
   const p = await requirePatient(db, u)
   const orders = (await db.byPatients('order', [p.id])).map((o) => ({
+    created: o.created,
+    stage: serviceStage(o),
     ...pick(o, [
       'id',
-      'created',
       'number',
       'title',
       'terms',
@@ -973,7 +975,6 @@ export async function patientState(db: Store, u: Row) {
       'report',
       'refund',
       'status',
-      'stage',
       'handover',
       'closed',
       'reason',
@@ -982,14 +983,16 @@ export async function patientState(db: Store, u: Row) {
       'effectiveAt',
       'notices',
       'depositState',
+      'simulated',
       'discharge',
     ]),
     tasks: o.tasks.map((t: Row) =>
       pick(t, ['title', 'by', 'status', 'date', 'external']),
     ),
     payments: o.payments.map((x: Row) => ({
-      ...pick(x, ['id', 'type', 'amount', 'date', 'ref', 'payee', 'created']),
-      file: x.type === '退款' ? x.file : undefined,
+      ...pick(x, ['id', 'type', 'amount', 'date', 'ref', 'payee', 'created', 'simulated']),
+      file: space === 'portal' || x.type === '退款' ? x.file : undefined,
+      proofs: space === 'portal' ? x.proofs : undefined,
     })),
     balance: balance(o),
   }))
@@ -1004,7 +1007,7 @@ export async function patientState(db: Store, u: Row) {
     audit: [],
   }
 }
-export async function canDownload(db: Store, u: Row, file: string) {
+export async function canDownload(db: Store, u: Row, file: string, space: string) {
   const doc = (
     await db.sql.query(
       "SELECT doc FROM channel_documents WHERE doc->>'file'=$1",
@@ -1013,14 +1016,22 @@ export async function canDownload(db: Store, u: Row, file: string) {
   ).rows[0]?.doc
   if (doc) {
     const p = await patientOf(db, doc)
-    return self(u, p) || staff(u, p)
+    if (self(u, p) || staff(u, p)) return true
+    if (u.role === 'guide' && doc.kind === 'task') {
+      const order = await db.get('order', doc.parent)
+      return order.tasks?.[Number(doc.taskIndex)]?.owner === u.id
+    }
+    return false
   }
   if (financial(u)) return true
   if (u.role !== 'patient') return false
   const result = await db.sql.query(
     `SELECT 1 FROM channel_payments p JOIN channel_orders o ON p.order_id=o.id
-    WHERE p.doc->>'type'='退款' AND p.doc->>'file'=$1 AND o.patient_id=$2 LIMIT 1`,
-    [file, u.patient],
+    WHERE o.patient_id=$2 AND (
+      (p.doc->>'type'='退款' AND p.doc->>'file'=$1)
+      OR ($3 AND (p.doc->>'file'=$1 OR (p.doc->'proofs') ? $1))
+    ) LIMIT 1`,
+    [file, u.patient, space === 'portal'],
   )
   return !!result.rowCount
 }

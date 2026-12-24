@@ -6,13 +6,20 @@ import { createReportSubmission, getReportSubmission, updateReportSubmissionResu
 import { type ReportGenerationEvent, writeReportGenerationEvent } from '../report/generationEventLog.js'
 import { generateReport } from '../report/generator.js'
 import { reportSubmissionSchema } from '../validators/reportSubmission.js'
-import { allowedOrigin, canReadReport, completePortalReport, validateReportAccount } from '../channel/portal.js'
+import { allowedOrigin, appendSetCookie, canReadReport, completePortalReport, newPortalSession, validateReportAccount } from '../channel/portal.js'
 import { ChannelError } from '../channel/db.js'
 
 const getErrorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
 type GenerationLogMeta = Pick<ReportGenerationEvent, 'locale' | 'visitPurpose' | 'selectedRegionCount' | 'hasUploads' | 'uploadedFileCount' | 'parsedFileCount' | 'phaseDurationsMs'>
 
 export const registerReportSubmissionRoutes = async (app: FastifyInstance, generate = generateReport) => {
+  const active = new Set<Promise<void>>()
+  app.addHook('onClose', async () => { await Promise.allSettled(active) })
+  const failure = {
+    success: false,
+    error: 'REPORT_GENERATION_FAILED',
+    message: '本次报告生成时间较长或内容未通过质量检查，请稍后再试。我们没有使用通用模板替代，以避免生成不准确的报告。',
+  }
   app.post('/api/report-submissions', async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store')
     if (!allowedOrigin(request)) return reply.code(403).send({ error: 'INVALID_ORIGIN' })
@@ -20,6 +27,25 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
     let logMeta: Partial<GenerationLogMeta> = {}
     const phaseDurationsMs: Record<string, number> = {}
     const startedAt = Date.now()
+    const markFailed = async (error: unknown) => {
+      request.log.error(error)
+      if (createdSubmissionNo) {
+        await writeReportGenerationEvent({
+          event: 'generation_completed',
+          mode: 'free',
+          status: 'failed',
+          submissionNo: createdSubmissionNo,
+          durationMs: Date.now() - startedAt,
+          ...logMeta,
+          errorCode: 'REPORT_GENERATION_FAILED',
+          errorMessage: getErrorMessage(error),
+        }).catch((logError) => request.log.error(logError))
+        await updateReportSubmissionResult(createdSubmissionNo, 'failed', {
+          error: 'REPORT_GENERATION_FAILED',
+          message: 'Medical LLM did not return a complete qualified report.',
+        }).catch((dbError) => request.log.error(dbError))
+      }
+    }
     try {
       if (request.isMultipart()) {
         return reply.code(400).send({
@@ -31,7 +57,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
 
       const parseStartedAt = Date.now()
       const parsedInput = reportSubmissionSchema.parse(request.body)
-      await validateReportAccount(request, parsedInput.basicInfo.email)
+      const signedIn = await validateReportAccount(request, parsedInput.basicInfo.email)
       phaseDurationsMs.requestParse = Date.now() - parseStartedAt
       const input = {
         ...parsedInput,
@@ -53,6 +79,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
         ip: request.ip,
       })
       createdSubmissionNo = created.submission_no
+      await bindUpgrade(request, reply, created.submission_no)
       await updateReportSubmissionResult(created.submission_no, 'generating', null)
       phaseDurationsMs.dbCreate = Date.now() - dbCreateStartedAt
       await writeReportGenerationEvent({
@@ -63,32 +90,46 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
         ...logMeta,
       }).catch((logError) => request.log.error(logError))
 
-      const generationStartedAt = Date.now()
-      let report
-      try {
-        report = await generate(input, created.submission_no, {
-          onPhaseDuration: (phase, durationMs) => {
-            phaseDurationsMs[phase] = durationMs
-          },
-        })
-      } finally {
-        phaseDurationsMs.reportGeneration = Date.now() - generationStartedAt
+      const background = request.headers.prefer === 'respond-async'
+      // The pending cookie only becomes a valid login when report and ticket commit together.
+      const pendingSession = background && !signedIn ? newPortalSession() : undefined
+      const generateAndSave = async () => {
+        const generationStartedAt = Date.now()
+        let report
+        try {
+          report = await generate(input, created.submission_no, {
+            onPhaseDuration: (phase, durationMs) => {
+              phaseDurationsMs[phase] = durationMs
+            },
+          })
+        } finally {
+          phaseDurationsMs.reportGeneration = Date.now() - generationStartedAt
+        }
+        const dbUpdateStartedAt = Date.now()
+        await completePortalReport(request, background ? undefined : reply, 'free', created.submission_no,
+          report, input.basicInfo, input.channelRef, pendingSession)
+        phaseDurationsMs.dbUpdate = Date.now() - dbUpdateStartedAt
+        await writeReportGenerationEvent({
+          event: 'generation_completed',
+          mode: 'free',
+          status: 'generated',
+          submissionNo: created.submission_no,
+          durationMs: Date.now() - startedAt,
+          ...logMeta,
+          generatedBy: report.generatedBy,
+        }).catch((logError) => request.log.error(logError))
+        return report
       }
-      const dbUpdateStartedAt = Date.now()
-      await completePortalReport(request, reply, 'free', created.submission_no, report, input.basicInfo, input.channelRef)
-      phaseDurationsMs.dbUpdate = Date.now() - dbUpdateStartedAt
-      await writeReportGenerationEvent({
-        event: 'generation_completed',
-        mode: 'free',
-        status: 'generated',
-        submissionNo: created.submission_no,
-        durationMs: Date.now() - startedAt,
-        ...logMeta,
-        generatedBy: report.generatedBy,
-      }).catch((logError) => request.log.error(logError))
-
-      await bindUpgrade(request,reply,created.submission_no)
-      reply.header('Cache-Control','private, no-store')
+      if (background) {
+        if (pendingSession) appendSetCookie(reply, pendingSession.cookie)
+        const task = generateAndSave().then(() => undefined, markFailed)
+        active.add(task)
+        void task.finally(() => active.delete(task)).catch(error => request.log.error(error))
+        return reply.code(202).send({
+          submissionNo: created.submission_no, submissionId: created.id, status: 'generating',
+        })
+      }
+      const report = await generateAndSave()
       return reply.code(201).send({
         success: true,
         submissionId: created.id,
@@ -117,28 +158,8 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
         })
       }
 
-      request.log.error(error)
-      if (createdSubmissionNo) {
-        await writeReportGenerationEvent({
-          event: 'generation_completed',
-          mode: 'free',
-          status: 'failed',
-          submissionNo: createdSubmissionNo,
-          durationMs: Date.now() - startedAt,
-          ...logMeta,
-          errorCode: 'REPORT_GENERATION_FAILED',
-          errorMessage: getErrorMessage(error),
-        }).catch((logError) => request.log.error(logError))
-        await updateReportSubmissionResult(createdSubmissionNo, 'failed', {
-          error: 'REPORT_GENERATION_FAILED',
-          message: 'Medical LLM did not return a complete qualified report.',
-        }).catch((dbError) => request.log.error(dbError))
-      }
-      return reply.code(500).send({
-        success: false,
-        error: 'REPORT_GENERATION_FAILED',
-        message: '本次报告生成时间较长或内容未通过质量检查，请稍后再试。我们没有使用通用模板替代，以避免生成不准确的报告。',
-      })
+      await markFailed(error)
+      return reply.code(500).send(failure)
     }
   })
 
@@ -147,6 +168,11 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
     const { submissionNo } = request.params as { submissionNo: string }
     const row = await getReportSubmission(submissionNo)
 
+    // A job id can reveal progress only. Completed reports still require the portal session.
+    if (row && request.headers['x-report-job'] === row.id) {
+      if (row.report_status === 'generating') return reply.code(202).send({ status: 'generating' })
+      if (row.report_status === 'failed') return reply.code(500).send(failure)
+    }
     if (!row || !await canReadReport(request, row)) {
       return reply.code(404).send({
         success: false,

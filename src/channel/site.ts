@@ -27,11 +27,11 @@ type Event = Omit<z.infer<typeof referral>, 'ref'> & {
 }
 type Linked = { patient: string; ticket: string } | 'ok'
 
-async function record(db: Store, event: Event, partner?: string) {
+async function record(db: Store, event: Event, partner?: string, owner?: string) {
   // Keep the old event keys, including those imported from the legacy API.
   return db.once<Linked>('site', event.eventId, async () => {
     const { name, contact, country, need } = event
-    const lead = await action(
+    const lead = owner ? { id: owner } : await action(
       db,
       { id: 'site', role: 'site', name: '独立站', created: '' },
       'patient',
@@ -46,6 +46,7 @@ async function record(db: Store, event: Event, partner?: string) {
     const ticket = await db.save('ticket', {
       type: 'consult',
       source: 'website',
+      patientSubmitted: Boolean(owner),
       number: 'C-' + randomUUID().slice(0, 10),
       patient: lead.id,
       topic: need,
@@ -78,7 +79,7 @@ export async function acceptReferral(input: unknown) {
   })
 }
 
-export async function linkConsultation(db: Store, id: string) {
+export async function linkConsultation(db: Store, id: string, owner?: string) {
   const {
     rows: [row],
   } = await db.sql.query(
@@ -98,7 +99,7 @@ export async function linkConsultation(db: Store, id: string) {
   const partner = row.channel_ref
     ? await resolvePartner(db, row.channel_ref)
     : undefined
-  if (row.channel_ref && !partner) return false
+  if (!owner && row.channel_ref && !partner) return false
   const result = await record(
     db,
     {
@@ -111,6 +112,7 @@ export async function linkConsultation(db: Store, id: string) {
       status: row.status,
     },
     partner,
+    owner,
   )
   await db.sql.query(
     `UPDATE consultation_submissions SET channel_sync_at=now(),

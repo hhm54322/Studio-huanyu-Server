@@ -300,7 +300,11 @@ export const registerProfessionalReportSubmissionRoutes = async (app: FastifyIns
         }),
       }
       await completePortalReport(request, reply, 'professional', created.submission_no, delivery, {
-        ...input.patient, visitPurpose: input.medical.visitPurpose,
+        ...input.patient,
+        visitPurpose: input.medical.visitPurpose,
+        insurance: input.preferences.insuranceType,
+        careNeed: input.medical.careNeed,
+        careNeedOther: input.medical.careNeedOther,
       }, input.channelRef)
       await finishGeneration(claim, created.submission_no, delivery)
       completed = true

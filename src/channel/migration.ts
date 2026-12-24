@@ -88,13 +88,6 @@ CREATE TABLE IF NOT EXISTS portal_sessions (
 );
 CREATE INDEX IF NOT EXISTS portal_sessions_uid ON portal_sessions (uid);
 CREATE INDEX IF NOT EXISTS portal_sessions_expiry ON portal_sessions (expires);
-CREATE TABLE IF NOT EXISTS portal_email_codes (
-  email TEXT PRIMARY KEY,
-  challenge TEXT NOT NULL,
-  digest TEXT NOT NULL,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  sent_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
 ${['report_submissions', 'professional_report_submissions'].map((table) => `
 ALTER TABLE ${table}
   ADD COLUMN IF NOT EXISTS portal_account_id UUID REFERENCES channel_accounts(id),

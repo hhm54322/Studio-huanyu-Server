@@ -13,6 +13,7 @@ import {
 } from './db.js'
 import { action, snapshot } from './domain.js'
 import { acceptReferral } from './site.js'
+import { portalPatient } from './portal.js'
 import { config } from '../config.js'
 import { readFile } from 'node:fs/promises'
 
@@ -20,7 +21,7 @@ const production = process.env.NODE_ENV === 'production'
 function space(req: FastifyRequest) {
   const { space } = req.query as { space?: string }
   if (space === undefined) return ''
-  assert(['patient', 'partner', 'crm'].includes(space), '入口无效')
+  assert(['patient', 'partner', 'crm', 'portal'].includes(space), '入口无效')
   return space
 }
 const workspace = (u: Row) =>
@@ -49,6 +50,7 @@ function cookie(req: FastifyRequest, value: string) {
   )
 }
 async function current(db: Store, req: FastifyRequest): Promise<Row> {
+  if (space(req) === 'portal') return portalPatient(db, req)
   const { rows } = await db.sql.query(
     `SELECT u.doc FROM channel_sessions s
     JOIN channel_accounts u ON u.id=s.uid
@@ -188,7 +190,7 @@ async function download(req: FastifyRequest, reply: FastifyReply) {
   const { id } = z.object({ id: z.string().uuid() }).parse(req.params)
   const file = await transact(async (db) => {
     const user = await current(db, req)
-    assert(await canDownload(db, user, id))
+    assert(await canDownload(db, user, id, space(req)))
     const { rows } = await db.sql.query(
       `SELECT f.mime,f.data,d.doc->>'name' AS name FROM channel_files f
       LEFT JOIN channel_documents d ON d.doc->>'file'=f.id::text WHERE f.id=$1`,
@@ -199,7 +201,7 @@ async function download(req: FastifyRequest, reply: FastifyReply) {
   }, true)
   if (
     (req.query as any).preview !== '1' ||
-    !['image/png', 'image/jpeg'].includes(file.mime)
+    !['image/png', 'image/jpeg', 'image/webp', 'application/pdf'].includes(file.mime)
   ) {
     const name =
       file.name ||
@@ -218,7 +220,7 @@ async function download(req: FastifyRequest, reply: FastifyReply) {
   return reply.type(file.mime).send(file.data)
 }
 
-function fileType(bytes: Buffer, name: string, medical: boolean) {
+function fileType(bytes: Buffer, name: string, medical: boolean, task = false) {
   const head = bytes.subarray(0, 8).toString('hex')
   if (head.startsWith('255044462d')) return 'application/pdf'
   if (head === '89504e470d0a1a0a') return 'image/png'
@@ -226,10 +228,22 @@ function fileType(bytes: Buffer, name: string, medical: boolean) {
   if (medical) {
     if (head.startsWith('504b0304') && /\.docx$/i.test(name))
       return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    if (head.startsWith('d0cf11e0')) return 'application/msword'
+    if (task && head.startsWith('504b0304') && /\.xlsx$/i.test(name))
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    if (task && head.startsWith('504b0304') && /\.pptx$/i.test(name))
+      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    if (head.startsWith('d0cf11e0')) {
+      if (task && /\.xls$/i.test(name)) return 'application/vnd.ms-excel'
+      if (task && /\.ppt$/i.test(name)) return 'application/vnd.ms-powerpoint'
+      return 'application/msword'
+    }
     if (bytes.subarray(128, 132).toString() === 'DICM')
       return 'application/dicom'
     if (bytes.subarray(8, 12).toString() === 'WEBP') return 'image/webp'
+    if (task && head.startsWith('504b0304') && /\.zip$/i.test(name))
+      return 'application/zip'
+    if (task && /\.(txt|csv)$/i.test(name) && !bytes.subarray(0, 4096).includes(0))
+      return /\.csv$/i.test(name) ? 'text/csv' : 'text/plain'
   }
   throw new ChannelError('文件格式不受支持或内容与格式不符')
 }
@@ -238,9 +252,12 @@ async function mutate(req: FastifyRequest) {
   const { op } = z.object({ op: z.string().max(48) }).parse(req.params)
   const key = z.string().uuid().parse(req.headers['idempotency-key'])
   const medical = ['assessment', 'booking', 'attachment'].includes(op)
+  const taskUpload = op === 'task'
   const canUpload = (u: Row) =>
     medical
       ? u.role === 'patient'
+      : taskUpload
+        ? ['admin', 'service', 'guide'].includes(u.role)
       : ['admin', 'finance'].includes(u.role) &&
         ['payment', 'receipt', 'settle', 'refundDecision'].includes(op)
   let payload: unknown = req.body
@@ -254,10 +271,10 @@ async function mutate(req: FastifyRequest) {
     )
     const { files: uploads, values } = await req.saveRequestFiles({
       limits: {
-        files: medical ? 20 : 3,
+        files: medical ? 20 : taskUpload ? 10 : 3,
         fields: 1,
         fieldSize: 32768,
-        fileSize: (medical ? 50 : 5) * 1024 * 1024,
+        fileSize: (medical || taskUpload ? 50 : 5) * 1024 * 1024,
       },
     })
     const field = values.payload as
@@ -275,10 +292,17 @@ async function mutate(req: FastifyRequest) {
   const input = z.record(z.string(), z.unknown()).parse(payload)
   return transact(async (db) => {
     const u = await current(db, req)
+    if (op === 'simulateDeposit') assert(space(req) === 'portal')
+    if (space(req) === 'portal') {
+      assert(['profile', 'consult', 'assessment', 'requestPlan', 'confirmPlan', 'booking',
+        'accept', 'change', 'attachment', 'followup', 'refundRequest', 'simulateDeposit'].includes(op))
+      if (op === 'profile') input.email = u.email
+    }
     return db.once(u.id, key, async () => {
       const d: Record<string, any> = { ...input }
       delete d.file
       delete d.proofs
+      if (taskUpload) delete d.attachments
       if (files.length) assert(canUpload(u))
       if (medical)
         assert(
@@ -287,6 +311,8 @@ async function mutate(req: FastifyRequest) {
               !files.length &&
               ['admin', 'service'].includes(u.role)),
         )
+      else if (taskUpload)
+        assert(files.length <= 10, '任务附件最多 10 个')
       else
         assert(
           files.length <= (op === 'payment' && d.type === '尾款' ? 3 : 1),
@@ -300,14 +326,14 @@ async function mutate(req: FastifyRequest) {
       const metadata = []
       for (const upload of files) {
         const bytes = await readFile(upload.filepath)
-        if (!medical)
+        if (!medical && !taskUpload)
           assert(
             bytes.length <=
               (d.type === '尾款' || op === 'receipt' ? 1048576 : 5242880),
             '尾款单份凭证上限 1 MB，其他凭证上限 5 MB',
           )
         const file = randomUUID()
-        await db.file(file, fileType(bytes, upload.filename, medical), bytes)
+        await db.file(file, fileType(bytes, upload.filename, medical || taskUpload, taskUpload), bytes)
         metadata.push({
           file,
           name: upload.filename.slice(-160),
@@ -315,8 +341,11 @@ async function mutate(req: FastifyRequest) {
         })
       }
       if (!medical && metadata.length) {
-        d.file = metadata[0].file
-        d.proofs = metadata.map((a) => a.file)
+        if (taskUpload) d.attachments = metadata
+        else {
+          d.file = metadata[0].file
+          d.proofs = metadata.map((a) => a.file)
+        }
       }
       return Object.hasOwn(forms, op)
         ? care(db, u, op, d, medical ? metadata : [])

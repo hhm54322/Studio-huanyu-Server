@@ -29,6 +29,7 @@ export const reportSubmissionSchema = z.object({
       !value || (/^\d{4}-\d{2}-\d{2}$/.test(value) && isValidBirthDate(value))
     ), 'Invalid date of birth'),
     nationality: z.string().trim().max(80).optional().default(''),
+    insurance: z.string().trim().max(120).optional(),
     idType: z.enum(idTypes).or(z.literal('')).optional().default(''),
     idNumber: z.string().trim().max(80).optional().default(''),
     phone: z.string().trim().max(40).optional().default('').refine((value) => !value || phoneRegex.test(value), 'Invalid phone number'),
