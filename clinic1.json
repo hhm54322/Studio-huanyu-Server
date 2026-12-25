@@ -1,8 +1,8 @@
 {
  "index": {
   "url": "https://www.shca.org.cn/Home/menzhen/expert2/id/319",
-  "checkedAt": "2026-12-24T19:01:40.496Z",
-  "digest": "ca96c90a724d7fd0e0242df4f6333cc5c8723605bafe3adbc4e12828950386c4",
+  "checkedAt": "2026-12-25T01:30:25.824Z",
+  "digest": "39281867df77e0185f38b9a680de3b4805e9e66b6f1165b49a219e63679e880a",
   "rows": [
    [
     "胸外科",
@@ -569,6 +569,7 @@
     "东院妇科",
     [
      "0d052066379f1c0b8c2bdd4b3cb0f2b20e3cfc10898405fe9215bdbe6488141d",
+     "0e4664ef2694d60dfa7ff897c222f91a98670450827e00374c1ccb87b837a746",
      "167803971570eb4748b966fb1c6b89797b23b4b942fd7040ec59b9efacd5a8aa",
      "33c524d2c6da1ac37e829da4a12c4173e7df4d66ad95934c4f797f36fb4b59b0",
      "5e7cdddaf5469e7ba09856acc5e6e1e3cabfced8dcb20c1942127e36d1b8f47a",
@@ -682,5 +683,5 @@
    ]
   ]
  },
- "checksum": "ab4a27664a44ba895d9c2f4e1864c79e5759dfafcc7a4c846992a9cbcbde0fca"
+ "checksum": "0d4ff70f49dda8475d4dba63727dac0d60763e7ed72bf633878b467544503f0a"
 }
