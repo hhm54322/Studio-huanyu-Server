@@ -546,10 +546,14 @@ export async function writePatientGuide(
             safety
               ? 'Safety comes first. Address urgent local care or triage now. Never sell services or suggest travel.'
               : 'If there are no records, the patient can ask for an initial visit and have appropriate tests decided then. No pre-travel workup required. Estimates are conditional, never quotes.',
-            needs('opening', 'priority', 'next', 'uncertainty') &&
-              'opening: answer what a visit can clarify for this person, and use the exact feasibility score once only if given. priority: address their particular concern, an action today and why it matters. next: unless triage, explain one cost and the kind of specialist the paid professional report can help check. uncertainty: one unresolved decision and what it changes for this trip or budget.',
+            round && 'Return only the missing or invalid fields named in requiredJSON. Use one short plain string for each scalar, never an object, array or null.',
+            needs('next') && (safety
+              ? 'next must be one short plain sentence about the safe next action, without promotion.'
+              : 'next must be a single plain string under 240 characters. In one sentence name one cost and one relevant specialist that the paid professional report can help check.'),
+            needs('opening', 'priority', 'uncertainty') &&
+              'opening: answer what a visit can clarify for this person, and use the exact feasibility score once only if given. priority: address their particular concern, an action today and why it matters. uncertainty: one unresolved decision and what it changes for this trip or budget.',
             timing &&
-              'Separate the first appointment, time in China, active treatment and any waiting between stages. No confirmed dates. Use only timingEvidence. A study is not a personal schedule. courseTitle names the specific treatment or assessment period in at most 40 characters, never the stay. Preserve both timeEndpoints if provided. timingLabels are short answers under the existing headings, up to 5 words each. State when the stay is decided, how the first visit is scheduled, and what determines the pace of care. No headings. captions: one short reason for each value (biggest expense, what sets stay, who confirms first visit and treatment rhythm). Under 48 characters each. Keep weekdays if specified. duration: explain which steps require a visit, no assumption about flights or number of trips. timeline has four steps: before departure, first visit, next decision and follow-up. Use different wording for time, title, description.',
+              'Separate the first appointment, time in China, active treatment and any waiting between stages. No confirmed dates. Use only timingEvidence. A study is not a personal schedule. courseTitle names the specific treatment or assessment period in at most 40 characters, never the stay. Preserve both timeEndpoints if provided. timingLabels are short answers under the existing headings, under 24 characters each. No numbers, durations or duplicated captions. State when the stay is decided, how the first visit is scheduled, and what determines the pace of care. No headings. captions: one short reason for each value (biggest expense, what sets stay, who confirms first visit and treatment rhythm). Under 48 characters each. Keep weekdays if specified. duration: explain which steps require a visit, no assumption about flights or number of trips. timeline has four steps: before departure, first visit, next decision and follow-up. Use different wording for time, title, description.',
             needs('faq', 'serviceIntro', 'family', 'interpretation') &&
               'Each FAQ has a question and a brief direct answer. In order address interpreters at the clinic, estimated inclusions, possible extras, hospital selection and partnerships, suitability of a technique, follow-up back home, and what sets the time in China. Never give numbers or time spans in FAQs. Distinguish base items from possible extras. Do not assume the home country. For family give practical suggestions during visits, day to day, then how caregivers can get rest. serviceIntro is an object with writtenOpinion, videoConsultation and multidisciplinaryReview. For each service give the specific reason to choose it in a short sentence under 80 characters. No prices or treatment summary. interpretation: compare real options in comparison in three lines, explain one tradeoff and one actionable question for the clinic. No rankings.',
             outputLanguage(input.locale),
@@ -729,7 +733,12 @@ export async function writePatientGuide(
   if (incomplete.length) {
     await writeGroup(incomplete, 1)
     const unresolved = missing()
-    if (unresolved.length) throw Error('REPORT_COPY_STRUCTURE: ' + unresolved.join(','))
+    if (input.locale !== 'zh' && unresolved.length === 1) {
+      // A missing scalar cannot be repaired by the semantic reviewer, which
+      // only edits existing slots. Retry that slot once before full review.
+      await writeGroup(unresolved, 2)
+    }
+    if (missing().length) throw Error('REPORT_COPY_STRUCTURE: ' + unresolved.join(','))
   }
   const pick = <T extends object, K extends keyof T>(obj: T, keys: K[]) =>
     Object.fromEntries(keys.map((k) => [k, obj[k]]))

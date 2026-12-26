@@ -541,6 +541,9 @@ export async function auditGuide(
       }),
     )
     const hints: Record<string, string> = {
+      duration: locale === 'zh'
+        ? '只写影响行程的环节，不写时长、数字或出行次数。'
+        : 'Rewrite as one unique short sentence on which care steps determine travel. No digits, dates, time estimates, trip counts or repeated captions. Use the patient language.',
       next: '删除整段材料清单和其他步骤。只写付费专业版可核对哪笔具体费用、匹配哪类专家。中文保留付费、专业版、费用、专家，限五十字。',
       courseTitle:
         locale !== 'zh'
@@ -562,6 +565,16 @@ export async function auditGuide(
       const ids = slots.flatMap(({ label }, i) =>
         label === prefix || label.startsWith(prefix + '.') ? [i] : [],
       )
+      if (locale === 'en' && field === 'timingLabels' && ids.length) {
+        // A group-only error gave the reviewer no editable ID. Preserve all
+        // three topics and distinguish short answers from their captions.
+        for (const id of ids) issues.push(
+          'ID ' + id + ' Rewrite this timing answer in 2 to 4 words, under 24 characters. ' +
+          'No digits, durations, dates or headings. Do not repeat any caption. ' +
+          ['When is the stay decided?', 'How is the first visit arranged?', 'What sets the pace of care?'][Number(slots[id].key)],
+        )
+        continue
+      }
       issues.push(
         (ids.length === 1 ? 'ID ' + ids[0] + ' ' : '') +
           field +

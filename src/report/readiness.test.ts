@@ -10,6 +10,7 @@ const intake = reportSubmissionSchema.parse({
   locale: 'zh',
   basicInfo: {
     fullName: 'QA',
+    email: 'qa@example.invalid',
     gender: 'female',
     visitPurpose: 'other',
     chiefComplaint: '咨询',

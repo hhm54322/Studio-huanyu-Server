@@ -309,3 +309,31 @@ test('我的服务可预览本人订单的单份及多份凭证，其他患者�
     assert.equal((await app.inject({ url })).statusCode, 401)
   }
 })
+
+test('English report after explicit account switch, empty phone and preferred language', async () => {
+  const first = await submitReport('prior.qa@example.com', '')
+  const headers = { origin, 'x-hy': '1', cookie: first.cookie }
+  const payload = {
+    locale: 'en', basicInfo: {
+      fullName: 'QA Example', gender: 'other', email: 'switch.qa@example.com', phone: '',
+      preferredLanguage: '', visitPurpose: 'nasopharyngeal_cancer',
+      chiefComplaint: 'Example history.\n'.repeat(24).slice(0,405),
+    }, selectedRegions: ['north_america'],
+  }
+  const url = '/api/report-submissions'
+  const conflict = await app.inject({ method:'POST', url, headers, payload })
+  assert.equal(conflict.statusCode, 409)
+  assert.equal(conflict.json().error, 'EMAIL_MISMATCH')
+  const translation = url + '/' + first.number + '/translations/en'
+  assert.equal((await app.inject({ method:'POST', url:translation, headers })).statusCode, 404)
+  const original = await app.inject({ method:'GET', url:url+'/'+first.number, headers })
+  assert.equal(original.json().locale, 'zh')
+  const logout = await app.inject({ method:'POST', url:'/api/portal/logout', headers })
+  assert.equal(logout.statusCode, 200)
+  const submitted = await app.inject({ method:'POST', url, headers, payload })
+  assert.equal(submitted.statusCode, 201, submitted.body)
+  assert.equal(submitted.json().locale, 'en')
+  const cookie = cookieValue(responseCookies(submitted), 'hy_portal')!
+  const read = await app.inject({ method:'GET', url:url+'/'+submitted.json().submissionNo+'?lang=zh', headers:{cookie, 'accept-language':'zh'} })
+  assert.equal(read.json().locale, 'en')
+})

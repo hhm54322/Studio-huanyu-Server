@@ -139,6 +139,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
       const report = await generateAndSave()
       return reply.code(201).send({
         success: true,
+        locale: input.locale,
         submissionId: created.id,
         submissionNo: created.submission_no,
         status: 'generated',
@@ -191,6 +192,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
     reply.header('Cache-Control','private, no-store')
     return reply.send({
       success: true,
+      locale: row.locale,
       submissionId: row.id,
       submissionNo: row.submission_no,
       status: row.report_status,
