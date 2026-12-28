@@ -18,6 +18,8 @@ type Facts = {
   course: boolean
   cadence: boolean
   cadenceApplicable?: boolean
+  // Published planning windows are weaker than confirmed treatment schedules.
+  consultation?: { firstVisit: boolean; workup: boolean }
   urgent?: boolean
   mismatch?: boolean
   contradicted?: boolean
@@ -52,6 +54,16 @@ export function gradeResources(f: Facts) {
   // If a documented phase is already part of a complete course, attribute
   // one point to the phase instead of counting the same evidence twice.
   const embeddedPhase = f.phase && f.course && (na || f.cadence) ? 1 : 0
+  const timing: Record<string, number> = f.consultation
+    ? {
+        firstVisit: f.consultation.firstVisit ? 3 : 0,
+        workup: f.consultation.workup ? 3 : 0,
+      }
+    : {
+        course: f.course ? (na ? 10 : 8) - embeddedPhase : 0,
+        phase: f.phase ? (f.course ? 1 : 3) : 0,
+        cadence: f.cadence && !na ? (f.course ? 2 : 3) : 0,
+      }
   const detail = {
     access: {
       facility: f.site ? 10 : 0,
@@ -73,11 +85,7 @@ export function gradeResources(f: Facts) {
       independentIssuer: f.rate && f.second ? 3 : 0,
       courseOrPackage: price - base,
     },
-    timing: {
-      course: f.course ? (na ? 10 : 8) - embeddedPhase : 0,
-      phase: f.phase ? (f.course ? 1 : 3) : 0,
-      cadence: f.cadence && !na ? (f.course ? 2 : 3) : 0,
-    },
+    timing,
     support: { interpretation: 2, appointmentAssistance: 2, accompaniment: 1 },
   }
   const factors = {
@@ -101,6 +109,11 @@ export function gradeResources(f: Facts) {
       : !f.site || !f.procedure || f.contradicted
         ? ('insufficient' as const)
         : ('scored' as const)
-  const score = status === 'scored' ? total(factors) : null
-  return { detail, factors, states, status, score }
+  // Missing consultation fees or itinerary data are unknown, not evidence
+  // against travel. Keep the original six weights and all raw points auditable.
+  const excluded = (['cost', 'timing'] as const).filter((k) => f.consultation && states[k] === 'unknown')
+  const available = total(weights) - excluded.reduce((sum, k) => sum + weights[k], 0)
+  const earned = total(factors)
+  const score = status === 'scored' ? Math.round((100 * earned) / available) : null
+  return { detail, factors, states, status, score, earned, available, excluded }
 }

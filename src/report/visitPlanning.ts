@@ -2,7 +2,8 @@ import type { z } from 'zod'
 import type { CourseSpan } from './courseEvidence.js'
 import type { estimate } from './aningBudget.js'
 import type { Schedule } from './patientGuide.js'
-import { timeScope } from './pricing/references.js'
+import type { GeneratedReport } from './types.js'
+import { approvedReference, timeScope } from './pricing/references.js'
 
 type Period = NonNullable<Schedule['reference']>
 
@@ -146,4 +147,56 @@ export function applyVisitBasis(
   raw.stay = zh
     ? '按实际到院安排计算，境外等待不计入在华时间'
     : 'Count only the days spent in China'
+}
+
+// Apply dated itinerary evidence after the prose review. It never enters the
+// appointment, treatment-duration, charge or scoring fields as a confirmed date.
+export function describeItinerary(report: GeneratedReport, locale: string) {
+  const data = report.aning
+  if (!data) return
+  const { budget, pricing, team, world } = data
+  const schedule = budget.schedule
+  const basis = budget.scoreBasis
+  if (!schedule || (basis && 'status' in basis && ['urgent', 'mismatch'].includes(basis.status))) return
+  const zh = locale === 'zh'
+  const source = (id: 'oncologyArrival' | 'consultationArrival' | 'consultationStay') =>
+    pricing?.references?.find(r => r.id === id && r.checkedAt && approvedReference(id, r.url))
+  const days = ([lo, hi]: [number, number]) =>
+    (lo === hi ? String(hi) : lo + '-' + hi) + (zh ? '天' : hi === 1 ? ' day' : ' days')
+  const oncology = source('oncologyArrival')
+  const visit = oncology ?? source('consultationArrival')
+  if (visit?.planningDays && !schedule.arrival) {
+    const range = days(visit.planningDays)
+    const time = zh ? '抵达后约' + range : 'About ' + range + ' after arrival'
+    budget.firstVisit = time
+    if (schedule.reviewOnly) {
+      const note = !oncology
+        ? zh
+          ? '行前已确认预约，预计抵达后' + range + '面诊，具体以医院排期为准。'
+          : 'With an appointment arranged before travel, allow ' + range + ' after arrival for the first visit. The hospital confirms the date.'
+        : zh
+        ? '行前完成病历预审和远程会诊后，预计抵达后' + range + '见医生。'
+        : 'With advance records review and a video consultation, expect a first visit about ' + range + ' after arrival.'
+      // Only the domestic initial consultation has this evidence. Tests, other
+      // countries and treatment queues cannot inherit the same wait.
+      world.routes[0].wait = note
+      report.countries[0].wait = note
+      team.timeline[1].time = time
+      if (report.plan.timeline?.[1]) report.plan.timeline[1].time = time
+    }
+  }
+  if (!schedule.reviewOnly) return
+  const stay = source('consultationStay')?.planningDays
+  if (stay && !schedule.trips.length) {
+    const range = days(stay)
+    const text = zh
+      ? '初诊和按需补查，预计在华停留' + range + '，不含后续治疗。'
+      : 'Allow ' + range + ' in China for the first visit and any additional tests, excluding treatment.'
+    budget.stay = report.plan.duration = team.duration = text
+  }
+  if (oncology?.stagingDays) {
+    const range = days(oncology.stagingDays)
+    budget.course = zh ? '如需补充分期检查，约需' + range : 'Extra staging tests, if needed, take about ' + range
+    if (budget.guide) budget.guide.courseTitle = zh ? '补充分期检查' : 'Additional staging tests'
+  }
 }

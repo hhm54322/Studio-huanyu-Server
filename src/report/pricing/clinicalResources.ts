@@ -24,6 +24,16 @@ export function paperURL(id: string) {
   )
 }
 export const clinicalResources = {
+  lungMdtCN: {
+    url: paperURL('37288699'),
+    pmid: '37288699',
+    doi: '10.1111/ajco.13972',
+    match: (s: string) => /肺癌|肺腺癌|lung cancer|NSCLC/i.test(s),
+    verify: ['Chineselungcancerpatients', 'Chinesetertiarycancerhospital', 'whetherthepatientshadreceivedanMDT'],
+    facts: ['consultationStudy'],
+    zh: '中国肿瘤医院肺癌多学科诊疗研究，记录联合评估实践，不能据此确定个人治疗或疗效。',
+    en: 'A Chinese cancer hospital study documents multidisciplinary lung cancer assessment. It does not select treatment or predict personal outcomes.',
+  },
   lymphomaCellCN: {
     url: paperURL('39481140'),
     pmid: '39481140',

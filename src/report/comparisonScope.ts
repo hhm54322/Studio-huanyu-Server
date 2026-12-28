@@ -1,0 +1,113 @@
+import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
+import { treatmentBudgetRequested } from './serviceScope.js'
+
+const intervention = /细胞回输|药物干预|化学治疗|输注|输液|用药|根治术|矫治|激光治疗|拔牙|洗牙|牙齿美白|洁牙|穿刺|dental cleaning|root canal|whitening|dental crown|infusion|支架|搭桥|移植|置换|植入|种植|正畸|牙冠|贴面|根管治疗|修复术|切开|融合术|介入治疗|细胞治疗|\b(?:PCI|CABG|CAR[- ]?T)\b|stent|bypass|implant|orthodont|replacement|transplant|手术|切除|放疗|放射治疗|化疗|质子治疗|重离子治疗|消融|肺段切|药物治疗|药物疗程|抗癌药|靶向药|奥希替尼|osimertinib|ablation|pneumonectomy|靶向|免疫治疗|放化疗|照射|\b(?:IMRT|SBRT|SABR|VATS)\b|resection|lobectomy|lobectom|surgery|surgical|radiother|radioter|radiation|chemother|quimioter|kemoter|immunotherap|imunoter|targeted|terapi (?:target|sasaran)|cirurgia|pembedahan|operasi|операци|химиотерап|лучев|мэс засал/i
+const workup = /初次就诊|初次看诊|初评|问诊|门诊|体检|体查|筛检|第二诊疗意见|second opinion|check[ -]?up|screening|triage|tinjauan|avaliação|triagem|осмотр|скрининг|зөвлөгөө|үнэлгээ|评估|初诊|会诊|复核|检查|分期|诊断|复诊|复查|咨询|筛查|检测|assessment|(?:first|initial|specialist) (?:outpatient )?visit|review|consult|work.?up|staging|diagnos|evaluation|avalia|penilaian|pemeriksaan|konsultasi|обследован|консультац|онош|үзлэг/i
+
+export function lungScope(disease: string, request: string) {
+  if (!/肺癌|肺腺癌|肺恶性|lung (?:cancer|carcinoma)|NSCLC|kan[ks]er paru|câncer de pulmão/i.test(disease)) return
+  const positive = request.replace(/(?:不做|未做|不能|不适合|不考虑|尚未|未定|没有|排除|不想做|未确定)(?:接受)?(?:手术|放疗|化疗|靶向治疗|免疫治疗)/g, '')
+    .replace(/(?:既往|曾经?|已(?:经)?|完成|做过|接受过)(?:接受|做过|完成|行)?(?:手术|肺叶切除|放疗|化疗|靶向治疗|免疫治疗)|(?:手术|切除|放疗|化疗)后|(?:prior|previous|after|had|no) (?:surgery|lobectomy|radiotherapy|chemotherapy)/gi, '')
+  const evaluation = /(?:只|仅)(?:想|要|咨询|做|需|了解)*(?:初诊|评估|复核|会诊)|(?:consultation|assessment) only/i.test(request) ||
+    (!intervention.test(positive) && !treatmentBudgetRequested(positive))
+  const note =
+    '肺癌应先结合病理类型、分期、可切除性、既往治疗与分子检测明确决策条件。解释哪些条件影响手术、放疗或系统治疗（化疗、靶向、免疫等）的选择，不能把收费目录、既往治疗、否定描述或病名当作当前方案。未定方案不默认放疗，也不默认手术。只按已知就医目标列支，使用国际门诊自费口径，不套普通部。'
+  return {
+    evaluation,
+    radiationRequested: /放疗|放射治疗|照射|IMRT|SBRT|SABR|radiother|radioter|radiation/i.test(positive),
+    instruction: note + (evaluation
+      ? '本次仅估初诊评估，standard为专科初诊与已有资料复核，alternative为需补充检查时的进一步分期评估；若只询初诊则备选为会诊。medical仅列初诊和已有资料复核，就诊按一次国际初诊计，问诊、查体、已有资料复核写在该项说明里，不另列重复或已含项目，不得含新检查、会诊或治疗费。仅在alternative注明假设与补充检查成本，两栏各自独立，不重复相加，诊疗时间线不能预选某种治疗。初诊只回答现有资料能否判断病情，还缺什么，怎样影响下一步；补查以医生判断为前提。不要要求患者带齐全部检查才能初诊。'
+      : '询问治疗总费用但尚未定方案时，按病史列明不同条件下的独立费用示例，明确每一例的适用前提，不以放疗方案之间的比较代替不同路径。'),
+  }
+}
+
+// Specialty names such as "neurosurgery" are not operations.
+const withoutDepartment = (text: string) => text.replace(
+  /\b(?:neurosurgery|neurocirurgia|(?:spine|spinal|cardiothoracic) surgery (?=clinic|consultation|assessment)|cirurgia (?:da coluna|cardiotorácica) (?=consulta|avaliação))\b/gi, ' ')
+export function evaluationOnly(standard: string) {
+  return workup.test(standard) && !intervention.test(withoutDepartment(standard))
+}
+
+export function intakeScope(disease: string, input: ReportSubmissionInput) {
+  const p = input.basicInfo
+  const request = [p.chiefComplaint, p.careNeedOther].join(' ').trim()
+  if (p.careNeed && !['other', 'second_opinion'].includes(p.careNeed)) return
+  if (input.uploadedFiles.length || input.parsedFiles.length) return
+  const lung = lungScope(disease, request)
+  if (lung) return lung
+  // Only an intake without a chosen procedure gets this default. Do not
+  // turn a checkup request into a cancer workup or a dental visit into implants.
+  const namedCondition = /^(?:[\u3400-\u9fffBT]{1,22}(?:癌|肿瘤|瘤|结石|结节|炎|疾病|病|畸形|血管病变|鳞状细胞癌|血管瘤|神经痛|坏死|发育不良|狭窄|滑脱|退变|间盘突出|淋巴瘤转化)|(?:[a-z]+ ){1,3}(?:cancer|tumou?r|disease|arthritis)|gallstones)$/i.test(request)
+    && !intervention.test(request) && !treatmentBudgetRequested(request)
+  if (request && request !== disease && !namedCondition &&
+      !/^(?:衰老干预|衰老评估|抗衰老评估|咨询评估|初诊|仅咨询|只想初诊|仅评估|consultation only|assessment only)$/i.test(request)) return
+  const screening = p.visitPurpose === 'premium_checkup'
+  return {
+    evaluation: true, radiationRequested: false, screening,
+    instruction: screening
+      ? '本次只评估健康体检。standard写基础体检，alternative写按风险补充筛查，只计明示体检范围，不指定治疗。'
+      : '患者未指定治疗。standard为初诊与已有资料复核，medical只列一次国际门诊诊查费。alternative为按需补充检查评估。各地分别对比同一范围。解释该病种的就医资源、可能路径和决定条件，不预选治疗、疗程或套餐。诊断未明只作初步分诊。'
+  }
+}
+
+export function scopeConflict(scope: ReturnType<typeof intakeScope>, budget: {
+  standard: string
+  alternative: string
+  medical: { item: string }[]
+}) {
+  if (!scope) return false
+  if (!scope.evaluation)
+    return !scope.radiationRequested && [budget.standard, budget.alternative].every(s =>
+      /放疗|放射治疗|IMRT|SBRT|SABR|radiother|radioter|radiation/i.test(s))
+
+  return [budget.standard, budget.alternative].some(s => !evaluationOnly(s)) ||
+    budget.medical.some(({ item }) => intervention.test(withoutDepartment(item)) ||
+      (!('screening' in scope && scope.screening) &&
+      (!/复核|复阅|阅片|读片|review|revisão|telaah|semakan/i.test(item) &&
+        /PET|\bCT\b|MRI|抽血|会诊|显像|检测|检查费|免疫组化|化验|biopsy|imaging|testing|scan|laborat|biópsia|検査/i.test(item))))
+}
+
+export function comparisonRows(
+  rows: {country: string; kind: string}[],
+  budget: {standard: string; alternative: string; standardNote: string; alternativeNote: string},
+) {
+  return rows.map(row => ({
+    ...row,
+    method: row.kind === '常规' ? budget.standard : budget.alternative,
+    scope: row.kind === '常规' ? budget.standardNote : budget.alternativeNote,
+  }))
+}
+
+// Require the billed work to agree with an evaluation label, including cases
+// where a title says "assessment" but the quote includes the actual procedure.
+export function consultationBudget(b: { standard: string; standardNote?: string; medical: {item: string; cny?: unknown}[] }) {
+  const assessmentScope = workup.test(b.standard) &&
+    /仅含.{0,15}(?:评估|检查|会诊)|仅门诊|仅评估不含治疗|assessment only|consultation only/i.test(b.standardNote ?? '')
+  const consultForProcedure = /(?:切除|手术|治疗)评估$/.test(b.standard) && /不含手术/.test(b.standardNote ?? '')
+  return (evaluationOnly(b.standard) || assessmentScope || consultForProcedure) && !b.medical.some(({item,cny}) =>
+    cny && !/^(?:术前|preoperative)|咨询费|评估费|consultation fee/i.test(item) &&
+    /切除术?|植体植入|种植体及基台|手术与麻醉|手术费|减压术|椎间孔镜.*减压|固定修复体|放疗定位|放疗计划|放疗照射|照射治疗|放疗全疗程|IMRT全?疗程|回输|细胞制备|置换术|术后住院|surgical resection|chemotherapy cycles|lobectomy|radiotherapy planning/i.test(item))
+}
+
+const alternatives = [
+  [/全髋|total hip|\bTHA\b/i, /全膝|单髁|total knee|\bTKA\b/i],
+  [/单髁|unicompartmental/i, /全膝|total knee/i],
+  [/单颗|single[- ]tooth/i, /全口|全颌|全弓|all[- ]on[- ]\d|full[- ]arch/i],
+  [/all[- ]on[- ]4|四(?:枚|颗)植体/i, /all[- ]on[- ]6|六(?:枚|颗)植体/i],
+  [/质子|\bproton/i, /重离子|carbon[- ]ion|heavy[- ]ion/i],
+  [/IMRT|SBRT|放疗|radiotherapy|radioterapia/i, /肺叶切除|切除肺叶|lobectom|肺段切除|pneumonectomy/i],
+  [/CAR[- ]?T|嵌合抗原受体/i, /造血干细胞移植|stem cell transplant/i],
+  [/融合术|TLIF|OLIF|spinal fusion/i, /单纯减压|decompression alone/i],
+  [/冠脉搭桥|冠状动脉旁路|\bCABG\b/i, /冠脉支架|\bPCI\b/i],
+] as const
+
+// Do not conflate a comparison or a discussed alternative with the service
+// actually delivered. Combined approaches may explicitly name both.
+export function contradictoryRoute(method: string, tech: string) {
+  const affirmative = tech.split(/[。；;，,]/).filter(s =>
+    !/不含|不适|无法|不能|排除|不采用|不涉及|不做|并非|而非|可考虑|ineligible|unfit|instead of|without|\bnot\b|exclud|sem |tidak |sebagai alternatif/i.test(s)
+  ).join(' ')
+  return alternatives.some(([left,right]) =>
+    (left.test(method) && !right.test(method) && !left.test(affirmative) && right.test(affirmative)) ||
+    (right.test(method) && !left.test(method) && !right.test(affirmative) && left.test(affirmative)))
+}

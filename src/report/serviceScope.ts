@@ -22,8 +22,12 @@ export function lowerArchOnly(text: string) {
 }
 
 export function inconsistentScope(x: Estimate) {
+  // An assessment cannot bill an operation its own scope explicitly rules out.
+  // Rebuild the estimate, rather than just rewriting the exclusion to fit the sum.
+  if (excludedTerms(x.standardNote).some(term => surgeryCategory.test(term)) &&
+      x.medical.some(row => Array.isArray(row.cny) && operationCharge(row.item))) return true
   const evaluation =
-    /(?:仅含|只含|仅包括|仅限|只做|仅做|仅为|仅计)[^。；，,;]{0,15}(?:评估|检查|初诊)(?!、(?:植入|手术|治疗)|与治疗|及手术)|(?:assessment|evaluation|consultation)[ -]only/i
+    /仅评估不含治疗|(?:仅含|只含|仅包括|仅限|只做|仅做|仅为|仅计)[^。；，,;]{0,15}(?:评估|检查|初诊)(?!、(?:植入|手术|治疗)|与治疗|及手术)|(?:assessment|evaluation|consultation)[ -]only/i
   const surgery =
     /手术|植体植入|种植体植入|照射|全疗程|细胞制备|回输|输注|制剂|细胞产品|化疗费|融合术|置换术|surgery|implant placement|irradiation|infusion|cell (?:product|manufactur)|arthroplasty/i
   const statedTreatment =
@@ -116,10 +120,20 @@ function excludedTerms(text: string) {
   ).flat().map((part) => part.trim().replace(/(?:费用|收费|费)$/, ''))
 }
 
+// Compare a broad exclusion with an explicitly named operation. Planning,
+// risk assessment and follow-up for that operation can still be chargeable.
+const surgeryCategory = /^(?:手术|手术治疗|外科手术|surgery|surgical treatment|operation|cirurgia|pembedahan|operasi)$/u
+function operationCharge(item: string) {
+  const name = item.normalize('NFKC').trim().toLowerCase()
+  if (/术前|术后|会诊|复查|复核|咨询|评估|计划|预案|检查|风险|consult|assess|review|follow[- ]?up|pre[- ]?op|post[- ]?op|planning|evaluation|imaging|rehab|risk|exam|screening|clearance|avalia|pré-|pós-|konsultasi|penilaian|sebelum|selepas|pasca/.test(name)) return false
+  return /(?:手术|切除|置换术|移植术|搭桥术|融合术|矫形术)(?:费|费用|术)?$|\b(?:surgery|lobectomy|mastectomy|resection|arthroplasty|cirurgia|ressecção|pembedahan|operasi)\b/u.test(name)
+}
+
 function sameCharge(item: string, term: string) {
   if (term.length < 2) return false
   const name = item.normalize('NFKC').trim().toLowerCase().replace(/(?:费用|收费|费)$/, '')
   if (name === term) return true
+  if (surgeryCategory.test(term) && operationCharge(item)) return true
   // A line title may insert a short modifier between the same two concepts.
   if (/^\p{Script=Han}{4,}$/u.test(term) && name.length > term.length && name.length <= term.length + 4) {
     for (let i = 2; i <= term.length - 2; i++)
@@ -165,7 +179,11 @@ export function draftScopeIssues(plan: Pick<Estimate, 'standardNote' | 'alternat
 }
 
 export function sectionConflict(key: string, value: unknown, complaint: string) {
-  if (lowerArchOnly(complaint) && upperProcedure.test(JSON.stringify(value)))
+  // An explicit exclusion in the scope is not a prescribed procedure.
+  if (lowerArchOnly(complaint) && upperProcedure.test(JSON.stringify(value, (k, v) =>
+    typeof v === 'string' && /^(?:standardNote|alternativeNote)$/.test(k)
+      ? v.replace(/(?:不含|不包括|不涉及|excludes?\b)[^，,。;；.\n]*/gi, '')
+      : v)))
     return '出现与下颌不匹配的上颌技术'
   if (
     key === 'budget' &&
@@ -188,7 +206,10 @@ export function sectionConflict(key: string, value: unknown, complaint: string) 
     if (/(?:评估|检查|初诊|会诊|咨询)(?:与|和|及)?(?:基础处理|方案确认|制定方案|方案制定|方案设计|费用估算)?$|(?:assessment|consultation|evaluation) and planning$/i.test(standard) &&
         !/评估(?:与|和|及|后)(?:手术|治疗|修复)|治疗(?:与|及)评估/.test(standard))
       return '基准标题仅为评估，需明确所询的治疗项目和对应费用范围。无依据的项目保留空金额'
-    if (/(?:仅含|只含|仅限|仅计|只计|只包括|仅包括)[^，。；]{0,16}(?:复核|评估|检查|会诊)(?=[，。；]|$)|不含(?:完整|全程)?(?:放疗|治疗|手术|疗程)|(?:evaluation|assessment|consultation)[ -]only/i.test(standardNote) ||
+    // Excluding surgery from a radiation plan (or vice versa) is valid.
+    const excludedOperation = /不含(?:完整|全程)?手术/.test(standardNote) &&
+      (/手术|切除|置换|融合术/.test(standard) || medical.some(r => operationCharge(r.item)))
+    if (excludedOperation || /(?:仅含|只含|仅限|仅计|只计|只包括|仅包括)[^，。；]{0,16}(?:复核|评估|检查|会诊)(?=[，。；]|$)|不含(?:完整|全程)?(?:放疗|治疗|疗程)|(?:evaluation|assessment|consultation)[ -]only/i.test(standardNote) ||
         /^(?:第二诊疗意见|初诊|诊断)?(?:复核|评估|检查|会诊)$/.test(standard))
       return '仅列评估，不能与完整治疗比较。按所询的治疗情景补齐核心收费项目；缺乏估价时保留项目并填null'
   }
@@ -244,7 +265,7 @@ export function separateConditionalFees(raw:Pick<Estimate, 'standardNote'|'medic
 // fee. Keep real unknown costs intact. Ask for a corrected breakdown rather
 // than dropping a line or treating it as free.
 export function assessmentFeeConflict(plan: Pick<Estimate,'medical'|'standard'>) {
-  if(!/初诊|门诊评估|咨询|初步检查|首次就诊|initial (?:visit|consultation|assessment)/i.test(plan.standard)) return
+  if(!/初诊|门诊评估|咨询|初步检查|首次就诊|(?:initial|first) (?:specialist )?(?:visit|consultation|assessment)/i.test(plan.standard)) return
   const conflict=plan.medical.some(({note,cny})=>
     /是否(?:加做|做|需要).{0,9}(?:决定|判断|确定)|按需加做|仅在.{1,15}时加做|optional test|only if (?:needed|required)/i.test(note)
     || (!cny && /不单独收费|已含在|已包含在|不另收|no separate charge|already included/i.test(note)))

@@ -24,6 +24,7 @@ test('one structured pipeline for every intake, including package prices, urgenc
   let incompleteNotes = 0
   let scopeMode: 'off' | 'fix' | 'repeat' = 'off'
   let scopeRepairs = 0
+  let wrongMethod = false
   let invalid = false
   let worldCalls = 0
   let repairWorld = false
@@ -56,8 +57,8 @@ test('one structured pipeline for every intake, including package prices, urgenc
       }
       result = {
         warning:'核实', interpretation:repairWorld ? null : ['一','二','三'],
-        routes:facts.mandatoryRows.slice(invalid ? 1 : 0).map(({ country }: {country:string}) => ({
-          country, method:'评估', currency:'USD', local:null,usd:null,tech:'核对',wait:'预约',days:null,
+        routes:facts.mandatoryRows.slice(invalid ? 1 : 0).map(({ country, method }: {country:string;method:string}) => ({
+          country, method:wrongMethod ? '肺叶切除' : method, currency:'USD', local:null,usd:null,tech:'核对',wait:'预约',days:null,
           outcome:'依据不足',experience:'翻译',scores:[null,5,null,null,4],
         })),
       }
@@ -125,6 +126,7 @@ test('one structured pipeline for every intake, including package prices, urgenc
     const data = aningSchema.parse(result.aning)
     assert.equal(result.generatedBy,'llm')
     assert.deepEqual(data.world.routes[0].local,[1000,1500])
+    assert.deepEqual(data.world.routes.map(r=>r.method), [data.budget.standard,data.budget.alternative,data.budget.standard,data.budget.alternative])
     assert.equal(data.budget.score,null)
     assert.equal(data.budget.scoreBasis?.version,4)
     assert.equal(result.score,data.budget.score)
@@ -189,6 +191,9 @@ test('one structured pipeline for every intake, including package prices, urgenc
   assert.deepEqual(rebuilt.routes.map(r=>r.country),routeBatches[0])
   assert(rebuilt.routes.every(r=>r.days===null && r.scores.every(score=>score===null)))
   interruptComparison=false
+  wrongMethod = true
+  await assert.rejects(generateReport(input('lung_cancer'),'QA'), /Invalid report section world/)
+  wrongMethod = false
   invalid = true
   worldCalls = 0
   await assert.rejects(generateReport(input('dental'),'QA'), /Invalid report section world/)

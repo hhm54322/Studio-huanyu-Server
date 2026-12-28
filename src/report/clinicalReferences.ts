@@ -1,3 +1,4 @@
+import { evaluationOnly } from './comparisonScope.js'
 import { teamEvidence } from './pricing/teamEvidence.js'
 import { dentalPartner } from './dentalKnowledge.js'
 import { evidencedProviders } from './pricing/providers.js'
@@ -84,7 +85,7 @@ export function verifyClinical(report: Report, disease: string, locale: string) 
   for (const h of t.hospitals) {
     if (h.contacts)
       h.contacts = h.contacts.filter((c) => !/(?:https?:|www\.|@|\d[\s().+\d-]{5,}\d)/i.test(c))
-    h.wait = zh ? '先约初诊，再由接诊科室确认后续日期' : check
+    h.wait = zh ? '尚未取得该专科的可预约日期' : check
     // A reviewed service price is not a signed offer from this institution.
     h.fee = zh ? '向院方索取分项报价' : 'Request an itemised hospital quote'
     h.feeLabel = zh ? '费用确认' : 'Price confirmation'
@@ -133,7 +134,7 @@ export function verifyClinical(report: Report, disease: string, locale: string) 
   }
   if (zh) {
     w.warning =
-      '费用为自费估算。请向医院分别确认门诊日期和开始治疗的时间。' + w.warning
+      (evaluationOnly(report.budget.standard) ? '' : '费用为自费估算。请向医院分别确认门诊日期和开始治疗的时间。') + w.warning
     t.duration = '含出发准备与回国随访的规划时间 · ' + t.duration
     if (!t.optional) t.optional = '既往诊疗记录或外院检查原件（如有）'
   }
@@ -162,9 +163,7 @@ export function sharedScope(disease: string, complaint: string) {
   const example =
     disease === '乳腺癌'
       ? '假设经评估可手术。常规比较术前评估、单次乳腺手术与住院、术后病理和首次复查，不含重建或后续放化疗。常规预算至少逐项列出术前评估、手术、麻醉、住院、病理、首次复查，打包项目说明包含范围；备选比较含重建的手术费用。'
-      : disease === '肺癌'
-        ? '仅为假设可手术的非小细胞肺癌费用示例。常规比较术前分期与评估、一次肺部切除手术、住院、病理和首次复查，不含后续系统治疗；备选仅比较非手术放疗评估情景。'
-        : ''
+      : ''
   return (
     general +
     (example
@@ -207,7 +206,11 @@ export function qualifyComparisons(report: Report, locale: string) {
   const detail = locale==='zh'
     ? '缺少统一评价依据，技术和疗效不评分。研究样本、医院病例和全国治疗量不可混用。'
     : 'Technology and outcomes lack a shared scoring basis. Study samples, hospital caseloads and national totals are distinct.'
-  w.warning = detail + ' ' + w.warning
+  const visit = evaluationOnly(b.standard)
+  const reviewNote = locale === 'zh'
+    ? '先看报价里有没有算上资料复核和补充检查。各地费用是自费估算，不能据此判断疗效。'
+    : 'Check whether records review and extra tests are included. These self-pay estimates cannot predict treatment outcomes.'
+  w.warning = (visit ? reviewNote : detail) + ' ' + w.warning
   w.interpretation = w.interpretation.map(line =>
     /(?:技术|疗效|生存率|治愈率).{0,12}(?:领先|标杆|第一|最高|最好|优于|高于)|(?:技术|疗效).{0,6}\d+(?:\.\d+)?分|(?:best|superior|highest|leading).{0,15}(?:outcomes?|efficacy|technology)/i.test(line) ? detail : line)
   // A model scenario and a unit tariff never establish a comparable pair of
@@ -221,7 +224,7 @@ export function qualifyComparisons(report: Report, locale: string) {
     for (const row of w.routes) row.scores[0] = null
     if (!report.pricing.flags.includes('no_matched_episode_quotes'))
       report.pricing.flags.push('no_matched_episode_quotes')
-    w.warning =
+    if (!visit) w.warning =
       (locale === 'zh'
         ? '缺少同一术式、支付渠道和服务范围的全程报价，费用不参与评分。'
         : 'Cost is unscored without comparable full-course quotes for the same procedure, payer and services. ') +
@@ -266,7 +269,7 @@ export function qualifyComparisons(report: Report, locale: string) {
                           : ''
   for (let i = 2; i < w.routes.length; i++) {
     const row = w.routes[i]
-    const home = scope(i % 2 ? b.alternative + ' ' + b.alternativeNote : b.standard)
+    const home = scope(i % 2 ? b.alternative : b.standard)
     const away = scope(row.method)
     if (home && away && home !== away) {
       row.scores[0] = null

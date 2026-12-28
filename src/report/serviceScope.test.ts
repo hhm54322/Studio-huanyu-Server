@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkServiceScope, lowerArchOnly, sectionConflict } from './serviceScope.js'
+import { checkServiceScope, conflictingScopeFields, lowerArchOnly, sectionConflict } from './serviceScope.js'
 import { parseVolume } from './pricing/centres.js'
 import { finalizeEstimate } from './aningBudget.js'
 import type { Evidence } from './pricing/catalog.js'
@@ -61,4 +61,31 @@ test('an unknown core cost cannot be dropped to make a total',()=>{
   assert.ok(isOptionalReserve({item:'材料预备金',cny:null,note:'需要时另计'}))
   assert.ok(!isOptionalReserve({item:'核心手术',cny:null,note:'材料另计'}))
   assert.ok(!isOptionalReserve({item:'材料预备金',cny:[5,10],note:'按需'}))
+})
+
+test('an assessment cannot exclude surgery and bill a named operation in the same base estimate', () => {
+  for (const [note, item] of [
+    ['含影像复核、会诊与必要检查，不含手术、用药与并发症。', '开胸心房占位切除'],
+    ['不含手术。', '乳腺肿物切除术'],
+    ['Excludes surgery and medication.', 'Pulmonary lobectomy'],
+    ['Não inclui cirurgia.', 'Ressecção hepática'],
+    ['Tidak termasuk operasi.', 'Operasi penggantian lutut'],
+    ['Tidak termasuk pembedahan.', 'Pembedahan jantung'],
+  ] as const) {
+    const plan = { standard: '初诊与会诊', standardNote: note, medical: [{ item, note: 'test', cny: [1, 2] as [number, number] }], reminders: [] }
+    assert.ok(sectionConflict('budget', plan, ''), item)
+    assert.deepEqual(conflictingScopeFields(plan), ['standardNote'])
+    assert.equal(sectionConflict('budget', { ...plan, medical: [{ item, cny: null }] }, ''), '')
+  }
+  for (const [note, item] of [
+    ['不含手术。', '开胸切除术前风险评估'],
+    ['不含手术担保或疗效承诺。', '开胸心房占位切除'],
+    ['Excludes surgery.', 'Lobectomy planning'],
+    ['Excludes revision surgery.', 'Knee arthroplasty'],
+    ['不含术后复查。', '肺叶切除术'],
+  ]) {
+    const plan = { standard: '专科门诊', standardNote: note, medical: [{ item, note: 'test', cny: [1, 2] as [number, number] }], reminders: [] }
+    assert.deepEqual(conflictingScopeFields(plan), [], item)
+    assert.equal(sectionConflict('budget', plan, ''), '', item)
+  }
 })

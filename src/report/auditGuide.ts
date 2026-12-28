@@ -18,6 +18,9 @@ import { outputLanguage } from './reportLocale.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 
 const maxChanges = 60
+const arrivalCities: Record<string, string> = {
+  京: '北京', 沪: '上海', 穗: '广州', 深: '深圳', 津: '天津', 渝: '重庆', 蓉: '成都', 杭: '杭州',
+}
 // A JSON string containing exactly the decimal slot number is unambiguous.
 // Never coerce blanks, nulls, booleans or paths into valid IDs.
 const editId = z.union([
@@ -114,9 +117,21 @@ export async function auditGuide(
   const focusData = z
     .object({ complaint: z.string(), desiredCare: z.string().optional() })
     .safeParse(facts)
+  const cities = z.object({ hospitals: z.array(z.object({ city: z.string() })) })
+    .safeParse(facts).data?.hospitals.map(h => h.city)
+  const requested = [focusData.data?.complaint, focusData.data?.desiredCare].join(' ')
   const reviewIssues = (invalid: string[]) =>
     slots.flatMap(({ label, parent, key }, id) => {
       const text = String(parent[key])
+      if (locale === 'zh' && cities?.length && label.startsWith('report.draft.timeline.')) {
+        // A transit or arrival city supplied by the patient may differ from the hospital.
+        const arrivals = text.matchAll(/(?:抵达?|到达|落地)(北京|上海|广州|深圳|天津|重庆|成都|杭州|[京沪穗深津渝蓉杭](?=后|时|当天|次日|第|[，。、\s]|$))/gu)
+        for (const [phrase, place] of arrivals) {
+          const city = arrivalCities[place] ?? place
+          if (!cities.some(c => c.includes(city)) && !requested.includes(city) && !requested.includes(phrase))
+            return ['ID ' + id + ' 行程城市与候选医院及患者提供的信息不符。保留就诊步骤，使用到院或抵达中国，不猜落地城市和天数。']
+        }
+      }
       if (
         unscored &&
         label.startsWith('report.draft.') &&
@@ -565,6 +580,17 @@ export async function auditGuide(
       const ids = slots.flatMap(({ label }, i) =>
         label === prefix || label.startsWith(prefix + '.') ? [i] : [],
       )
+      if (locale === 'en' && (field === 'timeline' || field === 'faq') && ids.length) {
+        // A group name alone cannot be patched by a reviewer restricted to slot IDs.
+        for (const id of ids) {
+          const slot = slots[id]
+          const value = String(slot.parent[slot.key])
+          const duplicateTitle = field === 'timeline' && slot.key === 'title' && value.trim() === slot.parent.time
+          if (duplicateTitle || /\d/.test(value) || inferredDuration(value))
+            issues.push('ID ' + id + ' Rewrite only this ' + field + ' entry. No digits, dates, or durations. Give the stage and action distinct wording.')
+        }
+        if (issues.some(issue => ids.some(id => issue.startsWith('ID ' + id + ' ')))) continue
+      }
       if (locale === 'en' && field === 'timingLabels' && ids.length) {
         // A group-only error gave the reviewer no editable ID. Preserve all
         // three topics and distinguish short answers from their captions.

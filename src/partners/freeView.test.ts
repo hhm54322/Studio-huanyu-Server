@@ -34,7 +34,7 @@ test('free report projection keeps hospitals, hides expert identity in nested an
   assert.match(JSON.stringify(masked), /测试医院/)
   assert.equal(raw.aning.team.hospitals[0].contacts[0], '张某')
 })
-test('private pictures return a distinct low-resolution mosaic, missing or invalid keys return null', async () => {
+test('private pictures return a distinct blurred thumbnail, missing or invalid keys return null', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'portrait-'))
   try {
     await writeFile(
@@ -82,21 +82,20 @@ test('clinical study arms stay separate, out-of-scope or failed evidence is excl
   )
 })
 
-test('the built-in free preview contains only the greyscale mosaic', async () => {
+test('built-in preview is a smooth color thumbnail with no original metadata', async () => {
   const { lockedPortrait } = await import('./preview.js')
-  assert.match(lockedPortrait, /^data:image\/jpeg;base64,/)
   const image = sharp(Buffer.from(lockedPortrait.split(',')[1], 'base64'))
   const meta = await image.metadata()
-  assert.equal(meta.width, 126)
-  assert.equal(meta.height, 154)
+  assert.deepEqual([meta.width, meta.height, meta.channels], [120, 120, 3])
   assert.equal(meta.exif, undefined)
-  const pixels = await image.greyscale().raw().toBuffer()
-  // A 9 by 11 mosaic should have little variation inside each block.
-  let variation = 0
-  for (let y = 0; y < 154; y++) for (let x = 1; x < 126; x++) {
-    if (x % 14) variation += Math.abs(pixels[y*126+x] - pixels[y*126+x-1])
+  const pixels = await image.raw().toBuffer()
+  let chroma = 0
+  let edge = 0
+  for (let i = 0; i < pixels.length; i += 3) {
+    chroma = Math.max(chroma, Math.abs(pixels[i] - pixels[i+2]))
+    if (i % 360) edge = Math.max(edge, Math.abs(pixels[i] - pixels[i-3]))
   }
-  assert.ok(variation / pixels.length < 2)
+  assert.ok(chroma > 20 && edge < 20)
 })
 
 test('study selection uses the chosen arch protocol, not the department or alternative', () => {

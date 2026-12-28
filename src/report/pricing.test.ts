@@ -281,3 +281,19 @@ test('isolated treatment charge in a note needs explicit scope and separate plan
     assert.deepEqual(row.cny,applies?[45600,45600]:[70000,150000])
   }
 })
+
+test('keep itinerary evidence for the selected specialty across generated languages', () => {
+  const e = sample()
+  e.references = [{
+    id: 'consultationStay', checkedAt: '2026-12-28', digest: 'fixture',
+    url: 'https://chinamedservices.com/pre-china-hospital-consult-checklist/',
+    summary: '初诊及按需检查', summaryEn: 'Initial visit', planningDays: [3,7],
+  }]
+  const r = report()
+  r.budget.disease = 'Lung lesion or cancer, type and stage unconfirmed'
+  assert.deepEqual(attachEvidence(r, e, 'en', '', '肺癌').pricing?.references, e.references)
+  // Stay covers initial consultations generally. Oncology staging is separate.
+  assert.deepEqual(attachEvidence(r, e, 'en', '', '牙科').pricing?.references, e.references)
+  e.references[0].id = 'oncologyArrival'
+  assert.deepEqual(attachEvidence(r, e, 'en', '', '牙科').pricing?.references, [])
+})

@@ -1,3 +1,4 @@
+import { consultationDepartments, isConsultationDepartment, internationalVisits, isVisitListing, visitEvidence } from './internationalVisits.js'
 import {clinicalResources,clinicalResource,loadedArch,primary,imrt} from './clinicalResources.js'
 import {cohortMatches,cohorts,isCohort,readStudy} from './cohorts.js'
 import { technology } from './technology.js'
@@ -30,7 +31,32 @@ export const isProfile = (id: string) =>
     'shBreastPelvic',
     'shLung',
   ].includes(id)
+const oncologyIntake = (s: string) => /癌|恶性肿瘤|淋巴瘤|白血病|cancer|carcinoma|NSCLC/i.test(s)
 const monitors = {
+  // Published international patient itineraries, never booked dates or population statistics.
+  oncologyArrival: {
+    url: 'https://chinamedservices.com/cancer-treatment-wait-times-china/',
+    match: oncologyIntake,
+    verify: ['CancerTreatmentWaitTimesinChina','FENGLININTERNATIONALMEDICALSERVICES','videoconsultation'],
+    zh: '国际肿瘤就诊流程参考，适用于事先提交病历并安排会诊后抵华的患者。不是医院实际排期。',
+    en: 'International cancer care itinerary after prior review and coordination. Not a booking or average wait.',
+  },
+  consultationArrival: {
+    url: 'https://chinamedservices.com/china-medical-visa-faq/',
+    match: (s: string) => !!s.trim() && !oncologyIntake(s),
+    verify: ['MedicalVisaforTreatmentinChina','FENGLININTERNATIONALMEDICALSERVICES','confirmhospitalappointment'],
+    zh: '行前已确认预约的国际患者抵达后首次面诊参考，不是实时号源或最长等待承诺。',
+    en: 'International patient itinerary with an appointment arranged before travel. Not a live slot or a maximum wait.',
+  },
+  consultationStay: {
+    url: 'https://chinamedservices.com/pre-china-hospital-consult-checklist/',
+    match: (s: string) => !!s.trim(),
+    verify: ['Pre-ConsultationChecklistforChineseHospitals','FENGLININTERNATIONALMEDICALSERVICES'],
+    zh: '初诊及按需补充检查在华停留参考，不含手术和治疗，不与抵达后等待相加。',
+    en: 'Stay for consultation with testing if needed. Excludes treatment. Do not add the arrival interval.',
+  },
+  ...consultationDepartments,
+  ...internationalVisits,
   ...clinicalResources,
   ...technology,
   ...cohorts,
@@ -744,6 +770,13 @@ export async function readReference(id: Monitor, get = publicDocument): Promise<
     }
   }
   const { doc, checkedAt, digest } = downloaded
+  if (isVisitListing(id)) {
+    const rates = visitEvidence(id, doc, checkedAt)
+    if (!rates) return null
+    return { id, url: meta.url, checkedAt, digest, visitRates: rates,
+      summary: rates.length ? meta.zh : '北京协和医院相关专科诊疗方向，仅作初诊参考，国际门诊费用与接诊另核。',
+      summaryEn: rates.length ? meta.en : 'PUMCH specialty directory. Confirm international fees and appointment availability separately.' }
+  }
   if (isCohort(id)) {
     const study=readStudy(id,doc)
     return study ? {id,checkedAt,digest,...study}:null
@@ -790,6 +823,26 @@ export async function readReference(id: Monitor, get = publicDocument): Promise<
     '',
   )
   if (!meta.verify.every((v) => page.includes(v))) return null
+  if (isScheduleExample(id)) {
+    const pattern = id === 'oncologyArrival'
+      ? /Yourfirstin-personconsultationhappenswithin(\d{1,2})[–-](\d{1,2})daysofarrival\./i
+      : id === 'consultationArrival'
+        ? /ArriveinChina;firstin-personconsultation(\d{1,2})[–-](\d{1,2})daysafterarrival/i
+        : /Arrival,in-personconsultation,additionaltestingifneeded(\d{1,2})[–-](\d{1,2})daysinChinaWeek\d+\+Surgeryortreatment/i
+    const m = page.match(pattern)
+    if (!m || +m[1] < 1 || +m[2] < +m[1]) return null
+    // This is an optional part of workup, never a full course or another stay.
+    const staging = id === 'oncologyArrival' &&
+      page.match(/Additionalstagingtests.{0,100}aretypicallycompletedwithin(\d{1,3})[–-](\d{1,3})hours\./i)
+    const result: Ref = {
+      id, url, checkedAt, digest, summary: meta.zh, summaryEn: meta.en,
+      planningDays: [+m[1], +m[2]],
+    }
+    if (staging && +staging[1] > 0 && +staging[2] >= +staging[1] &&
+        +staging[1] % 24 === 0 && +staging[2] % 24 === 0)
+      result.stagingDays = [+staging[1] / 24, +staging[2] / 24]
+    return result
+  }
   const doi = publications[id]
   if (doi) {
     if (!page.includes(doi)) return null
@@ -833,9 +886,13 @@ export function approvedReference(id: Monitor, url: string) {
     ((id === 'nhsa' || id === 'dentalSupply') && url === secondary[id].url)
   )
 }
+export const isScheduleExample = (id: string) =>
+  id === 'oncologyArrival' || id === 'consultationArrival' || id === 'consultationStay'
+
 // A reviewed interval can be classified at source. Other references remain
 // eligible for exact-span extraction, without assigning weights to sources.
 export function timeScope(id:string,disease:string,standard:string){
+  if (isScheduleExample(id) || isConsultationDepartment(id) || isVisitListing(id) || id === 'lungMdtCN') return []
   if(!Object.hasOwn(monitors,id)) return
   const meta=monitors[id as Monitor]
   if(!('timing' in meta)) return
@@ -852,10 +909,15 @@ export async function lookupReferences(
   intent = plan,
   standard = plan,
   scoringSnapshot = false,
+  visitCategory = intent,
 ) {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return { references: [], flags: [] }
   const ids = monitorIds.filter((id) => {
+    // Search directories are fetched on demand, never fan out during a full refresh.
+    if (isVisitListing(id) || isConsultationDepartment(id)) return matchesReference(id, intent)
     if (force) return true
+    // The itinerary depends on the visit, never on incidental treatment keywords.
+    if (isScheduleExample(id)) return matchesReference(id, visitCategory)
     const resource=clinicalResource(id)
     if(resource)return resource.match(intent+' '+standard)
     if (isCohort(id)) {
@@ -881,7 +943,7 @@ export async function lookupReferences(
   if (
     !force &&
     ids.includes('btGeneral') &&
-    (ids.some((k) => k !== 'btGeneral' && (isProfile(k) || Object.hasOwn(dentalDirectory, k))) ||
+    (ids.some((k) => k !== 'btGeneral' && (isProfile(k) || isConsultationDepartment(k) || isVisitListing(k) || Object.hasOwn(dentalDirectory, k))) ||
       joint(intent) ||
       dental.test(intent) ||
       spine.test(intent) ||
@@ -894,10 +956,10 @@ export async function lookupReferences(
         id,
         () => readReference(id),
         force,
-        (v) => v.url + v.summary + v.summaryEn,
+        (v) => v.url + v.summary + v.summaryEn + [v.planningDays, v.stagingDays, JSON.stringify(v.visitRates)].join('|'),
         // A cold, verified source can exceed the preview budget. Rejoin
         // its current request for the final score without forcing a refetch.
-        scoringSnapshot && (clinicalResource(id) || 'timing' in monitors[id]) ? 39000 : 9000,
+        scoringSnapshot && (isProfile(id) || isConsultationDepartment(id) || isVisitListing(id) || isScheduleExample(id) || clinicalResource(id) || 'timing' in monitors[id]) ? 39000 : 9000,
       ),
     ),
   )
@@ -922,4 +984,16 @@ export function resourceFacts(id:string, disease:string,standard:string):readonl
     return source.facts
   }
   return isProfile(id)&&id!=='btGeneral'?['specialtyProfile']:[]
+}
+
+// Older reports have no structured itinerary. Reuse the public source cache
+// without a full price lookup or any patient data in the request.
+export async function archivedVisitReferences() {
+  if (process.env.REPORT_PRICE_LOOKUP === 'false') return []
+  const ids = ['consultationArrival', 'consultationStay'] as const
+  const result = await Promise.all(ids.map(id =>
+    store.get(id, () => readReference(id), false,
+      v => v.url + v.summary + v.summaryEn + [v.planningDays, v.stagingDays, JSON.stringify(v.visitRates)].join('|'), 1800),
+  ))
+  return result.filter((r): r is Ref => !!r)
 }

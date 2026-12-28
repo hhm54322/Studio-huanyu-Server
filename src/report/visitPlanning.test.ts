@@ -274,3 +274,25 @@ test('ask the reviewer to shorten a caption rather than wrapping the last charac
   )
   assert.equal(draft.captions[2], '预约时说明到院日期和语言需求')
 })
+
+test('arrival references follow hospital cities unless the patient supplied a transit city', async () => {
+  const hospitals = [{ city: '天津' }, { city: '北京' }, { city: '齐齐哈尔' }]
+  for (const [time, complaint, conflict] of [
+    ['抵沪后', '', true],
+    ['抵达上海后', '', true],
+    ['抵京后', '', false],
+    ['抵沪后', '经上海转机', false],
+    ['到达医院', '', false],
+  ] as const) {
+    const draft = { timeline: [{ time }] }
+    let checked = false
+    await auditGuide({ draft }, { hospitals, complaint }, 'zh', () => [], async ({ messages }) => {
+      const { errors } = JSON.parse(messages[1].content)
+      checked = true
+      assert.equal(/行程城市/.test(JSON.stringify(errors)), conflict)
+      return JSON.stringify({ edits: conflict ? [{ id: 0, text: '到院初诊' }] : [] })
+    })
+    assert.ok(checked)
+    assert.equal(draft.timeline[0].time, conflict ? '到院初诊' : time)
+  }
+})

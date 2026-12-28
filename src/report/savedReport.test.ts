@@ -1,0 +1,93 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { freeView } from '../partners/freeView.js'
+import { consultationBudget, contradictoryRoute } from './comparisonScope.js'
+import { needsVisitReferences } from './savedReport.js'
+import { matchesReference } from './pricing/references.js'
+import { sectionConflict } from './serviceScope.js'
+
+const general = {
+  id: 'consultationArrival', url: 'https://chinamedservices.com/china-medical-visa-faq/',
+  digest: 'a'.repeat(64), checkedAt: '2026-12-28T00:01:00Z',
+  planningDays: [2, 4] as [number, number], summary: 'test', summaryEn: 'test',
+}
+function fixture(status = 'insufficient') {
+  return {
+    score: 65, aning: {
+      rate: 7.2,
+      budget: {
+        disease: '心房占位', standard: '心房占位评估与外科会诊', alternative: '手术',
+        score: null, scoreBasis: { version: 4, status },
+        standardNote: '仅含评估与检查，不含手术', uncertainty: '', reminders: ['总预算待核'],
+        medical: [{item:'门诊会诊',cny:[720,1440]}, {item:'开胸心房占位切除',cny:[7200,14400]}],
+      },
+      world: { routes: [{country:'中国',method:'心房占位评估与外科会诊',tech:'会诊',local:[7920,15840]}] },
+      team: {hospitals:['北京','北京','广州'].map(city=>({city,name:'待核实',doctors:[]})),
+        timeline:[{}, {title:'抵达后',time:'抵沪后就诊'}]},
+    },
+  }
+}
+
+test('public replay separates disputed charges, reconciles price, keeps source and null score intact', () => {
+  const origin = fixture()
+  const view = freeView(origin, 'zh', [], [general]) as any
+  assert.deepEqual(view.aning.world.routes[0].usd,[100,200])
+  assert.equal(view.aning.budget.medical.length,1)
+  assert.equal(view.aning.budget.extras?.length ?? 0,0)
+  assert.equal(view.aning.budget.schedule.reviewOnly,true)
+  assert.equal(view.aning.budget.firstVisit,'2–4天')
+  assert.doesNotMatch(view.aning.team.timeline[1].time,/抵沪/)
+  assert.equal(view.score,null)
+  assert.equal(view.aning.team.hospitals.length,2)
+  assert.deepEqual(origin,fixture())
+})
+
+test('neither emergency triage nor a different source can acquire itinerary dates', () => {
+  assert.equal(needsVisitReferences(fixture('urgent')),false)
+  for (const [source,ref] of [[fixture('urgent'), general],[fixture(),{ ...general,url:'https://example.invalid' }]] as const) {
+    const result = freeView(source, 'zh', [], [ref]) as any
+    assert.equal(result.aning.budget.firstVisit,undefined)
+  }
+})
+
+test('do not compare swapped or mutually exclusive procedures, or treat an alternative as primary', () => {
+  for(const [x,y] of [['全髋置换','全膝置换'],['质子','重离子'],['IMRT','肺叶切除'],['单颗种植','All-on-6'],['All-on-4','All-on-6'],['CAR-T','造血干细胞移植'],['腰椎融合术','单纯减压'],['CABG','PCI']]) {
+    assert.equal(contradictoryRoute(x,y),true)
+    assert.equal(contradictoryRoute(y,x),true)
+    assert.equal(contradictoryRoute(x+'与'+y,x),false)
+    assert.equal(contradictoryRoute(x,'不含'+y),false)
+  }
+  assert.equal(contradictoryRoute('CABG','PCI sebagai alternatif'),false)
+  const origin = fixture()
+  origin.aning.world.routes[0].tech = '肺叶切除'
+  origin.aning.world.routes[0].method = origin.aning.budget.standard = 'IMRT'
+  const a=(freeView(origin,'zh') as any).aning
+  assert.equal(a.world.routes[0].usd,null)
+  assert.deepEqual(a.budget.medical[0].cny,[720,1440])
+})
+
+test('itemisation distinguishes consultation, planning, and treatment', () => {
+  const classify = (standard:string,standardNote:string,item:string) =>
+    consultationBudget({standard,standardNote,medical:[{item,cny:[1,2]}]})
+  assert.equal(classify('颅内病变切除评估','不含手术','影像复核'),true)
+  assert.equal(classify('CAR-T细胞治疗评估','仅含评估与筛查','血液检查'),true)
+  assert.equal(classify('质子放疗评估与疗程情景','不含手术','质子放疗照射'),false)
+  assert.equal(classify('单颗种植评估','含种植','种植体及基台'),false)
+  assert.equal(sectionConflict('team',{standardNote:'不含上颌窦提升'},'下颌单颌种植'),'')
+  assert.ok(sectionConflict('team',{item:'上颌窦提升'},'下颌单颌种植'))
+})
+
+test('specialty lookup covers initial priority terms without treating generic symptoms as diagnoses', () => {
+  for(const term of ['髋骨关节炎','股骨头坏死','髋关节发育不良','类风湿关节炎','创伤性关节炎']) {
+    assert.ok(matchesReference('imsJoint',term))
+  }
+  for(const term of ['B细胞急性淋巴细胞白血病','多发性骨髓瘤','T细胞恶性肿瘤']) {
+    assert.ok(matchesReference('imsBlood',term))
+  }
+  assert.ok(matchesReference('btGyn','宫颈癌'))
+  assert.ok(matchesReference('shParticle','重离子治疗'))
+  assert.equal(matchesReference('imsJoint','疲劳'),false)
+  assert.equal(matchesReference('imsBlood','血糖高'),false)
+  assert.ok(matchesReference('agingAssessment','衰老干预'))
+  assert.equal(matchesReference('agingAssessment','细胞治疗，衰老干预'),false)
+})

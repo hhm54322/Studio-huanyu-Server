@@ -58,6 +58,7 @@ export async function publicDocument(
       'summitks.com',
       'scottishmedicines.org.uk',
       'www.londonspine.com',
+      'chinamedservices.com',
     ].includes(new URL(url).hostname)
   ) {
     const { stdout } = await promisify(execFile)(

@@ -1,7 +1,10 @@
 import {lockedPortrait} from './preview.js'
 import type { PartnerMatch } from './match.js'
 import { dentalDirectory } from '../report/pricing/departmentProfiles.js'
-import { isProfile } from '../report/pricing/references.js'
+import { isConsultationDepartment, isVisitListing } from '../report/pricing/internationalVisits.js'
+import { normalizeSavedReport, needsVisitReferences } from '../report/savedReport.js'
+import type { GeneratedReport } from '../report/types.js'
+import { archivedVisitReferences, isProfile } from '../report/pricing/references.js'
 import { profileNames } from '../report/pricing/teamEvidence.js'
 import { pool } from '../db/pool.js'
 import { readFile } from 'node:fs/promises'
@@ -49,7 +52,7 @@ const directoryNames = [
   'Zhou Lili',
 ]
 const protectedRef = (id: string) =>
-  isProfile(id) || id === 'spineNav' || Object.hasOwn(dentalDirectory, id)
+  isProfile(id) || isConsultationDepartment(id) || isVisitListing(id) || id === 'spineNav' || Object.hasOwn(dentalDirectory, id)
 type Ref = { id: string; url: string }
 export type UnlockedExpert = {
   name: string
@@ -67,10 +70,12 @@ export function freeView(
   raw: unknown,
   locale: string,
   otherNames: string[] = [],
+  visits: Awaited<ReturnType<typeof archivedVisitReferences>> = [],
 ) {
   if (!raw || typeof raw !== 'object') return raw
   const result = structuredClone(raw) as Record<string, any>
   const [specialist, upgrade, confirm] = locked[locale] ?? locked.en
+  normalizeSavedReport(result as GeneratedReport, locale, visits)
   const data = result.aning
   if(data?.budget?.scoreBasis?.version===4){delete data.budget.scoreBasis.audit;delete data.budget.scoreBasis.spans}
   const refs: Ref[] = data?.pricing?.references ?? []
@@ -156,6 +161,7 @@ export async function publicReport(raw: unknown, locale: string) {
     raw,
     locale,
     roster.rows.flatMap((r) => [r.name, r.english]),
+    needsVisitReferences(raw) ? await archivedVisitReferences() : [],
   )
   if (view?.aning?.team?.hospitals) {
     const ids =
@@ -198,8 +204,9 @@ export async function portrait(
     const img = sharp(raw, { limitInputPixels: 16000000 }).rotate()
     const jpg = full
       ? await img.resize(360, 420).jpeg().toBuffer()
-      : await sharp(await img.resize(6, 7).greyscale().png().toBuffer())
-          .resize(120, 140, { kernel: 'nearest' })
+      : await sharp(await img.resize(10, 10).removeAlpha().toColourspace('srgb').png().toBuffer())
+          .resize(120, 120)
+          .blur(10)
           .jpeg()
           .toBuffer()
     return 'data:image/jpeg;base64,' + jpg.toString('base64')

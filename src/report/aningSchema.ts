@@ -166,7 +166,12 @@ export const budget = z.object({
       publication:z.boolean(),language:z.boolean(),timing:z.boolean(),request:z.boolean(),records:z.boolean()}),
   }).or(z.object({
     version:z.union([z.literal(2),z.literal(3),z.literal(4)]),
-    audit:z.object({gaps:z.array(z.string()).default([]),price:z.string(),states:z.record(z.string(),z.string()),sourceIds:z.array(z.string()),partnerEstimate:z.string().optional()}).optional(),
+    audit:z.object({
+      scope: z.enum(['consultation','treatment']).optional(),
+      earned: z.number().int().min(0).max(100).optional(),
+      available: z.number().int().positive().max(100).optional(),
+      excluded: z.array(z.enum(['cost','timing'])).optional(),
+      gaps:z.array(z.string()).default([]),price:z.string(),states:z.record(z.string(),z.string()),sourceIds:z.array(z.string()),partnerEstimate:z.string().optional()}).optional(),
     spans:z.array(z.object({id:z.string(),digest:z.string(),kind:z.enum(['phase','course','cadence']),quote:z.string()})).optional(),
     detail:z.record(z.string(),z.record(z.string(),z.number().int().min(0).max(15))).optional(),
     status:z.enum(['urgent','mismatch','insufficient','scored']),

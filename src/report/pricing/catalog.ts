@@ -143,6 +143,9 @@ export const evidence = z.object({
         digest: z.string(),
         summary: z.string(),
         summaryEn: z.string(),
+        visitRates: z.array(z.object({ date: z.string().date(), cny: z.number().int().positive() })).optional(),
+        stagingDays: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
+        planningDays: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
       }),
     )
     .optional(),

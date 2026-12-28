@@ -2,6 +2,8 @@ import { technology } from './pricing/technology.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readiness } from './readiness.js'
+import { lungScope, scopeConflict } from './comparisonScope.js'
+import { departmental } from './pricing/departmentProfiles.js'
 import { sources, type Evidence } from './pricing/catalog.js'
 import { cohorts } from './pricing/cohorts.js'
 import { reportSubmissionSchema } from '../validators/reportSubmission.js'
@@ -205,4 +207,38 @@ test('timing evidence is scoped and stale sources cannot add points', async () =
     readiness(intake, e, true, now + 8 * 86400000, { ...context, spans }).factors.timing,
     0,
   )
+})
+
+test('a verified lung oncology service supports a consultation without evidence of a treatment', () => {
+  const profile = departmental.pkuPulmonary
+  const service = { ...verified, id: 'pkuPulmonary', url: profile.url, summary: profile.zh, summaryEn: profile.en }
+  const sample: Evidence = { status: 'no_match', records: [], references: [service], missing: [], flags: [] }
+  const visit = {specialty:'lung_cancer',disease:'肺癌',standard:'国际门诊初诊与资料复核'}
+  const score = readiness(intake,sample,false,now,visit)
+  assert.ok(score.score != null && score.score > 0)
+  assert.equal(readiness(intake,sample,false,now,{...visit,standard:'IMRT'}).score,null)
+  assert.equal(readiness(intake,sample,false,now,{...visit,urgent:true}).scoreBasis.status,'urgent')
+  assert.equal(readiness(intake,sample,false,now,{...visit,mismatch:true}).scoreBasis.status,'mismatch')
+  assert.equal(readiness(intake,sample,false,now+8*86400000,visit).score,null)
+  assert.equal(readiness(intake,{...sample,references:[]},false,now,visit).score,null)
+
+  // A disease-only request previously inherited IMRT from the tariff catalogue.
+  const lung = structuredClone(intake)
+  lung.basicInfo.visitPurpose = 'lung_cancer'
+  lung.basicInfo.chiefComplaint = ''
+  const scope = lungScope(visit.disease, lung.basicInfo.chiefComplaint)
+  const catalogue = { ...price, references: [service], records: [tariff('bj'), tariff('cd')] } as Evidence
+  const budget = { alternative: '补充分期评估', medical: [{ item: '初诊门诊费' }] }
+  const imrt = '常规调强放疗（IMRT）'
+  assert.equal(scopeConflict(scope, { ...budget, standard: imrt }), true)
+  assert.equal(readiness(lung, catalogue, false, now, { ...visit, standard: imrt }).score, null)
+  for (const standard of ['国际初诊与已有资料复核', 'International first consultation and record review']) {
+    assert.equal(scopeConflict(scope, { ...budget, standard }), false)
+    const review = readiness(lung, catalogue, false, now, { ...visit, standard })
+    assert.equal(review.scoreBasis.version, 4)
+    assert.equal(review.scoreBasis.status, 'scored')
+    assert.deepEqual(review.factors, { access: 25, technology: 23, pathway: 20, cost: 0, timing: 0, support: 5 })
+    assert.equal(review.score, Math.round(73 * 100 / 80))
+    assert.deepEqual(review.scoreBasis.audit.excluded, ['cost', 'timing'])
+  }
 })

@@ -1,7 +1,9 @@
+import { evaluationOnly } from '../comparisonScope.js'
+import { isConsultationDepartment, isVisitListing } from './internationalVisits.js'
 import { serviceMethods, eligible } from './departmentFees.js'
 import { departmental, dentalDirectory } from './departmentProfiles.js'
 import { applies, methods, cart } from './projects.js'
-import { matchesReference } from './references.js'
+import { isProfile, isScheduleExample, matchesReference } from './references.js'
 import { sources, type Evidence, type Tariff } from './catalog.js'
 import type { aningSchema } from '../aningSchema.js'
 import type { z } from 'zod'
@@ -136,7 +138,7 @@ function describe(i: Tariff, zh: boolean) {
     terms.push((zh ? '同一适应症每疗程上限 ' : 'cap per indication per course ') + number(i.cap))
   return terms.join(zh ? '，' : ', ')
 }
-export function attachEvidence(report: Report, raw: Evidence, locale: string, request = '') {
+export function attachEvidence(report: Report, raw: Evidence, locale: string, request = '', disease = '') {
   const b = report.budget
   const zh = locale === 'zh'
   const china = [b.standard, b.alternative, ...b.medical.map((r) => r.item)].join(' ')
@@ -164,7 +166,9 @@ export function attachEvidence(report: Report, raw: Evidence, locale: string, re
       ? beams
       : china
   const services = china + ' ' + (b.disease ?? '')
+  // The Beijing public outpatient tariff is not an international consultation quote.
   const records = raw.records
+    .filter((r) => r.id !== 'bjVisit' || !evaluationOnly(b.standard))
     .map((r) => ({
       ...r,
       items: r.items.filter((i) =>
@@ -195,6 +199,12 @@ export function attachEvidence(report: Report, raw: Evidence, locale: string, re
     records,
     flags: [...raw.flags],
     references: raw.references?.filter((r) => {
+      // Use the intake category for travel references. A localized diagnosis
+      // can express uncertainty without repeating the original disease label.
+      if (isScheduleExample(r.id)) return matchesReference(r.id, disease || b.disease || '')
+      const intake = [disease || b.disease, request].join(' ')
+      if (isVisitListing(r.id) || isConsultationDepartment(r.id) || r.id === 'lungMdtCN')
+        return evaluationOnly(b.standard) && matchesReference(r.id, intake)
       if (
         [
           'dentalSupply',
@@ -208,6 +218,7 @@ export function attachEvidence(report: Report, raw: Evidence, locale: string, re
       )
         return implant && matchesReference(r.id, oral)
       return (
+        (isProfile(r.id) && matchesReference(r.id, intake)) ||
         Object.hasOwn(departmental, r.id) ||
         Object.hasOwn(dentalDirectory, r.id) ||
         matchesReference(r.id, comparison + ' ' + b.disease)
@@ -222,13 +233,20 @@ export function attachEvidence(report: Report, raw: Evidence, locale: string, re
   }
   report.pricing = e
   const notes: string[] = []
-  if (!records.length) {
+  const visitRates = e.references?.flatMap(r => isVisitListing(r.id) ? r.visitRates ?? [] : []) ?? []
+  if (visitRates.length) {
+    const fees = [...new Set(visitRates.map(v => v.cny))].sort((a, b) => a - b).join(' / ')
+    notes.push(zh
+      ? '北京协和医院国际门诊公示诊查费样本（元/次）' + fees + '。不含检查或治疗，实际费用请向接诊医院核实。'
+      : 'PUMCH international consultation fee samples (CNY per visit) ' + fees + '. Tests and treatment excluded. Confirm the fee with the hospital.')
+  }
+  if (!records.length && !visitRates.length) {
     notes.push(
       zh
         ? '未取得适用的公开价格，金额为情景估算，请向接诊医院索取分项自费报价。'
         : 'No applicable public tariff verified. Ask the hospital for an itemised self-pay quote.',
     )
-  } else {
+  } else if (records.length) {
     notes.push(
       zh
         ? '费用核对 · 以下按咨询项目及预算方案列示单项、套餐或历史账单参考，各地区、机构及支付口径分别列示，请勿直接相加。报告总额为模型估算，国际患者实际收费需另行确认。'
@@ -374,7 +392,7 @@ export function auditComponents(
   for (const row of b.medical) {
     // Planning, workup and consultations cannot be checked against a treatment tariff.
     if (
-      /评估|检查|复核|筛查|定位|计划|验证|咨询|会诊|随访|复查|术前|术后|assessment|evaluation|eligibility|consultation|planning|simulation|screening|follow[- ]?up|work[- ]?up/i.test(
+      /初诊|评估|检查|复核|筛查|定位|计划|验证|咨询|会诊|随访|复查|术前|术后|initial visit|assessment|evaluation|eligibility|consultation|planning|simulation|screening|follow[- ]?up|work[- ]?up/i.test(
         row.item,
       )
     )

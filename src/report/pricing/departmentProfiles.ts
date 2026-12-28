@@ -115,7 +115,7 @@ export const departmental = {
   pkuPulmonary: profile(
     pku,
     pk + '1768.html',
-    /肺癌|肺恶性|lung (?:cancer|carcinoma)|NSCLC|kan[ks]er paru|câncer de pulmão/i,
+    /肺癌|肺腺癌|肺恶性|lung (?:cancer|carcinoma)|NSCLC|kan[ks]er paru|câncer de pulmão/i,
     '方健',
     'Fang Jian',
     '肺癌内科评估',
@@ -239,7 +239,7 @@ export const departmental = {
   btHealth: profile(
     bt,
     btRoot + 'xqkyjkyxb/jkglk/ysjs_jkglk/index.htm',
-    /体检|健康管理|health screen|pemeriksaan (?:kesihatan|kesehatan)|check[ -]?up/i,
+    /体检|高危人群肿瘤早筛|健康管理|health screen|pemeriksaan (?:kesihatan|kesehatan)|check[ -]?up/i,
     '丁磊',
     'Ding Lei',
     '健康管理中心',
