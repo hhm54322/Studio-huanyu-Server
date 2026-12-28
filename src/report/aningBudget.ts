@@ -19,7 +19,8 @@ function isAlternative(row: Budget['medical'][number], x: Estimate) {
   const key = row.item.trim().toLowerCase()
   return (
     key === x.alternative.trim().toLowerCase() ||
-    /质子|重离子|proton|carbon.ion|протон|特需|VIP|国际部/i.test(key)
+    (!/评估|可行性|assessment|feasibility|avaliação|viabilidade|penilaian|evaluasi/i.test(key) &&
+    /质子|重离子|proton|carbon.ion|протон|特需|VIP|国际部/i.test(key))
   )
 }
 function overlapsBase(row: Budget['medical'][number], x: Estimate) {

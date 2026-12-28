@@ -57,11 +57,24 @@ export function cleanReportCopy(report: GeneratedReport, locale: string): Genera
         .replace(/<think\b[^>]*>[\s\S]*$/i,'').replace(/\}?<\/think>\{?/gi,'')
       return plain.split(/(https?:\/\/[^\s，。；]+|data:image\/\S+)/i).map((s,i)=>{
         if (i%2) return s
-        if (locale === 'zh') return chinese(s)
+        if (locale === 'zh') return chinese(s).replace(/\btertiary(?: (?:general )?hospital)?\b/gi,'三级医院')
         s = foreignFields(s, locale)
-        if (locale === 'ms') return s.replace(/\bspine\b/gi,'tulang belakang').replace(/\bimaging\b/gi,'pengimejan')
-        if (locale === 'id') return s.replace(/\breview\b/gi,'tinjauan').replace(/\bimaging\b/gi,'pencitraan')
-        if (locale === 'pt') return s.replace(/\bfollow-up\b/gi,'acompanhamento')
+        if (locale === 'ms') return s
+          .replace(/\btertiary\b/gi, 'peringkat tertiari')
+          .replace(/\bplus\b/g, 'dan')
+          .replace(/\bbawa kepala asal MRI\b/gi, 'membawa imej MRI kepala yang asal')
+          .replace(/\bspine\b/gi,'tulang belakang').replace(/\bimaging\b/gi,'pengimejan')
+        if (locale === 'id') return s
+          .replace(/\btertiary\b/gi, 'tingkat tersier')
+          .replace(/\bplus\b/g, 'dan')
+          .replace(/\s*\(upgrade\)/gi, '')
+          .replace(/\breview\b/gi,'tinjauan').replace(/\bimaging\b/gi,'pencitraan')
+        if (locale === 'pt') return s
+          .replace(/\btertiary\b/gi, 'nível terciário')
+          .replace(/(?<!\p{L})iões(?!\p{L})/gu, 'íons')
+          .replace(/(?<!\p{L})protões(?!\p{L})/gu, 'prótons')
+          .replace(/\bequipas?\b/gi, word => word.replace(/a(?=s?$)/, 'e'))
+          .replace(/\bfollow-up\b/gi,'acompanhamento')
         return s
       }).join('')
     }

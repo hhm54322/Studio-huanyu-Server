@@ -158,7 +158,8 @@ export const budget = z.object({
   medical: z.array(line).min(1).max(12),
   living: z.array(line).min(1).max(8),
   costAdvice: text,
-  extras: z.array(line).max(4).optional(),
+  // A validated draft may move conditional items out of the main ledger.
+  extras: z.array(line).max(16).optional(),
   factors: factors.optional(),
   scoreBasis: z.object({
     version: z.literal(1),

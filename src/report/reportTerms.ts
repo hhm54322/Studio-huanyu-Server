@@ -2,6 +2,10 @@
 // never the structured evidence, tariff keys or URLs. Keep the amounts opaque.
 const languages = ['id', 'ms', 'pt']
 const terms: [string, string, string, string][] = [
+  ['Price confirmation', 'Konfirmasi biaya', 'Pengesahan kos', 'Confirmação de custos'],
+  ['Annual volume', 'Jumlah pasien per tahun', 'Bilangan pesakit setahun', 'Volume anual de atendimentos'],
+  ['No verified public figure', 'Belum ada angka publik yang terverifikasi', 'Tiada angka awam yang disahkan', 'Nenhum dado público verificado'],
+  ['Request an itemised hospital quote', 'Minta rincian biaya dari rumah sakit', 'Minta sebut harga terperinci daripada hospital', 'Solicite um orçamento detalhado ao hospital'],
   ['Precheck', 'Pratinjau awal', 'Semakan awal', 'Pré-avaliação'],
   ['precheck', 'pratinjau awal', 'semakan awal', 'pré-avaliação'],
 

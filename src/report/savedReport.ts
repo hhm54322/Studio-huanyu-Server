@@ -1,3 +1,4 @@
+import { reconcileScenarios, describeDual } from './priceScenarios.js'
 import type { GeneratedReport } from './types.js'
 import type { Evidence } from './pricing/catalog.js'
 import { approvedReference } from './pricing/references.js'
@@ -133,7 +134,16 @@ function reconcileCharges(a: Data, excluded: string, inconsistent: string, local
     b.patientReminders = b.patientReminders?.filter(t => !wrong.test(t))
     b.uncertainty = b.uncertainty.replace(/\/?上颌窦相关处理/g, '')
   }
+  const revised = reconcileScenarios(b, locale)
+  if (revised) {
+    // Archived reminders may contain precomputed sums using the old base.
+    b.reminders = b.reminders.filter(line => !/含此项的医疗合计|total medical|total médico|total biaya medis|jumlah kos perubatan/i.test(line))
+    w.interpretation = []
+  }
   const scope = budgetScope(b)
+  if (scope === 'treatment' && b.medical.some(r => interventionCharge(r.item)) && evaluationOnly(b.alternative || '') &&
+      /第一笔|第二笔|第一种|第二种|first (?:option|estimate)|segunda opção|pilihan (?:kedua|pertama)|skenario (?:pertama|kedua)/i.test(b.planComparison ?? ''))
+    describeDual(b, locale)
   const review = scope === 'consultation'
   const planningOnly = scope === 'planning'
   // Mark an assessment of an operation as such on every priced row. It has
@@ -206,6 +216,7 @@ function reconcileCharges(a: Data, excluded: string, inconsistent: string, local
     if (same && a.rate > 0) {
       r.method = i ? b.alternative : b.standard
       r.local = i ? b.alternativeCny : total(b.medical)
+      if (!r.local) r.scores[0] = null
       r.currency = 'CNY'
       r.usd = r.local && [Math.round(r.local[0] / a.rate), Math.round(r.local[1] / a.rate)]
     } else if (r.currency === 'USD' && r.usd) r.local = r.usd

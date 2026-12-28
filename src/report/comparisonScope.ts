@@ -1,6 +1,6 @@
 import { consultationTopic } from './consultationTopics.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
-import { treatmentBudgetRequested } from './serviceScope.js'
+import { separateVisitAndTreatment, treatmentBudgetRequested } from './serviceScope.js'
 
 const intervention = /细胞回输|药物干预|化学治疗|输注|输液|用药|根治术|矫治|激光治疗|拔牙|洗牙|牙齿美白|洁牙|穿刺|dental cleaning|root canal|whitening|dental crown|infusion|支架|搭桥|移植|置换|植入|种植|正畸|牙冠|贴面|根管治疗|修复术|切开|融合术|介入治疗|细胞治疗|\b(?:PCI|CABG|CAR[- ]?T)\b|stent|bypass|implant|orthodont|replacement|transplant|手术|切除|放疗|放射治疗|化疗|质子治疗|重离子治疗|消融|肺段切|药物治疗|药物疗程|抗癌药|靶向药|奥希替尼|osimertinib|ablation|pneumonectomy|靶向|免疫治疗|放化疗|照射|\b(?:IMRT|SBRT|SABR|VATS)\b|resection|lobectomy|lobectom|surgery|surgical|radiother|radioter|radiation|chemother|quimioter|kemoter|immunotherap|imunoter|targeted|terapi (?:target|sasaran)|cirurgia|pembedahan|operasi|операци|химиотерап|лучев|мэс засал/i
 const workup = /初次就诊|初次看诊|初评|问诊|门诊|体检|体查|筛检|第二诊疗意见|second opinion|check[ -]?up|screening|triage|tinjauan|avaliação|triagem|осмотр|скрининг|зөвлөгөө|үнэлгээ|评估|初诊|会诊|复核|检查|分期|诊断|复诊|复查|咨询|筛查|检测|assessment|(?:first|initial|specialist) (?:outpatient )?visit|review|consult|work.?up|staging|diagnos|evaluation|avalia|penilaian|pemeriksaan|konsultasi|обследован|консультац|онош|үзлэг/i
@@ -31,6 +31,7 @@ export function evaluationOnly(standard: string) {
 
 export function intakeScope(disease: string, input: ReportSubmissionInput) {
   const p = input.basicInfo
+  if (separateVisitAndTreatment(p.chiefComplaint)) return
   const request = consultationTopic([p.chiefComplaint, p.careNeedOther].join(' ').trim())
   if (p.careNeed && !['other', 'second_opinion'].includes(p.careNeed)) return
   if (input.uploadedFiles.length || input.parsedFiles.length) return
