@@ -21,7 +21,20 @@ export function lowerArchOnly(text: string) {
   return !clauses.some((s) => upper.test(s) && (placement.test(s) || upperProcedure.test(s)))
 }
 
-export function inconsistentScope(x: Estimate) {
+// A quote expressly limited to assessment may cover pre-operative tests,
+// but not the surgery or the hospital episode. Apply this same distinction
+// before accepting a draft and when projecting an archived quote.
+export function excludesIntervention(note: string) {
+  return /仅评估不含治疗|仅评估口径|仅含评估与筛查|仅含评估复核|(?:assessment|evaluation|consultation) only|excludes? (?:surgery|treatment)(?=$|[.,;]| and )|tratamento excluído|sem (?:cirurgia|tratamento)|apenas avaliação|hanya (?:evaluasi|penilaian)|tidak termasuk (?:tindakan|operasi|pembedahan|rawatan)(?=$|[.,;]| dan )|penilaian sahaja/i.test(note)
+    && !/治疗情景含|含治疗实施|含手术费/.test(note)
+}
+export function interventionCharge(item: string) {
+  if (/术前|适配|会诊|咨询|评估|计划|pre[ -]?op|fitness|consultation|review of|assessment|planning|avaliação|pré-operat|penilaian|evaluasi|konsultasi|pra[- ]?(?:operasi|pembedahan)/i.test(item)) return false
+  return operationCharge(item) || /切除|手术费|术中|术后|植体植入|治疗实施|固定修复体|放疗全疗程|照射治疗|细胞制备|回输|intraoperative|postoperative|implant placement|cell infusion|irradiation|mastectomia|admissão cirúrgica|internação|perioperatóri|pós-alta|pós-operat|lobektomi|mastektomi|operasi|pembedahan|rawat inap|penginapan hospital|\bCABG\b/i.test(item)
+}
+
+export function inconsistentScope(x: Pick<Estimate, 'standard' | 'standardNote'> & {medical: {item: string; cny?: unknown}[]}) {
+  if (excludesIntervention(x.standardNote) && x.medical.some(row => row.cny && interventionCharge(row.item))) return true
   // An assessment cannot bill an operation its own scope explicitly rules out.
   // Rebuild the estimate, rather than just rewriting the exclusion to fit the sum.
   if (excludedTerms(x.standardNote).some(term => surgeryCategory.test(term)) &&

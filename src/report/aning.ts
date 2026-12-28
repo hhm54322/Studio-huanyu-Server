@@ -1,4 +1,5 @@
-import { consultationBudget, contradictoryRoute, evaluationOnly, comparisonRows, intakeScope, scopeConflict } from './comparisonScope.js'
+import { consultationTopic } from './consultationTopics.js'
+import { budgetScope, contradictoryRoute, evaluationOnly, comparisonRows, intakeScope, scopeConflict } from './comparisonScope.js'
 import {requestDiscovery} from './pricing/discovery.js'
 import {courseEvidence,type CourseSpan} from './courseEvidence.js'
 import { readiness } from './readiness.js'
@@ -662,9 +663,11 @@ export async function generateAning(
 ) {
   const started = Date.now()
   const japan = input.selectedRegions.includes('japan_korea')
-  const intent = [disease, input.basicInfo.chiefComplaint, input.basicInfo.careNeedOther].join(' ').trim()
+  const complaint = [input.basicInfo.chiefComplaint, input.basicInfo.careNeedOther].join(' ').trim()
+  const intent = [disease, complaint].join(' ').trim()
+  const visitIntent = [disease, consultationTopic(complaint)].join(' ').trim()
   const ids = selectSources(intent, japan, input.selectedRegions)
-  const profiles = lookupReferences(intent, false, input.selectedRegions)
+  const profiles = lookupReferences(visitIntent, false, input.selectedRegions)
   const lookup = async (selected: typeof ids): Promise<Evidence> => {
     const [fees, volumes] = await Promise.all([
       retrieve(selected),
@@ -683,6 +686,8 @@ export async function generateAning(
     async ([initial, original]) => {
       // A generic intake may only identify the procedure once the budget
       // is structured. Match locally again before reviewing the actual rows.
+      const consultation = evaluationOnly(original.standard)
+      const referenceIntent = consultation ? visitIntent : intent
       const plan = [
         intent,
         original.standard,
@@ -696,8 +701,8 @@ export async function generateAning(
       const [prices, checked, refs] = await Promise.all([
         rates,
         rates.then((p) => reviewFees(original, p, input.locale, started + 28500)),
-        lookupReferences([plan, disease, original.standard].join(' '), false,
-          input.selectedRegions, intent, original.standard, true, disease || intent),
+        lookupReferences(consultation ? [referenceIntent, original.standard].join(' ') : [plan, disease, original.standard].join(' '), false,
+          input.selectedRegions, referenceIntent, original.standard, true, disease || intent),
       ])
       const evidence = { ...await includeArrivedTariffs(prices), references: refs.references, flags: [...prices.flags, ...refs.flags] }
       const spans = context.urgent || context.mismatch || evaluationOnly(checked.standard)
@@ -721,8 +726,11 @@ export async function generateAning(
   for (const row of w.routes) row.days = null
   const assembled = assembleAning(input, id, prices, raw, w, { ...h, ...path }, disease, await partners, context, spans)
   const details=assembled.aning.budget
-  if (details.schedule && consultationBudget(details))
-    details.schedule.reviewOnly = true
+  if (details.schedule) {
+    const scope = budgetScope(details)
+    if (scope === 'consultation') details.schedule.reviewOnly = true
+    if (scope === 'planning') details.schedule.planningOnly = true
+  }
   const basis=details.scoreBasis
   if(basis?.version===4 && !context.urgent && !context.mismatch && basis.audit?.scope==='treatment' && basis.audit.gaps.length)
     void requestDiscovery(details.standard).catch(()=>console.warn('Literature discovery unavailable'))

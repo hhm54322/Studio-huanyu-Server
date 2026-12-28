@@ -1,3 +1,4 @@
+import { consultationTopic } from './consultationTopics.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 import { treatmentBudgetRequested } from './serviceScope.js'
 
@@ -30,7 +31,7 @@ export function evaluationOnly(standard: string) {
 
 export function intakeScope(disease: string, input: ReportSubmissionInput) {
   const p = input.basicInfo
-  const request = [p.chiefComplaint, p.careNeedOther].join(' ').trim()
+  const request = consultationTopic([p.chiefComplaint, p.careNeedOther].join(' ').trim())
   if (p.careNeed && !['other', 'second_opinion'].includes(p.careNeed)) return
   if (input.uploadedFiles.length || input.parsedFiles.length) return
   const lung = lungScope(disease, request)
@@ -78,15 +79,25 @@ export function comparisonRows(
   }))
 }
 
-// Require the billed work to agree with an evaluation label, including cases
-// where a title says "assessment" but the quote includes the actual procedure.
-export function consultationBudget(b: { standard: string; standardNote?: string; medical: {item: string; cny?: unknown}[] }) {
-  const assessmentScope = workup.test(b.standard) &&
-    /仅含.{0,15}(?:评估|检查|会诊)|仅门诊|仅评估不含治疗|assessment only|consultation only/i.test(b.standardNote ?? '')
-  const consultForProcedure = /(?:切除|手术|治疗)评估$/.test(b.standard) && /不含手术/.test(b.standardNote ?? '')
-  return (evaluationOnly(b.standard) || assessmentScope || consultForProcedure) && !b.medical.some(({item,cny}) =>
-    cny && !/^(?:术前|preoperative)|咨询费|评估费|consultation fee/i.test(item) &&
-    /切除术?|植体植入|种植体及基台|手术与麻醉|手术费|减压术|椎间孔镜.*减压|固定修复体|放疗定位|放疗计划|放疗照射|照射治疗|放疗全疗程|IMRT全?疗程|回输|细胞制备|置换术|术后住院|surgical resection|chemotherapy cycles|lobectomy|radiotherapy planning/i.test(item))
+// The service named in the heading can be the reason for a consultation.
+// A planning charge is not a treatment course. Price only the billed stage.
+type EstimateScope = { standard: string; standardNote?: string; medical: {item: string; cny?: unknown}[] }
+const limitedAssessment = /仅(?:作|做|含|限)?(?:门诊|初诊|评估|检查|会诊)|只(?:做|含|评估).{0,12}(?:评估|检查|会诊)|(?:assessment|evaluation|review|consultation|workup) only|only (?:an? )?(?:assessment|evaluation|consultation)|(?:apenas|somente) (?:a )?(?:avaliação|consulta|exames)|(?:avaliação|consulta) apenas|(?:penilaian|pemeriksaan|konsultasi|evaluasi) (?:sahaja|saja)|hanya (?:untuk )?(?:penilaian|pemeriksaan|konsultasi|evaluasi)/i
+const planningLine = /放疗定位|放疗计划|定位与计划|计划设计|放疗模拟|(?:radiotherapy|radiation|treatment) planning|plane(?:ja|a)mento (?:da |de )?radioterapia|perancangan radioterapi|perencanaan radioterapi/i
+const planningNote = /仅评估与计划|planning only|apenas avaliação e plane(?:ja|a)mento|penilaian dan perancangan sahaja|hanya evaluasi dan perencanaan/i
+const delivered = /切除术?|植体植入|种植体及基台|基台与固定修复|手术与麻醉|手术费|减压术|椎间孔镜.*减压|固定修复体|放疗照射|照射治疗|照射治疗费|放疗全疗程|IMRT全?疗程|回输|细胞制备|置换术|术后住院|(?:放疗|照射|治疗)疗程|surgical resection|chemotherapy cycles|lobectomy|surgery fee|implant placement|radiotherapy course|tumor removal|surgical fee|taxa cirúrgica|ressecção|ciclos de quimioterapia|cirurgia e anestesia|biaya operasi|caj pembedahan|pemasangan implan|lobektomi|mastektomi|radical mastectomy|(?:segment |surgical )resection|bayaran pembedahan|pembedahan dan|asumsi operasi/i
+const assessmentLine = /^(?:术前|preoperative)|咨询费|评估费|方案评估|适配评估|consultation fee|surgical assessment|avaliação pré|penilaian pra|evaluasi pra/i
+export function budgetScope(b: EstimateScope): 'planning'|'consultation'|'treatment' {
+  const note = b.standardNote ?? ''
+  const charged = b.medical.filter(row => row.cny && !assessmentLine.test(row.item))
+  if (charged.some(row => delivered.test(row.item))) return 'treatment'
+  const assessment = evaluationOnly(b.standard) || limitedAssessment.test(note) ||
+    (workup.test(b.standard) && /不含手术|不含治疗|excludes surgery|without treatment|sem cirurgia|tidak termasuk (?:operasi|pembedahan)/i.test(note))
+  if (planningNote.test(note) || (assessment && charged.some(r => planningLine.test(r.item)))) return 'planning'
+  return assessment ? 'consultation' : 'treatment'
+}
+export function consultationBudget(b: EstimateScope) {
+  return budgetScope(b) === 'consultation'
 }
 
 const alternatives = [

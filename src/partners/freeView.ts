@@ -1,3 +1,4 @@
+import { cleanReportCopy } from '../report/reportCopy.js'
 import {lockedPortrait} from './preview.js'
 import type { PartnerMatch } from './match.js'
 import { dentalDirectory } from '../report/pricing/departmentProfiles.js'
@@ -73,9 +74,11 @@ export function freeView(
   visits: Awaited<ReturnType<typeof archivedVisitReferences>> = [],
 ) {
   if (!raw || typeof raw !== 'object') return raw
-  const result = structuredClone(raw) as Record<string, any>
+  // Resolve exact legacy translations before cleaning individual words.
+  const archived = structuredClone(raw) as GeneratedReport
+  normalizeSavedReport(archived, locale, visits)
+  const result = cleanReportCopy(archived, locale) as Record<string, any>
   const [specialist, upgrade, confirm] = locked[locale] ?? locked.en
-  normalizeSavedReport(result as GeneratedReport, locale, visits)
   const data = result.aning
   if(data?.budget?.scoreBasis?.version===4){delete data.budget.scoreBasis.audit;delete data.budget.scoreBasis.spans}
   const refs: Ref[] = data?.pricing?.references ?? []
@@ -149,7 +152,14 @@ export function freeView(
       )
         return upgrade
       if (/^https?:\/\//.test(value)) return value
-      return value.replace(mask, specialist)
+      // A romanized name may span two unrelated words (e.g. "ahli yang").
+      // Keep masking standalone names, including those next to Chinese text.
+      return value.replace(mask, (match, offset) => {
+        const insideWords = /^[a-z]+(?: +[a-z]+)+$/i.test(match)
+          && /[a-z]/i.test(value[offset - 1] ?? '')
+          && /[a-z]/i.test(value[offset + match.length] ?? '')
+        return insideWords ? match : specialist
+      })
     }),
   )
 }

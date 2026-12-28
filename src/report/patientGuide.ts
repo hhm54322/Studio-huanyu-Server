@@ -15,9 +15,10 @@ export const schedule = z.object({
     series: z.boolean(), staged: z.boolean(), study: z.boolean(), healing:z.boolean().optional(),
   }).optional(),
   reviewOnly: z.boolean().optional(),
+  planningOnly: z.boolean().optional(),
   dailyLiving: z.boolean().optional(),
 })
-export const proposedSchedule = schedule.omit({reference:true, dailyLiving:true, reviewOnly:true}).extend({trips:schedule.shape.trips.min(1)})
+export const proposedSchedule = schedule.omit({reference:true, dailyLiving:true, reviewOnly:true, planningOnly:true}).extend({trips:schedule.shape.trips.min(1)})
 export type Schedule = z.infer<typeof schedule>
 export function stayRange(s: Schedule) {
   return s.trips.reduce<[number, number]>(([a, b], [x, y]) => [a + x, b + y], [0, 0])

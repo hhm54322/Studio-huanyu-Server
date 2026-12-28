@@ -1,3 +1,4 @@
+import { consultationTopic } from '../consultationTopics.js'
 import { evaluationOnly } from '../comparisonScope.js'
 import { isConsultationDepartment, isVisitListing } from './internationalVisits.js'
 import { serviceMethods, eligible } from './departmentFees.js'
@@ -194,6 +195,9 @@ export function attachEvidence(report: Report, raw: Evidence, locale: string, re
       ),
     }))
     .filter((r) => r.items.length)
+  // The final evidence filter must use the same intake identity as lookup and scoring.
+  // Keep the original request for procedure selection and negation checks above.
+  const intake = [disease || b.disease, evaluationOnly(b.standard) ? consultationTopic(request) : request].join(' ')
   const e: Evidence = {
     ...raw,
     records,
@@ -202,7 +206,6 @@ export function attachEvidence(report: Report, raw: Evidence, locale: string, re
       // Use the intake category for travel references. A localized diagnosis
       // can express uncertainty without repeating the original disease label.
       if (isScheduleExample(r.id)) return matchesReference(r.id, disease || b.disease || '')
-      const intake = [disease || b.disease, request].join(' ')
       if (isVisitListing(r.id) || isConsultationDepartment(r.id) || r.id === 'lungMdtCN')
         return evaluationOnly(b.standard) && matchesReference(r.id, intake)
       if (

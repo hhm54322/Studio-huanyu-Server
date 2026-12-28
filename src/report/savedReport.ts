@@ -2,8 +2,8 @@ import type { GeneratedReport } from './types.js'
 import type { Evidence } from './pricing/catalog.js'
 import { approvedReference } from './pricing/references.js'
 import { total } from './aningBudget.js'
-import { contradictoryRoute, consultationBudget } from './comparisonScope.js'
-import { excludesPricedItem, lowerArchOnly } from './serviceScope.js'
+import { contradictoryRoute, budgetScope, evaluationOnly } from './comparisonScope.js'
+import { excludesPricedItem, lowerArchOnly, excludesIntervention, interventionCharge } from './serviceScope.js'
 import { reportTerms } from './reportTerms.js'
 import { archiveTerm } from './archiveTerms.js'
 
@@ -37,11 +37,14 @@ export function needsVisitReferences(raw: unknown) {
 function planVisit(a: Data, extra: Sources, unit: string, caption: string) {
   const b = a.budget
   if (triage(b)) return
-  const review = consultationBudget(b)
+  const scope = budgetScope(b)
+  const review = scope === 'consultation'
   const refs = a.pricing?.references ?? []
   const visit = refs.find(r => isArrival(r) && applicable(r)) ?? extra.find(r => r.id === 'consultationArrival' && applicable(r))
   const stay = [...refs, ...extra].find(r => r.id === 'consultationStay' && applicable(r))
   const schedule = b.schedule ??= { trips: [], arrival: null, treatmentDays: null, continuous: false }
+  if (scope === 'planning') schedule.planningOnly = true
+  else delete schedule.planningOnly
   if (review) {
     schedule.reviewOnly = true
     delete b.imrtSessions
@@ -76,13 +79,26 @@ function planVisit(a: Data, extra: Sources, unit: string, caption: string) {
   }
 }
 
-function reconcileCharges(a: Data, excluded: string, inconsistent: string) {
+const assessmentLabels: Record<string,string> = {
+  zh:'仅评估', en:'Assessment only', pt:'Apenas avaliação', id:'Hanya evaluasi', ms:'Penilaian sahaja',
+}
+const separateScenarios: Record<string,string> = {
+  zh:'以下分别列出不同方案的费用，不能相加。若只做评估，请仅参考评估项目的费用，是否治疗需由医生确认。',
+  en:'These are separate estimates. Do not add them together. For assessment alone, use only the assessment items. Your doctor will confirm whether treatment is appropriate.',
+  pt:'Os valores das opções são independentes. Não os some. Se fizer apenas a avaliação, considere só os itens de avaliação. O médico confirmará se o tratamento é indicado.',
+  id:'Biaya setiap pilihan dihitung terpisah. Jangan menjumlahkannya. Untuk evaluasi saja, lihat hanya biaya evaluasi. Dokter akan memastikan apakah pengobatan diperlukan.',
+  ms:'Anggaran setiap pilihan berasingan. Jangan jumlahkannya. Untuk penilaian sahaja, rujuk caj penilaian sahaja. Doktor akan mengesahkan sama ada rawatan sesuai.',
+}
+
+function reconcileCharges(a: Data, excluded: string, inconsistent: string, locale: string) {
   const {budget: b, world: w} = a
   const original = b.standard
-  const assessment = /仅评估不含治疗|(?:仅含|仅限|只含|只做).{0,18}(?:评估|检查|会诊)|不含手术|assessment only|consultation only/i.test(b.standardNote)
-  const secondary = /术中|术后|住院|重症监护|植体植入|固定修复体|牙冠|inpatient|postoperative|intensive care/i
+  const restricted = excludesIntervention(b.standardNote)
+  const assessment = restricted || /仅评估不含治疗|(?:仅含|仅限|只含|只做).{0,18}(?:评估|检查|会诊)|不含手术|assessment only|consultation only/i.test(b.standardNote)
+  const secondary = /术中|术后|住院|重症监护|植体植入|固定修复体|牙冠|inpatient|postoperative|intensive care|perioperative|intraoperative|early outpatient follow-up|复查与随访评估/i
   const workupOnly = !/治疗情景含/.test(b.standardNote) && /仅评估不含治疗|仅含评估与筛查|仅含.{0,8}评估与检查|assessment only/i.test(b.standardNote)
   const outsideScope = (row: Details['medical'][number]) => excludesPricedItem(b.standardNote, [row]) ||
+    (restricted && !!row.cny && interventionCharge(row.item)) ||
     (workupOnly && /回输|细胞产品|制备|清除化疗|输注后|植骨|植体植入|固定修复体|早期复查与疗效评估|桥接或控制病情治疗|并发症监测与支持治疗|复查与随访评估|药品覆盖范围核对/.test(row.item))
   const conflict = b.medical.some(outsideScope)
   if (conflict) {
@@ -117,11 +133,46 @@ function reconcileCharges(a: Data, excluded: string, inconsistent: string) {
     b.patientReminders = b.patientReminders?.filter(t => !wrong.test(t))
     b.uncertainty = b.uncertainty.replace(/\/?上颌窦相关处理/g, '')
   }
-  const review = consultationBudget(b)
-  const planningOnly = /仅评估与计划|planning only/i.test(b.standardNote) && /不含治疗实施|excludes treatment/i.test(b.standardNote)
+  const scope = budgetScope(b)
+  const review = scope === 'consultation'
+  const planningOnly = scope === 'planning'
+  // Mark an assessment of an operation as such on every priced row. It has
+  // no comparable foreign procedure price, even if the procedure names match.
+  const limited = review && !evaluationOnly(b.standard)
+  const suffix = assessmentLabels[locale]
+  const assessmentTitle = (s: string) => !s || /评估|复核|assessment|avaliação|penilaian|evaluasi/i.test(s) ? s : s + ' · ' + suffix
+  const oldAlternative = b.alternative
+  if (limited) {
+    b.standard = assessmentTitle(b.standard)
+    if (b.alternativeNote && budgetScope({standard:b.alternative, standardNote:b.alternativeNote, medical:[]}) === 'consultation')
+      b.alternative = assessmentTitle(b.alternative)
+  }
+  if (planningOnly || limited || (conflict && review)) {
+    b.planComparison = b.standardNote
+  } else if (scope === 'treatment' && b.planComparison &&
+    /(?:本报告|本次|本方案).{0,55}不含治疗|this (?:report|estimate) excludes treatment|este relatório não inclui tratamento|laporan ini tidak (?:termasuk|mencakup|merangkumi) (?:rawatan|pengobatan)/i.test(b.planComparison)) {
+    // If there is one assessment and one intervention, show both possible
+    // budgets explicitly. Never derive a partial amount from a bundled quote.
+    const estimate = total(b.medical)
+    const assessmentRows = b.medical.filter(row => /评估|第二诊疗意见|assessment|second opinion|avaliação|penilaian|evaluasi/i.test(row.item))
+    const exam = assessmentRows[0]?.cny
+    const money = (values: Range) => 'CNY ' + [...new Set(values.map(n => n.toLocaleString('en-US')))].join('–')
+    b.planComparison = separateScenarios[locale]
+    if (estimate && exam && assessmentRows.length === 1 && b.medical.length === 2 &&
+        b.medical.some(row => !assessmentRows.includes(row) && /疗程|course of treatment|ciclo de tratamento|kursus rawatan|rangkaian pengobatan/i.test(row.item))) {
+      const assessmentFee = money(exam), combined = money(estimate)
+      b.planComparison = ({
+        zh: `仅做评估预计 ${assessmentFee}。若医生确认适合常规方案，评估和疗程合计预计 ${combined}，已包含评估费。备选方案单独估算。`,
+        en: `Assessment alone is estimated at ${assessmentFee}. If your doctor confirms that the standard option is suitable, the course including assessment is estimated at ${combined}. The alternative is priced separately.`,
+        pt: `A avaliação isolada está estimada em ${assessmentFee}. Se o médico confirmar a opção padrão, o tratamento com a avaliação incluída está estimado em ${combined}. A alternativa é orçada separadamente.`,
+        id: `Estimasi biaya evaluasi saja adalah ${assessmentFee}. Jika dokter menyatakan pilihan standar sesuai, estimasi total pengobatan termasuk evaluasi adalah ${combined}. Pilihan lain dihitung terpisah.`,
+        ms: `Anggaran kos penilaian sahaja ialah ${assessmentFee}. Jika doktor mengesahkan pilihan standard sesuai, anggaran jumlah rawatan termasuk penilaian ialah ${combined}. Pilihan lain dianggarkan secara berasingan.`,
+      } as Record<string,string>)[locale]
+    }
+  }
   // A changed domestic scope cannot validate old international treatment
   // prices, even when the same short label appears in another country.
-  const rescope = (conflict && review) || planningOnly
+  const rescope = (conflict && review) || planningOnly || limited
   if (rescope) {
     w.interpretation = []
     w.waitSummary = ''
@@ -129,7 +180,7 @@ function reconcileCharges(a: Data, excluded: string, inconsistent: string) {
   const key = (s: string) => s.normalize('NFKC').replace(/\s+/g, '').replace(/^调强放疗\(IMRT\)$/i, 'IMRT').toLowerCase()
   for (const [i, r] of w.routes.entries()) {
     const domestic = i < 2 && /^(?:中国|china|tiongkok|cina|🇨🇳)/i.test(r.country)
-    const same = domestic && !!r.method && key(r.method) === key(i ? b.alternative : original)
+    const same = domestic && !!r.method && key(r.method) === key(i ? oldAlternative : original)
     if ((domestic && !same) || contradictoryRoute(r.method, r.tech)) {
       r.tech = r.wait = r.outcome = r.experience = inconsistent
       // A bundled alternative has no independent breakdown to support it.
@@ -171,7 +222,7 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
   const [unit, excluded, inconsistent, caption] = copy[locale as keyof typeof copy]
   const b = a.budget
   if ('score' in b) report.score = b.score
-  reconcileCharges(a, excluded, inconsistent)
+  reconcileCharges(a, excluded, inconsistent, locale)
   a.team.hospitals = a.team.hospitals.filter((h,i,all) =>
     all.findIndex(row => row.name.trim() === h.name.trim() && row.city === h.city) === i)
   for (const h of a.team.hospitals) {

@@ -1,3 +1,4 @@
+import { consultationTopic } from './consultationTopics.js'
 import { chinaDay, isConsultationDepartment, isVisitListing } from './pricing/internationalVisits.js'
 import { evaluationOnly } from './comparisonScope.js'
 import { gradeResources } from './resourceGrade.js'
@@ -40,10 +41,11 @@ export function readiness(
   // A translated draft, incidental diagnosis or alternative must not select
   // another department. The intake classifier supplies the canonical label.
   const complaint = [input.basicInfo.chiefComplaint, input.basicInfo.careNeedOther].join(' ').trim()
-  const intent = [consultation ? category.label : context.disease, complaint].join(' ')
+  const subject = consultation ? consultationTopic(complaint) : complaint
+  const intent = [consultation ? category.label : context.disease, subject].join(' ')
   // A named condition under Other needs its own source. A general
   // medicine profile can support triage only when that is what was requested.
-  const topic = specialty === 'other' && complaint ? complaint : category?.label
+  const topic = specialty === 'other' && complaint ? subject : category?.label
   const plan = intent + ' ' + standard
   const fresh = (item: { checkedAt: string; digest: string }) => {
     const elapsed = now - Date.parse(item.checkedAt)
