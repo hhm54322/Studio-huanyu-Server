@@ -65,13 +65,14 @@
             ><label
               >入口<select name="src">
                 <option value="">全部入口</option>
-                <option value="direct">广告直链</option>
+                <option value="direct">WhatsApp 直链</option>
                 <option value="landing">种植牙落地页</option>
                 <option value="site">其他站内页面</option>
               </select></label
             ><label>接待号码<select name="phone"></select></label>
-            <label>广告来源<input name="utm_source" /></label><label>媒介<input name="utm_medium" /></label
-            ><label>广告活动<input name="utm_campaign" /></label><button>查询</button>
+            <label>来源平台<input name="utm_source" placeholder="如 facebook" /></label>
+            <label>投放媒介<input name="utm_medium" placeholder="如 cpc" /></label>
+            <label>广告活动<input name="utm_campaign" placeholder="活动原名" /></label><button>查询</button>
           </form>
           <div id="metrics"></div>
           <h2>按号码汇总</h2>
@@ -79,6 +80,7 @@
           <h2>来源与按钮</h2>
           <div class="card" id="groups"></div>
           <h2>点击明细</h2>
+          <p>来源仅在后台记录。可按接待号码和点击时间核对，无法据此确认客户是否发送了消息。</p>
           <div id="details" class="card"></div>
         </section>
         <section id="alerts" hidden>
@@ -118,11 +120,11 @@
           ><label>权重<input name="weight" type="number" required min="1" max="1000" /></label>
         </div>
         <label
-          >预填消息<textarea
+          >预填消息（客户可见）<textarea
             name="message"
             rows="3"
             maxlength="800"
-            placeholder="留空使用页面默认文案，请勿填写患者信息"
+            placeholder="留空使用页面默认文案，请勿填写来源或患者信息"
           ></textarea>
         </label>
         <label>备注<input name="note" maxlength="500" /></label

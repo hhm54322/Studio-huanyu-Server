@@ -14,9 +14,6 @@ const names = {
   paused: '暂停',
   backup: '备用',
   restricted: '平台限制',
-  site: '站内',
-  landing: '种植牙落地页',
-  direct: '直链',
   new: '新分配',
   return: '回访复用',
   failed: '跳转失败',
@@ -82,7 +79,11 @@ function table(id, head, rows) {
   const body = t.createTBody()
   for (const values of rows) {
     const r = body.insertRow()
-    for (const value of values) r.insertCell().append(value ?? '—')
+    values.forEach((value, index) => {
+      const cell = r.insertCell()
+      cell.dataset.label = head[index]
+      cell.append(value ?? '—')
+    })
   }
   target.append(t)
   if (!rows.length) target.append(el('p', '暂无记录'))
@@ -273,42 +274,63 @@ function pager(id, offset, size, fn) {
   if (row.children.length) $(id).append(row)
 }
 form('#filters', () => stats())
+function sourceCell(row) {
+  const box = el('div')
+  box.className = 'source'
+  const { origin, channel, place } = row.description
+  const heading = el('strong', channel)
+  heading.prepend(el('span', origin))
+  box.append(heading)
+  if (place) box.append(el('div', place))
+  if (row.utm_campaign) box.append(el('div', '广告活动 · ' + row.utm_campaign))
+  const details = el('details')
+  const fields = ['src', 'page', 'entry', 'utm_source', 'utm_medium', 'utm_campaign']
+  const raw = fields.filter((k) => row[k]).map((k) => k + '=' + row[k])
+  details.append(el('summary', '查看原始参数'), el('code', row.tracking || raw.join(' | ')))
+  box.append(details)
+  return box
+}
+function lineCell(row) {
+  if (!row.phone) return '未分配'
+  const line = el('div', row.name)
+  line.append(el('small', '+' + row.phone))
+  return line
+}
 async function stats(offset = 0) {
   if (!offset) params = new URLSearchParams(new FormData($('#filters'))).toString()
   const r = await request('api/stats?' + params + '&offset=' + offset)
   $('#export').href = base + 'api/export?' + params
   const labels = ['有效点击', '新分配', '回访复用', '独立访客', '跳转失败', '实际询盘']
+  const hints = [
+    '成功分配号码的点击，3 秒内连点只算一次',
+    '首次分配或原绑定失效后重新分配',
+    '再次点击，沿用原客服号码',
+    '有效点击按浏览器标识去重',
+    '没有可用号码，无法跳转',
+    '尚未接入消息统计，请查看 WhatsApp 收件箱',
+  ]
   const values = (v) => [v.clicks, v.fresh, v.reused, v.visitors, v.failed, v.inquiries]
   $('#metrics').replaceChildren(
     ...values(r.summary).map((value, i) => {
       const a = el('article', labels[i])
-      a.append(el('strong', value))
+      a.append(el('strong', value), el('small', hints[i]))
       return a
     }),
   )
-  const source = ['入口', '页面', '按钮', '广告来源', '媒介', '活动']
-  const cols = (v) => [
-    names[v.src],
-    v.page,
-    v.entry,
-    v.utm_source || '—',
-    v.utm_medium || '—',
-    v.utm_campaign || '—',
-  ]
   table(
     '#totals',
-    ['名称', '号码', '分配次数', ...labels],
-    r.totals.map((v) => [v.name, v.phone, v.fresh + v.reused, ...values(v)]),
+    ['接待号码', '分配次数', ...labels],
+    r.totals.map((v) => [lineCell(v), v.fresh + v.reused, ...values(v)]),
   )
   table(
     '#groups',
-    ['名称', '号码', ...source, ...labels],
-    r.groups.map((v) => [v.name, v.phone, ...cols(v), ...values(v)]),
+    ['来源与按钮', '接待号码', ...labels],
+    r.groups.map((v) => [sourceCell(v), lineCell(v), ...values(v)]),
   )
   table(
     '#details',
-    ['时间', '名称', '号码', '结果', ...source],
-    r.details.map((v) => [v.time, v.name, v.phone, names[v.kind], ...cols(v)]),
+    ['来源与按钮', '时间（北京时间）', '接待号码', '结果'],
+    r.details.map((v) => [sourceCell(v), v.time, lineCell(v), names[v.kind]]),
   )
   pager('#details', offset, r.details.length, stats)
 }

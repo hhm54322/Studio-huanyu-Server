@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID, randomBytes } from 'node:crypto'
 import pg from 'pg'
+import { implant } from './routing.js'
+
 test('isolated WhatsApp workflow', async (t) => {
   const url = process.env.WA_TEST_DATABASE_URL
   if (!url || !['localhost', '127.0.0.1'].includes(new URL(url).hostname))
@@ -33,6 +35,7 @@ test('isolated WhatsApp workflow', async (t) => {
   const post = (path: string, payload: object) =>
     app.inject({ method: 'POST', url: prefix + path, headers: auth, payload })
   assert.equal((await get('stats')).statusCode, 401)
+  assert.equal((await get('export')).statusCode, 401)
   assert.equal(
     (await app.inject({ method: 'POST', url: prefix + 'login', payload: { login: 'qa', password } }))
       .statusCode,
@@ -103,7 +106,9 @@ test('isolated WhatsApp workflow', async (t) => {
   assert.match(String(first.headers['cache-control']), /no-store/)
   const dest = new URL(first.headers.location!)
   assert.equal(dest.pathname, '/' + a.phone)
-  assert.match(dest.searchParams.get('text')!, /3,680.*\nSource: HY1.*channel=meta/)
+  assert.equal(first.headers['referrer-policy'], 'no-referrer')
+  assert.equal(dest.origin, 'https://wa.me')
+  assert.deepEqual([...dest.searchParams], [['text', implant]])
   assert(!dest.href.includes('secret'))
   const id = 'hy_wa=' + first.cookies[0].value
   const seeded = await app.inject({ url: link, headers: { cookie: 'hy_wa_seed=' + first.cookies[0].value } })
@@ -151,6 +156,8 @@ test('isolated WhatsApp workflow', async (t) => {
   assert.equal(stats.summary.clicks, 1)
   assert.equal(stats.summary.inquiries, '未接入')
   assert.equal(stats.details[0].entry, 'hero')
+  assert.match(stats.details[0].tracking, /^HY1 .*channel=meta.*utm_source=meta$/)
+  assert.equal(stats.groups[0].description.summary, stats.details[0].description.summary)
   const csv = (await get('export?src=landing&utm_source=meta')).body
   assert(csv.includes('未接入') && !csv.includes('secret'))
   assert.equal((await get('stats?period=yesterday')).json().summary.clicks, 0)
@@ -190,6 +197,55 @@ test('isolated WhatsApp workflow', async (t) => {
   assert.equal(renamed.totals.length, 1)
   assert.equal(renamed.totals[0].clicks, 2)
   assert.equal(renamed.totals[0].name, 'Renamed')
+  const campaign = '1218-my-dental-landing'
+  const tags = '?src=landing&page=patient-dental-implant-landing&entry=implant-landing-booking' +
+    '&landing=/dental-implant&contact_path=/dental-implant&channel=paid&utm_source=facebook&utm_medium=cpc&utm_campaign=' + campaign
+  const expected = '【独立站】Facebook 付费广告\n种植牙落地页（英文） → 右上角咨询按钮\n广告活动 · ' + campaign
+  const urlForAd = new URL((await go('', tags + '&lang=en')).headers.location!)
+  assert.deepEqual([...urlForAd.searchParams], [['text', implant]])
+  assert.equal(urlForAd.hash, '')
+  const adFilter = '?utm_campaign=' + campaign
+  const click = (await get('stats' + adFilter)).json()
+  assert.equal(click.details[0].description.summary, expected)
+  assert.equal(click.groups[0].description.summary, expected)
+  assert.equal(click.details[0].tracking,
+    'HY1 | lang=en | topic=dental | page=patient-dental-implant-landing | entry=implant-landing-booking | channel=paid | landing=/dental-implant | contact_path=/dental-implant | utm_source=facebook | utm_medium=cpc | utm_campaign=' + campaign)
+  const adCsv = (await get('export' + adFilter)).body
+  assert(adCsv.includes(expected.replaceAll('\n', ' · ')) && adCsv.includes(click.details[0].tracking))
+  // Older rows do not identify a language. Do not invent it or split their group.
+  await pool.query('update wa_event set source_context=null where utm_campaign=$1', [campaign])
+  await go('', tags + '&lang=zh')
+  const mixed = (await get('stats' + adFilter)).json()
+  assert.equal(mixed.groups.length, 1)
+  assert.equal(mixed.groups[0].clicks, 2)
+  assert.equal(mixed.groups[0].description.summary, expected.replace('（英文）', ''))
+  assert.equal(mixed.details[1].tracking, '')
+  assert.match(mixed.details[0].description.place, /中文/)
+  for (const [lang, greeting] of Object.entries({
+    en: 'Hello, I would like more information about your services.',
+    zh: '您好，我想了解更多服务信息。',
+    ms: 'Hai, saya ingin mengetahui lebih lanjut tentang perkhidmatan anda.',
+    id: 'Halo, saya ingin mengetahui lebih lanjut tentang layanan Anda.',
+    pt: 'Olá, gostaria de saber mais sobre os seus serviços.',
+  })) {
+    const params = '&lang=' + lang + '&utm_source=google&utm_medium=organic&utm_campaign=private-tag'
+    const site = await go('', '?src=site&page=patient-home&entry=m08-direct' + params)
+    const direct = await go('', '?src=direct' + params)
+    for (const response of [site, direct]) {
+      assert.equal(response.statusCode, 302)
+      assert.deepEqual([...new URL(response.headers.location!).searchParams], [['text', greeting]])
+    }
+  }
+  const operators = (await get('stats?utm_campaign=private-tag')).json()
+  assert.equal(operators.details.length, 10)
+  assert(operators.details.every((r: any) => r.description.summary.includes('Google 自然搜索')))
+  cfg.numbers.find((n: any) => n.id === b.id).message = 'My custom greeting'
+  await save()
+  const custom = await go('', '?src=site&page=patient-home&entry=floating&lang=en')
+  assert.deepEqual([...new URL(custom.headers.location!).searchParams], [['text', 'My custom greeting']])
+  const repeated = await go('hy_wa=' + custom.cookies[0].value, tags)
+  assert.equal(repeated.headers.location, custom.headers.location)
+  assert.equal((await get('stats?entry=floating')).json().details[0].description.place, '首页（英文） → 悬浮咨询按钮')
   await pool.query(
     "update wa_event set at=(date_trunc('day',now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai') - interval '12 hours' where id=(select min(id) from wa_event)",
   )
@@ -207,6 +263,8 @@ test('isolated WhatsApp workflow', async (t) => {
     assert.equal(exported.length - 2 - r.totals.length - r.groups.length, r.summary.clicks + r.summary.failed)
   }
   await post('api/logout', {})
+  assert.equal((await get('stats')).statusCode, 401)
+  assert.equal((await get('export')).statusCode, 401)
   assert.equal((await post('api/save', { settings: cfg, revision: 1 })).statusCode, 401)
   assert.equal((await get('state')).statusCode, 401)
 })

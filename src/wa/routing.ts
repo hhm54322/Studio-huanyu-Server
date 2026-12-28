@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { PoolClient } from 'pg'
 import { randomUUID } from 'node:crypto'
+import { publicPath } from './source.js'
 
 const number = z
   .object({
@@ -87,37 +88,27 @@ export function attribution(q: Record<string, unknown>) {
   const src = q.src === 'landing' ? 'landing' : q.src === 'site' ? 'site' : 'direct'
   const page = src === 'direct' ? 'direct' : token('page', 'site')
   const entry = src === 'direct' ? 'direct' : token('entry', 'unknown')
-  const lang = token('lang', 'en')
+  const lang = token('lang', '').toLowerCase()
   const utm = ['utm_source', 'utm_medium', 'utm_campaign'].map((k) =>
     typeof q[k] === 'string' && /^[\p{L}\p{N}_. -]{1,80}$/u.test(q[k]) ? q[k] : '',
   )
-  const channel = token('channel', 'unknown')
-  const paths = ['landing', 'contact_path'].flatMap((key) => {
-    const path = q[key]
-    return typeof path === 'string' && /^\/[a-z0-9/-]{0,128}$/.test(path) ? [key + '=' + path] : []
-  })
-  const source = [
-    'HY1',
-    'lang=' + lang,
-    ...(src === 'landing' ? ['topic=dental'] : []),
-    'page=' + page,
-    'entry=' + entry,
-    'channel=' + (src === 'landing' && channel === 'unknown' ? 'meta' : channel),
-    ...paths,
-    ...utm
-      .map((x, i) => (x ? ['utm_source', 'utm_medium', 'utm_campaign'][i] + '=' + x : ''))
-      .filter(Boolean),
-  ].join(' | ')
-  return { src, page, entry, utm, source, lang }
+  const source_context = {
+    lang,
+    channel: token('channel', 'unknown').toLowerCase(),
+    landing: publicPath(q.landing),
+    contact_path: publicPath(q.contact_path),
+  }
+  return { src, page, entry, source_context, utm_source: utm[0], utm_medium: utm[1], utm_campaign: utm[2] }
 }
-function destination(n: Line, a: ReturnType<typeof attribution>) {
-  const text =
-    n.message ||
-    (a.src === 'landing' ? implant : Object.hasOwn(generic, a.lang) ? generic[a.lang] : generic.en)
-  return 'https://wa.me/' + n.phone + '?' + new URLSearchParams({ text: text + '\nSource: ' + a.source })
+// Everything in wa.me's text field is visible to the customer. Keep click
+// metadata out of this function, including on rapid repeat navigations.
+function destination(n: Line, greeting: string) {
+  return 'https://wa.me/' + n.phone + '?' + new URLSearchParams({ text: n.message || greeting })
 }
 export async function allocate(db: PoolClient, visitor: string, q: Record<string, unknown>) {
   const a = attribution(q)
+  const { lang } = a.source_context
+  const greeting = a.src === 'landing' ? implant : Object.hasOwn(generic, lang) ? generic[lang] : generic.en
   // Serialize rule changes, binding checks and cursor advancement across processes.
   const {
     settings: s,
@@ -136,7 +127,7 @@ export async function allocate(db: PoolClient, visitor: string, q: Record<string
     )
   ).rows[0]
   let line = lines.length ? active(s).find((n) => n.id === prior?.line && n.phone === prior.phone) : undefined
-  if (line && prior.rapid) return destination(line, a)
+  if (line && prior.rapid) return destination(line, greeting)
   if (line && prior.expires && new Date(prior.expires).getTime() <= Date.now()) line = undefined
   let kind = line ? 'return' : 'failed'
   if (!line && lines.length) {
@@ -171,8 +162,10 @@ export async function allocate(db: PoolClient, visitor: string, q: Record<string
       [visitor],
     )
   await db.query(
-    `insert into wa_event(visitor,kind,line,name,phone,src,page,entry,utm_source,utm_medium,utm_campaign) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-    [visitor, kind, line?.id, line?.name, line?.phone, a.src, a.page, a.entry, ...a.utm],
+    `insert into wa_event(visitor,kind,line,name,phone,src,page,entry,utm_source,utm_medium,utm_campaign,source_context)
+     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [visitor, kind, line?.id, line?.name, line?.phone, a.src, a.page, a.entry,
+      a.utm_source, a.utm_medium, a.utm_campaign, a.source_context],
   )
-  return line ? destination(line, a) : undefined
+  return line ? destination(line, greeting) : undefined
 }

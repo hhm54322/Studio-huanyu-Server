@@ -1,6 +1,7 @@
 import { transport, unseal } from './smtp.js'
 import pg, { type PoolClient } from 'pg'
 import { initial, active, enabled, layout, promote, type Settings } from './routing.js'
+import { describeSource, trackingSource } from './source.js'
 import nodemailer from 'nodemailer'
 export const pool = new pg.Pool({
   connectionString: process.env.WA_DATABASE_URL,
@@ -29,6 +30,7 @@ export async function setup() {
  alter table wa_rules add column if not exists credits jsonb not null default '{}';
  create table if not exists wa_binding(visitor text primary key,line uuid,phone text,expires timestamptz,last_click timestamptz default clock_timestamp());
  create table if not exists wa_event(id bigserial primary key,at timestamptz default clock_timestamp(),visitor text,kind text,line uuid,name text,phone text,src text,page text,entry text,utm_source text,utm_medium text,utm_campaign text);
+ alter table wa_event add column if not exists source_context jsonb;
  create index if not exists wa_event_at on wa_event(at);
  create index if not exists wa_event_line on wa_event(line,at);
  create table if not exists wa_log(id bigserial primary key,at timestamptz default now(),actor text,action text,old jsonb,current jsonb);
@@ -147,7 +149,12 @@ export async function report(db: PoolClient, q: Record<string, string>, csv = fa
   const groups = (
     await db.query(
       'select phone,src,page,entry,utm_source,utm_medium,utm_campaign,(array_agg(name order by id desc))[1] as name,' +
-        counts +
+        // Keep existing totals and groups. A shared label is valid only if all
+        // clicks in the group supplied the same value, including legacy rows.
+        `jsonb_build_object(
+           'lang', case when count(distinct coalesce(source_context->>'lang',''))=1 then max(source_context->>'lang') end,
+           'channel', case when count(distinct coalesce(source_context->>'channel',''))=1 then max(source_context->>'channel') end
+         ) as source_context,` + counts +
         from +
         ' group by 1,2,3,4,5,6,7 order by clicks desc',
       params,
@@ -165,13 +172,18 @@ export async function report(db: PoolClient, q: Record<string, string>, csv = fa
   const offset = Math.max(0, Math.min(100000000, parseInt(q.offset) || 0))
   const details = (
     await db.query(
-      `select to_char(at at time zone 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS') as time,name,phone,src,page,entry,utm_source,utm_medium,utm_campaign,kind,'未接入' as inquiries` +
+      `select to_char(at at time zone 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS') as time,name,phone,src,page,entry,utm_source,utm_medium,utm_campaign,source_context,kind,'未接入' as inquiries` +
         from +
         ' order by at desc,id desc' +
         (csv ? '' : ' limit 50 offset ' + offset),
       params,
     )
   ).rows
+  for (const row of groups) row.description = describeSource(row)
+  for (const row of details) {
+    row.description = describeSource(row)
+    row.tracking = trackingSource(row)
+  }
   return { summary, groups, totals, details }
 }
 export function exportRows(data: Awaited<ReturnType<typeof report>>) {
@@ -201,7 +213,11 @@ export function exportRows(data: Awaited<ReturnType<typeof report>>) {
   ]
   const rows = [{ name: '总计', ...data.summary }, ...data.totals, ...data.groups, ...data.details]
   return (
-    '\uFEFF名称,号码,入口,页面,按钮,广告来源,媒介,活动,有效点击,新分配,回访复用,独立访客,失败,实际询盘,时间（北京时间）,结果\r\n' +
-    rows.map((r) => keys.map((k) => quote(r[k])).join(',')).join('\r\n')
+    '\uFEFF名称,号码,入口,页面,按钮,广告来源,媒介,活动,有效点击,新分配,回访复用,独立访客,失败,实际询盘,时间（北京时间）,结果,来源说明,原始追踪串\r\n' +
+    rows.map((r) => [
+      ...keys.map((k) => quote(r[k])),
+      quote(r.description?.summary.replaceAll('\n', ' · ')),
+      quote(r.tracking),
+    ].join(',')).join('\r\n')
   )
 }

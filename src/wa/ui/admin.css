@@ -182,10 +182,12 @@ form.card {
 }
 #metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px;
+  margin-bottom: 16px;
 }
 article {
+  margin: 0;
   padding: 16px;
   color: #52657b;
 }
@@ -284,4 +286,74 @@ em.restricted {
   .card {
     max-width: 100%;
   }
+}
+#stats small {
+  display: block;
+  color: #546981;
+  font-size: 12px;
+  margin-top: 4px;
+}
+.source {
+  min-width: 260px;
+  max-width: 450px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: #465971;
+}
+.source strong {
+  display: block;
+  color: #142c46;
+  font-size: 15px;
+  margin-bottom: 4px;
+}
+.source span {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #eaf3ff;
+  color: #154e97;
+  font-size: 12px;
+}
+.source summary {
+  width: fit-content;
+  margin-top: 4px;
+  color: #1256ad;
+  font-size: 12px;
+}
+.source code {
+  display: block;
+  background: #f4f7fb;
+  padding: 8px;
+  margin-top: 4px;
+}
+@media (max-width: 1100px) {
+  #metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #stats th, #stats td { padding: 12px 8px; }
+}
+@media (max-width: 940px) {
+  #stats table, #stats tbody { display: block; white-space: normal; }
+  #stats thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  #stats tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px 8px;
+    padding: 14px;
+  }
+  #stats tr + tr { border-top: 1px solid #dde5ee; }
+  #stats td { padding: 0; border: 0; overflow-wrap: anywhere; }
+  #stats td::before { display: block; content: attr(data-label); color: #546981; font-size: 12px; }
+  #groups td:nth-child(-n+2), #details td:first-child { grid-column: 1 / -1; }
+  #groups td:first-child::before, #details td:first-child::before { display: none; }
+  #totals td:first-child { grid-column: span 2; }
+  #details tr { grid-template-columns: 1.4fr 1.2fr 1fr; }
+  .source { min-width: 0; max-width: none; }
+}
+@media (max-width: 640px) {
+  #metrics, #filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #metrics article { padding: 12px; }
+  #filters select, #filters input { min-width: 0; width: 100%; }
+  #filters button, #details td:nth-child(2) { grid-column: 1 / -1; }
+  #details tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
