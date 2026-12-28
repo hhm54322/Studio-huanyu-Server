@@ -39,6 +39,18 @@ type Key = keyof typeof copy.shape
 const keys = Object.keys(copy.shape) as Key[]
 // Stable topic keys avoid asking the model to count repeated nested pairs.
 // Missing topics cannot shift the next answer into the wrong card.
+const comparisonKeys = ['compare', 'tradeoff', 'question'] as const
+const comparisonShape = Object.fromEntries(comparisonKeys.map((key) => [key, '…']))
+
+// Preserve the display order even if the model changes the order of JSON keys.
+// The original array contract remains valid. Never invent or truncate a line.
+export function readInterpretation(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  const rows = value as Record<string, unknown>
+  if (Object.keys(rows).length !== comparisonKeys.length) return value
+  return comparisonKeys.map((key) => rows[key])
+}
+
 const faqTopics = [
   'language',
   'estimate',
@@ -503,7 +515,7 @@ export async function writePatientGuide(
     captions: cardShape('captions'),
     timingLabels: cardShape('timingLabels'),
     serviceIntro: cardShape('serviceIntro'),
-    interpretation: Array(3).fill('…'),
+    interpretation: comparisonShape,
   }
   function checkDraft() {
     const invalid = new Set(
@@ -555,7 +567,7 @@ export async function writePatientGuide(
             timing &&
               'Separate the first appointment, time in China, active treatment and any waiting between stages. No confirmed dates. Use only timingEvidence. A study is not a personal schedule. courseTitle names the specific treatment or assessment period in at most 40 characters, never the stay. Preserve both timeEndpoints if provided. timingLabels are short answers under the existing headings, under 24 characters each. No numbers, durations or duplicated captions. State when the stay is decided, how the first visit is scheduled, and what determines the pace of care. No headings. captions: one short reason for each value (biggest expense, what sets stay, who confirms first visit and treatment rhythm). Under 48 characters each. Keep weekdays if specified. duration: explain which steps require a visit, no assumption about flights or number of trips. timeline has four steps: before departure, first visit, next decision and follow-up. Use stage names such as Before travel, At the clinic, After the visit, Back home for time. Use an action verb and object for title. No step numbers, dates, or identical time and title. Each description explains how that step informs the next decision. Never imply that tests are mandatory before a first visit.',
             needs('faq', 'serviceIntro', 'family', 'interpretation') &&
-              'Each FAQ has a question and a brief direct answer. In order address interpreters at the clinic, estimated inclusions, possible extras, hospital selection and partnerships, suitability of a technique, follow-up back home, and what sets the time in China. Never give numbers or time spans in FAQs. Distinguish base items from possible extras. Do not assume the home country. For family give practical suggestions during visits, day to day, then how caregivers can get rest. serviceIntro is an object with writtenOpinion, videoConsultation and multidisciplinaryReview. For each service give the specific reason to choose it in a short sentence under 80 characters. No prices or treatment summary. interpretation: compare real options in comparison in three lines, explain one tradeoff and one actionable question for the clinic. No rankings.',
+              'Each FAQ has a question and a brief direct answer. In order address interpreters at the clinic, estimated inclusions, possible extras, hospital selection and partnerships, suitability of a technique, follow-up back home, and what sets the time in China. Never give numbers or time spans in FAQs. Distinguish base items from possible extras. Do not assume the home country. For family give practical suggestions during visits, day to day, then how caregivers can get rest. serviceIntro is an object with writtenOpinion, videoConsultation and multidisciplinaryReview. For each service give the specific reason to choose it in a short sentence under 80 characters. No prices or treatment summary. interpretation is an object with three short strings. In compare, compare real options from comparison. In tradeoff, explain a relevant tradeoff. In question, ask one actionable question for the clinic. No rankings.',
             outputLanguage(input.locale),
           ]
             .filter(Boolean)
@@ -585,7 +597,7 @@ export async function writePatientGuide(
             needs('faq') &&
               'faq按指定的七个英文键，值必须是对象{"question":"患者问句？","answer":"直接简答"}，禁止省略问题或将对象写成一句话。依次回答语言不通时能怎样帮忙、估价能信到什么程度、检查结果变化为什么会多花钱、医院怎么选及合作关系、技术越贵是否越合适、回国后怎样接续复查、哪些步骤影响在华停留。先按病情筛选，优先合适的合作医院，否则找其他已核实机构。回答各用一两句，不重复，不写疗程数字。行程要说哪一步影响停留，何时再定返程，不猜跨境次数和停留长短。',
             needs('interpretation') &&
-              '仅对照comparison里的地点和方法，不猜金额、价格排名、疗效、排期、是否包含某项收费或汇率，像帮患者看懂表格一样说话，每句最多四十字，不能用内部词或口号。',
+              'interpretation是对象。compare写地点和收费范围，tradeoff写选择条件，question写问医生的问题。每个键对应一句话，不合并。仅对照comparison里的地点和方法，不猜金额、价格排名、疗效、排期、是否包含某项收费或汇率，像帮患者看懂表格一样说话，每句最多四十字，不能用内部词或口号。',
             needs('serviceIntro') && 'serviceIntro是对象，每个键一句短提示。',
             needs('family') && 'family直接对陪伴者说，最后一条要让家属自己得到休息。',
             round && '只返回上次缺失或结构不对的键，按requiredJSON填写，其他键全部省略。',
@@ -673,7 +685,8 @@ export async function writePatientGuide(
     if (!fields.length) return
     const { system, payload } = writingRequest(fields, round)
     const result = await chat({
-      purpose: safety ? undefined : 'patient-copy',
+      // Switch writers only for a final, isolated structural repair.
+      purpose: safety || round === 2 ? undefined : 'patient-copy',
       expertKnowledgeModules: [],
       temperature: 0.15,
       maxTokens: round ? Math.min(3600, 650 + 500 * fields.length) : 3200,
@@ -688,7 +701,7 @@ export async function writePatientGuide(
         { role: 'user', content: JSON.stringify(payload) },
       ],
     }).catch((error) => {
-      if (!round && error instanceof Error && /Incomplete medical response/.test(error.message))
+      if (round < 2 && error instanceof Error && /Incomplete medical response/.test(error.message))
         return null
       throw error
     })
@@ -702,6 +715,7 @@ export async function writePatientGuide(
     for (const key of fields) {
       let value = patch?.[key]
       if (key === 'faq') value = readFaq(value)
+      if (key === 'interpretation') value = readInterpretation(value)
       if (
         key === 'family' ||
         key === 'timingLabels' ||
@@ -733,8 +747,8 @@ export async function writePatientGuide(
   if (incomplete.length) {
     await writeGroup(incomplete, 1)
     const unresolved = missing()
-    if (input.locale !== 'zh' && unresolved.length === 1) {
-      // A missing scalar cannot be repaired by the semantic reviewer, which
+    if (unresolved.length === 1) {
+      // A missing field cannot be repaired by the semantic reviewer, which
       // only edits existing slots. Retry that slot once before full review.
       await writeGroup(unresolved, 2)
     }

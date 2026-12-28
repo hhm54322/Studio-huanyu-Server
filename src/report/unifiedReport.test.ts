@@ -28,6 +28,8 @@ test('one structured pipeline for every intake, including package prices, urgenc
   let invalid = false
   let worldCalls = 0
   let repairWorld = false
+  let missingGuideLines = 0
+  const guideRetries: number[] = []
   let interruptComparison=false
   const routeBatches:string[][]=[]
   t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
@@ -43,6 +45,15 @@ test('one structured pipeline for every intake, including package prices, urgenc
         opening:facts.facts.score==null?'先核实专科能否接诊。':'可行性评分为'+facts.facts.score+'分',priority:'先咨询',next:facts.facts.urgent ? '先在当地就诊' : '先确认手头材料能否用于付费专业版，核对费用并匹配医院。',uncertainty:'还需面诊',
         interpretation:repairWorld?['修正一','修正二','修正三']:['一','二','三'],timeline:repeat(4,()=>({...task,time:'预约'})),duration:'行程摘要',
         faq:[['语言不通怎么办？','预约时可说明翻译需求。'],['需要多少费用？','先分开看医疗费和生活预算。'],['还有额外收费吗？','问清哪些检查另算。'],['怎么选医院？','找能接诊的科室。'],['比较什么方案？','请医生判断是否适合。'],['如何复查？','与当地医生约好复诊。'],['何时出发？','先确认预约。']],family:[...rows(2),['自己','轮换休息']],serviceIntro:['先看材料','当面交流','联合讨论']}
+      if (missingGuideLines && facts.requiredJSON.interpretation) {
+        assert.deepEqual(Object.keys(facts.requiredJSON.interpretation), ['compare', 'tradeoff', 'question'])
+        guideRetries.push(facts.round)
+        if (facts.round) assert.deepEqual(facts.fields, ['interpretation'])
+        const interpretation = --missingGuideLines
+          ? {compare:'对照', question:'问医生'}
+          : {question:'问医生', tradeoff:'条件', compare:'对照'}
+        return Response.json({choices:[{message:{content:JSON.stringify({...guide, interpretation})}}]})
+      }
       return Response.json({choices:[{message:{content:JSON.stringify(guide)}}]})
     }
     let result
@@ -181,6 +192,15 @@ test('one structured pipeline for every intake, including package prices, urgenc
   assert.ok(patchedWorld.world.routes.length >= 2)
   assert.ok(!patchedWorld.world.warning.includes('不可覆盖'))
   repairWorld = false
+  missingGuideLines = 3
+  const repairedGuide = await generateReport(input('dental'), 'QA')
+  assert.deepEqual(guideRetries, [0, 1, 2])
+  assert.deepEqual(repairedGuide.aning.world.interpretation, ['对照', '条件', '问医生'])
+  assert.deepEqual(repairedGuide.highlights, repairedGuide.aning.world.interpretation)
+  missingGuideLines = 4
+  await assert.rejects(generateReport(input('dental'), 'QA'), /REPORT_COPY_STRUCTURE: interpretation/)
+  assert.equal(missingGuideLines, 1)
+  missingGuideLines = 0
   interruptComparison=true
   const multiple=input('dental')
   multiple.selectedRegions=['north_america','japan_korea']
