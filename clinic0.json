@@ -1,8 +1,8 @@
 {
  "index": {
   "url": "https://www.shca.org.cn/Home/menzhen/tx2/id/320",
-  "checkedAt": "2026-12-28T01:25:26.954Z",
-  "digest": "bf001958399fe7f9342beaa41cba9627df5cc415f597cbf2bda73dde16303b98",
+  "checkedAt": "2026-12-28T11:59:20.795Z",
+  "digest": "c15b0ab1f710aeb4f704cd25fa97b1caf550a56cdde004a62d1bf56e5753cee3",
   "rows": [
    [
     "胸外科",
@@ -508,5 +508,5 @@
    ]
   ]
  },
- "checksum": "210987f6c5abd2d341a381855cfc6a7bd9ab5b64fdf7b7423a764337b55f2a5d"
+ "checksum": "673178689cee1552b8adb865663fb9db4646c991ca7f1d70c919eadd17989748"
 }
