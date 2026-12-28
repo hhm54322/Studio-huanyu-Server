@@ -1,0 +1,211 @@
+import type { GeneratedReport } from './types.js'
+import { total } from './aningBudget.js'
+
+type Report = GeneratedReport['aning']
+
+export const billing = {
+  zh: {
+    bundleDetail: '表中按分开收费估算。若该项已含在其他收费中，不再加收，合并计费时医疗费预计为',
+    change: '改变治疗方案需单独询价，以下仅列原方案可能另收的费用。',
+    overlap: '如与其他项目包含同一次服务，只计一次。请核对明细后再加收。',
+    variable: '仅按实际需要的项目另计，未确定项目和数量前不能合计。',
+    planning: '治疗计划评估', pending: '如有需要，费用另询医院，不含治疗实施。',
+    additive: '按基准方案加下列附加费估算，基准费用只计一次。未列明的服务需另询。',
+    uncertain: '请核实附加服务与原方案的重叠范围，确认前不列合计。',
+    priced: '表中已有金额为自费估算，正式报价需向医院确认。',
+    largest: '按区间中点计算，主要开支为', bundle: '总额已单列计入', merged: '如已包含此项，合计约为',
+    tariff: '公示基本项目与自费估算的收费范围可能不同。差额未核实，两者不可相加。',
+    quantity: '包含次数待医院确认，暂按情景估算。', threshold: '先核实已含次数，再按超出次数加收。',
+    separate: '以上按明细分开收费估算，已包含的服务不应重复收费。',
+    reason: '可咨询该科室能否提供本次所需的评估和服务，具体范围需院方确认。',
+  },
+  en: {
+    bundleDetail: 'This estimate assumes separate billing. If this item is already included, do not add it again. Estimated medical cost when bundled',
+    change: 'A change of procedure needs a separate quote. Possible extras for the current plan include',
+    overlap: 'Count the same service only once. Check for overlap with other items before adding this fee.',
+    variable: 'Only the additional services needed are billed. A total depends on the items and quantities confirmed.',
+    planning: 'Treatment planning assessment', pending: 'If needed, ask the hospital for a separate fee. Treatment is excluded.',
+    additive: 'The estimate includes the base once plus the listed surcharge. Confirm the cost of any unlisted services.',
+    uncertain: 'Confirm which services overlap with the base before estimating a combined cost.',
+    priced: 'Amounts shown are self-pay estimates. Confirm the formal quote with the hospital.',
+    largest: 'By the midpoint of each range, a leading expense is', bundle: 'The total includes a separate charge for', merged: 'If already included, the estimated total is',
+    tariff: 'Public base tariffs may cover different services from the self-pay estimate. The difference is unverified. Do not add these figures.',
+    quantity: 'The included count is unconfirmed. This estimate is provisional.', threshold: 'Confirm the included count before applying this fee to extra sessions.',
+    separate: 'The estimate assumes separate billing for the listed items. Do not pay again for included services.',
+    reason: 'Ask this department whether it can provide the assessment and services you requested. Confirm the exact scope directly.',
+  },
+  pt: {
+    bundleDetail: 'A tabela considera cobranças separadas. Se o item já estiver incluído, não o some novamente. Estimativa médica com cobrança conjunta',
+    change: 'Uma mudança de procedimento exige outro orçamento. Possíveis adicionais do plano atual incluem',
+    overlap: 'Conte o mesmo serviço uma só vez. Verifique se já está incluído antes de somar este valor.',
+    variable: 'Só se cobram os serviços adicionais necessários. O total depende dos itens e das quantidades confirmadas.',
+    planning: 'Avaliação do planejamento do tratamento', pending: 'Se necessário, consulte o hospital sobre a taxa à parte. O tratamento está excluído.',
+    additive: 'O valor inclui a opção de base uma única vez e o adicional indicado. Confirme o preço dos serviços não listados.',
+    uncertain: 'Confirme os serviços comuns às opções antes de calcular o total.',
+    priced: 'Os valores indicados são estimativas para pagamento particular. Confirme o orçamento com o hospital.',
+    largest: 'Pelo ponto médio dos intervalos, uma das maiores despesas é', bundle: 'O total inclui a cobrança separada de', merged: 'Se já estiver incluída, o total estimado é',
+    tariff: 'As tarifas públicas de base e a estimativa particular podem cobrir serviços distintos. A diferença não foi verificada. Não some os valores.',
+    quantity: 'O número de sessões incluídas requer confirmação. Estimativa provisória.', threshold: 'Confirme quantas sessões estão incluídas antes de cobrar as adicionais.',
+    separate: 'A estimativa considera os itens em separado. Não pague novamente por serviços já incluídos.',
+    reason: 'Consulte o departamento sobre a avaliação e os serviços solicitados e confirme a cobertura com o hospital.',
+  },
+  id: {
+    bundleDetail: 'Tabel ini mengasumsikan tagihan terpisah. Jika sudah termasuk, jangan tambahkan biaya ini lagi. Estimasi biaya medis jika digabung',
+    change: 'Perubahan tindakan memerlukan penawaran terpisah. Biaya tambahan yang mungkin timbul mencakup',
+    overlap: 'Hitung layanan yang sama satu kali saja. Pastikan biaya belum termasuk dalam pos lain.',
+    variable: 'Hanya layanan tambahan yang diperlukan yang ditagih. Total bergantung pada jenis dan jumlah yang dikonfirmasi.',
+    planning: 'Evaluasi rencana pengobatan', pending: 'Jika perlu, tanyakan biaya terpisah kepada rumah sakit. Pengobatan tidak termasuk.',
+    additive: 'Perkiraan mencakup biaya dasar satu kali dan biaya tambahan yang tercantum. Konfirmasikan biaya layanan lain.',
+    uncertain: 'Konfirmasikan layanan yang sama dengan pilihan dasar sebelum menghitung total.',
+    priced: 'Angka yang tercantum adalah perkiraan biaya mandiri. Konfirmasikan penawaran resmi dengan rumah sakit.',
+    largest: 'Berdasarkan titik tengah kisaran, salah satu biaya terbesar adalah', bundle: 'Total mencakup tagihan terpisah untuk', merged: 'Jika sudah termasuk, perkiraan total menjadi',
+    tariff: 'Tarif dasar publik dan perkiraan biaya mandiri mungkin mencakup layanan berbeda. Selisih belum terverifikasi. Jangan jumlahkan keduanya.',
+    quantity: 'Jumlah sesi yang ditanggung belum dikonfirmasi. Biaya masih berupa perkiraan sementara.', threshold: 'Konfirmasikan jumlah sesi yang termasuk sebelum menghitung biaya sesi tambahan.',
+    separate: 'Perkiraan mengasumsikan setiap layanan ditagih terpisah. Jangan bayar lagi layanan yang sudah termasuk.',
+    reason: 'Tanyakan kepada bagian ini apakah evaluasi dan layanan yang diminta tersedia. Konfirmasikan cakupannya dengan rumah sakit.',
+  },
+  ms: {
+    bundleDetail: 'Jadual ini mengandaikan caj berasingan. Jika sudah termasuk, jangan tambah caj ini lagi. Anggaran kos perubatan jika digabungkan',
+    change: 'Perubahan prosedur memerlukan sebut harga berasingan. Caj tambahan yang mungkin dikenakan termasuk',
+    overlap: 'Kira perkhidmatan yang sama sekali sahaja. Semak sama ada caj sudah termasuk dalam item lain.',
+    variable: 'Hanya perkhidmatan tambahan yang diperlukan akan dicaj. Jumlah bergantung pada item dan kuantiti yang disahkan.',
+    planning: 'Penilaian perancangan rawatan', pending: 'Jika perlu, tanya hospital tentang caj berasingan. Rawatan tidak termasuk.',
+    additive: 'Anggaran merangkumi kos asas sekali sahaja serta caj tambahan yang disenaraikan. Sahkan kos perkhidmatan lain.',
+    uncertain: 'Sahkan perkhidmatan yang bertindih dengan pilihan asas sebelum mengira jumlah.',
+    priced: 'Angka yang dipaparkan ialah anggaran bayaran sendiri. Sahkan sebut harga rasmi dengan hospital.',
+    largest: 'Berdasarkan titik tengah julat, antara kos terbesar ialah', bundle: 'Jumlah termasuk caj berasingan untuk', merged: 'Jika sudah termasuk, anggaran jumlah ialah',
+    tariff: 'Tarif asas awam dan anggaran bayaran sendiri mungkin meliputi perkhidmatan berlainan. Perbezaan belum disahkan. Jangan jumlahkan kedua-duanya.',
+    quantity: 'Bilangan sesi yang disertakan belum disahkan. Anggaran ini sementara.', threshold: 'Sahkan bilangan sesi yang disertakan sebelum mengira caj sesi tambahan.',
+    separate: 'Anggaran mengandaikan setiap item dicaj berasingan. Jangan bayar lagi untuk perkhidmatan yang sudah termasuk.',
+    reason: 'Tanya jabatan ini sama ada penilaian dan perkhidmatan yang diminta tersedia. Sahkan skopnya dengan hospital.',
+  },
+}
+
+export const planning = /计划(?:评估|复核|设计)|(?:treatment|proton|radiation|therapy)[ -]planning|plano de tratamento|planejamento|planeamento|perancangan rawatan|rencana pengobatan/i
+export const assessment = /咨询|会诊|讨论|评估|复核|assessment|consultation|discussion|review|avaliação|discussão|consulta|penilaian|evaluasi|konsultasi|perbincangan|diskusi/i
+
+export function appendOnce(text: string, note: string, limit = 1200) {
+  if (!text) return note
+  if (!note) return text
+  return text.includes(note) || text.length + 1 + note.length > limit ? text : (text + ' ' + note).trim()
+}
+
+const claimsEmpty = /(?:金额|价格|费用|中国.{0,6}数字).{0,15}(?:均?留空|均?为空|未填|暂不列|未列出)|(?:figures?|amounts?|prices?|estimates?|costs?|values?) (?:are|is|were|have been|has been) (?:all )?(?:not (?:filled|shown|listed|provided)|left\b|blank|empty|omitted)|(?:valores|preços).{0,24}(?:em branco|não foram preenchidos)|(?:angka|biaya|harga|amaun|kos|nilai).{0,25}(?:dikosongkan|kosong|tidak diisi)/i
+const rank = /最大(?:一项|开支|支出|的费用|的开销|费用项)|(?:费用|开支|支出|占比)最大|占比最高|\b(?:largest|biggest|most expensive|maior (?:custo|despesa|parcela)|terbesar|paling besar)\b/i
+const visitComparison = /(?:您|你).{0,12}(?:对比|比较|两种术式|两种治疗)|options for comparison|your (?:comparison|question about .{0,50}(?:versus| vs\.? |compared))|sua comparação|perbandingan (?:anda|Anda)/i
+const feeQuestion = /费用|报价|总价|收费|估价|预算|总花费|花费|估算|\b(?:costs?|fees?|prices?|estimate|budget|self-pay|charge|custo|custos|orçamento|preço|estimativa|biaya|estimasi|kos|anggaran|caj)\b/i
+const extraQuestion = /加收|额外|多花|超出|追加|extra|additional|beyond|adiciona|tambahan/i
+const separateBilling = /(?:可能合并|已含|是否包含|有些医院包含|可能打包).{0,25}(?:分开|单收|另计)|(?:bundle|include).{0,60}(?:separately|separate charge)|(?:incluíd|inclui).{0,60}(?:à parte|separad)|(?:termasuk|digabung).{0,60}(?:terpisah|berasingan)/i
+const units = /周期|分次|照射次数|多次|数次|cycles?|fractions?|applications?|sessions?|sessões|ciclos?|aplicações|fraksi|siklus|kitaran|\bsesi\b/i
+const count = /\d+\s*(?:个?周期|次|[a-zÀ-ÿ]+\b)|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|single|um|uma|satu)\b|一次|一周期/i
+const sentences = (s: string) => s.split(/(?<=[。！？]|[.!?](?=\s|$))\s*/u).filter(Boolean)
+const reference = /Illustrative billing only|按预算假设.{1,5}次核算基本项|tarif.{0,30}(?:ilustrasi|contoh)|exemplo de (?:cobrança|faturamento)/i
+
+// Run after the writer, evidence checks and currency conversion. Historic
+// reports use the same projection on a detached copy, without another model.
+export function reconcileBillingNotes(a: Report, locale: string) {
+  if (!Object.hasOwn(billing, locale)) return
+  const l = billing[locale as keyof typeof billing]
+  const b = a.budget
+  const domestic = a.world.routes.slice(0, 2).some(r => r.currency === 'CNY' && r.local)
+  const sum = total(b.medical)
+  // Older guides use a different question order. Never attach costs to
+  // a question about timing or travel just because of its position.
+  const faq = b.guide?.faq?.find(([question]) => feeQuestion.test(question) && !extraQuestion.test(question))
+  const end = locale === 'zh' ? '。' : '.'
+  const outside = a.world.routes.slice(2).flatMap(row =>
+    row.country && !row.local ? [row.country.trim().toLowerCase()] : [])
+  function correct(text: string) {
+    if (!claimsEmpty.test(text)) return text
+    const original = sentences(text)
+    const parts = original.filter(s =>
+      !claimsEmpty.test(s) ||
+      outside.some(name => name && s.toLowerCase().includes(name)) ||
+      /(?:other countries|outside China|其他国家|其他地区|outros países|negara lain|\b(?:US|UK|USA)\b|alternative (?:figures|amounts|prices)|备选金额)/i.test(s))
+    if (parts.length === original.length) return text
+    return appendOnce(parts.join(' '), l.priced)
+  }
+  if (domestic) {
+    a.world.warning = correct(a.world.warning)
+    if (Array.isArray(a.world.interpretation)) a.world.interpretation = a.world.interpretation.map(correct)
+  }
+  if (sum && faq && claimsEmpty.test(faq[1])) {
+    const answer = correct(faq[1])
+    const items = b.medical.map(r => r.item).join(locale === 'zh' ? '、' : ' · ')
+    faq[1] = answer === l.priced ? appendOnce(answer, items + end, 380) : answer
+  }
+  // A switch to an excluded intervention requires a new quote. A
+  // conversion is not a unit charge that can be added to this procedure.
+  const conversions = (b.extras ?? []).filter(r =>
+    /^(?:改为|改做|转为|转换为|conversion to|switch to|conversão para|mudança para|peralihan ke|pertukaran kepada)/i.test(r.item) &&
+    /不在本|不属于|不含在本|excluded from this|outside this|fora (?:deste|do)|tidak termasuk/i.test(r.note))
+  if (conversions.length) {
+    b.extras = b.extras!.filter(row => !conversions.includes(row))
+    b.reminders = b.reminders.filter(s => !conversions.some(r => s.includes(r.item + ' + ')))
+    for (const pair of b.guide?.faq ?? []) {
+      if (!extraQuestion.test(pair[0]) || !conversions.some(r => pair[1].toLowerCase().includes(r.item.toLowerCase()))) continue
+      const items = b.extras.map(r => r.item).join(locale === 'zh' ? '、' : ' · ')
+      const answer = l.change + ' ' + items + end
+      pair[1] = items && answer.length <= 380 ? answer : l.variable
+    }
+  }
+  const sorted = b.medical.filter(row => row.cny)
+    .sort((x, y) => (y.cny![0] + y.cny![1]) - (x.cny![0] + x.cny![1]))
+  if (sum && sorted.length > 1 && rank.test(b.costAdvice) && !b.costAdvice.includes(l.largest)) {
+    const first = l.largest + (locale === 'zh' ? '' : ' ') + sorted[0].item + end
+    b.costAdvice = appendOnce(first, sentences(b.costAdvice).filter(s => !rank.test(s)).join(' '))
+  }
+  for (const row of b.medical) {
+    if (reference.test(row.note) && /差异|差额|difference|diferença|selisih|perbezaan/i.test(row.note))
+      row.note = appendOnce(row.note, l.tariff)
+    if (row.cny && units.test(row.note) && !count.test(row.note) &&
+        /(?:周期|数次|多次|疗程|several|regimen|cycles|applications|sessões|ciclos|beberapa|siklus|kitaran)/i.test(row.note))
+      row.note = appendOnce(row.note, l.quantity)
+    if (!sum || !row.cny || !row.note?.includes(l.bundleDetail)) continue
+    const merged = total(b.medical.filter(r => r !== row))
+    if (!merged) continue
+    const note = l.bundle + ' ' + row.item + end + ' ' + l.merged + ' CNY ' + merged.map(n => n.toLocaleString('en-US')).join('–') + end
+    b.standardNote = appendOnce(b.standardNote, note)
+    if (faq && !faq[1].includes(note)) {
+      const next = appendOnce(faq[1], note, 380)
+      // Preserve the response length contract, even for long item names.
+      if (next !== faq[1]) faq[1] = next
+      else if (b.standard.length + note.length + 3 <= 380) faq[1] = b.standard + end + ' ' + note
+    }
+  }
+  for (const row of b.extras ?? []) {
+    if (units.test(row.item + ' ' + row.note) && /额外|追加|超出|extra |additional |adicionais|tambahan/i.test(row.item) && !count.test(row.note))
+      row.note = appendOnce(row.note, l.threshold)
+  }
+  if (sum && sorted.length > 1 && !b.standardNote?.includes(l.bundle) && separateBilling.test(b.costAdvice)) {
+    b.standardNote = appendOnce(b.standardNote, l.separate)
+    if (faq) faq[1] = appendOnce(faq[1], l.separate, 380)
+  }
+  if (assessment.test(b.alternative) && !assessment.test(b.standard) && /不含|排除|without|no |exclude|sem |tidak termasuk|tanpa/i.test(b.standard + ' ' + b.standardNote)) {
+    for (const h of a.team.hospitals) {
+      if (visitComparison.test(h.reason)) h.reason = l.reason
+    }
+  }
+}
+
+// Keep the older, flat report fields consistent for saved links and clients
+// that still read those fields. Leave any unpriced range unpriced.
+export function syncBillingSummary(report: GeneratedReport) {
+  const {budget, team, world} = report.aning
+  const money = (r: [number,number] | null) => r ? '￥' + r.join('–￥') : '—'
+  if (report.plan && Array.isArray(report.plan.breakdown)) {
+    report.plan.totalCost = money(total(budget.medical))
+    report.plan.breakdown = budget.medical.map(row => ({item:row.item, cost:money(row.cny)}))
+  }
+  for (const [i, r] of world.routes.entries()) {
+    const country = report.countries?.[i]
+    if (country && country.name === r.country && i < 2 && r.currency === 'CNY')
+      country.fee = r.local ? 'CNY ' + r.local.join('–') : '—'
+  }
+  for (const h of report.hospitals ?? []) {
+    const current = team.hospitals.find(row => row.name === h.name && row.city === h.city)
+    if (current) h.reason = current.reason
+  }
+  const primary = report.advantages?.[0]
+  if (primary?.label === budget.standard) primary.value = budget.standardNote
+}

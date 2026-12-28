@@ -1,3 +1,4 @@
+import { reconcileBillingNotes, syncBillingSummary } from './billingNotes.js'
 import { reconcileScenarios, describeDual } from './priceScenarios.js'
 import type { GeneratedReport } from './types.js'
 import type { Evidence } from './pricing/catalog.js'
@@ -137,7 +138,7 @@ function reconcileCharges(a: Data, excluded: string, inconsistent: string, local
   const revised = reconcileScenarios(b, locale)
   if (revised) {
     // Archived reminders may contain precomputed sums using the old base.
-    b.reminders = b.reminders.filter(line => !/含此项的医疗合计|total medical|total médico|total biaya medis|jumlah kos perubatan/i.test(line))
+    b.reminders = b.reminders.filter(line => !/含此项的医疗合计|total medical|medical total with this item|total médico|total biaya medis|jumlah kos perubatan/i.test(line))
     w.interpretation = []
   }
   const scope = budgetScope(b)
@@ -240,6 +241,8 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
     if (/^(待核实|待确认|待定)$/.test(h.name) && h.city && !h.city.includes('待')) h.name = h.city + ' · ' + h.name
   }
   planVisit(a, extra, unit, caption)
+  reconcileBillingNotes(a, locale)
+  syncBillingSummary(report)
   if (['pt','ms','id'].includes(locale)) {
     const translated = reportTerms(a, locale)
     report.aning = JSON.parse(JSON.stringify(translated, (_, v) =>

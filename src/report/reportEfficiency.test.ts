@@ -403,3 +403,24 @@ test('the final text review cannot reintroduce excluded, priced items', async ()
   assert.deepEqual(lengths, [3, 1])
   assert.equal(copy.budgetCopy.patientReminders[0], '包含术后复查。')
 })
+
+test('only a changing, fully reviewed issue may use the last focused correction', async () => {
+  const draft = {duration:'Unknown', opening:'Original', priority:'Confirm details'}
+  const seen: number[][] = []
+  let validations = 0
+  await auditGuide({draft}, {}, 'en',
+    () => {
+      validations++
+      return draft.duration === 'Visits depend on the plan.' ? [] : ['duration']
+    },
+    async ({messages}) => {
+      const {reviewLines} = JSON.parse(messages[1].content)
+      seen.push(reviewLines.map(([id]: [number]) => id))
+      assert.equal(draft.duration, 'Unknown')
+      const text = ['Check', 'Check travel', 'Check visit', 'Confirm visit', 'Visits depend on the plan.'][seen.length-1]
+      return JSON.stringify({edits:[{id:0,text}]})
+    })
+  assert.equal(validations,5)
+  assert.deepEqual(seen, [[0,1,2],[0],[0],[0],[0]])
+  assert.equal(draft.duration,'Visits depend on the plan.')
+})

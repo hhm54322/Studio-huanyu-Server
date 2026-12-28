@@ -96,6 +96,8 @@ test('one structured pipeline for every intake, including package prices, urgenc
       if (facts.correctionContext) {
         scopeRepairs++
         assert.deepEqual(facts.correctionContext.fields, ['standardNote', 'reminders'])
+        assert.deepEqual(Object.keys(facts.requiredShape), facts.correctionContext.fields)
+        assert.equal(facts.requiredShape.reminders.length, 3)
         assert.equal(facts.correctionContext.medical[0].item,'打包检查')
         if (scopeMode === 'fix')
           return Response.json({choices:[{message:{content:JSON.stringify({
@@ -109,6 +111,7 @@ test('one structured pipeline for every intake, including package prices, urgenc
       incompleteNotes--
       if(facts.correctionContext) {
         assert.deepEqual(facts.correctionContext.fields,['reminders'])
+        assert.deepEqual(Object.keys(facts.requiredShape), ['reminders'])
         return Response.json({choices:[{message:{content:JSON.stringify({reminders:[],medical:[]})}}]})
       }
       result={...result,reminders:[]}

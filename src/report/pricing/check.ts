@@ -1,3 +1,4 @@
+import { assessment, planning } from '../billingNotes.js'
 import { consultationTopic } from '../consultationTopics.js'
 import { evaluationOnly } from '../comparisonScope.js'
 import { isConsultationDepartment, isVisitListing } from './internationalVisits.js'
@@ -555,7 +556,7 @@ export function guardTotals(b: Report['budget'], w: Report['world'], e: Evidence
   }
   // Show a single named component where a full quote is unavailable. Never
   // fold a unit price into a total, an FX conversion, or a comparison score.
-  if (!b.alternativeCny && b.alternative) {
+  if (!b.alternativeCny && b.alternative && !assessment.test(b.alternative) && !planning.test(b.alternative)) {
     const matched = e.records.flatMap(record => record.items
       .filter(item => item.currency === 'CNY' && item.cap && item.unit === 'session' &&
         (item.method === 'proton' ? proton.test(b.alternative)
