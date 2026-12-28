@@ -1,8 +1,8 @@
 {
  "index": {
   "url": "https://www.shca.org.cn/Home/menzhen/expert2/id/319",
-  "checkedAt": "2026-12-28T11:59:22.350Z",
-  "digest": "aba87fd70cf64efeba620c2b25b91ddb7a70335624afa10f74f483eeaab27c43",
+  "checkedAt": "2026-12-28T22:48:53.431Z",
+  "digest": "a64c5ed90424f031774df8bbf856ef9d72a6e7049dedbd9daf03e007ced30a08",
   "rows": [
    [
     "胸外科",
@@ -371,6 +371,7 @@
     "乳腺及泌尿肿瘤内科",
     [
      "0660d43f81cc790928b5e65df88676045f677c3dd951c7fefab2223f0aeeb8cf",
+     "5f9adfbce328fe485ffe964160e3eb8ecee3e5aceeb14f9e0ef5c594b7c0f67c",
      "86567615548b2b3bf4693e0d3666612b7ae7a49b525e9b02b4666ce4b619c98d",
      "9ce7cdd62bd7416a70b20237c9bd6a8001edfd0ba68c937fc61cbda99d45c3b0",
      "bd7f91f7368ee4ef095aa789555989773be095202c5c72e58d2d6c72c24cae2b",
@@ -685,5 +686,5 @@
    ]
   ]
  },
- "checksum": "11655a00235bf2d097734b4c8d6948f928c0387238571a878e32e57f663456a8"
+ "checksum": "e590e65307c24b77abef497ba047fdfee49b940364fc661366cfe523d7680d31"
 }

@@ -1,8 +1,8 @@
 {
  "index": {
   "url": "https://www.shca.org.cn/Home/menzhen/tx2/id/320",
-  "checkedAt": "2026-12-28T11:59:20.795Z",
-  "digest": "c15b0ab1f710aeb4f704cd25fa97b1caf550a56cdde004a62d1bf56e5753cee3",
+  "checkedAt": "2026-12-28T22:48:52.275Z",
+  "digest": "a8faf5370430c3ecdaf3d36e9a348f5d96641172bd78b0912763cd5fc47156cf",
   "rows": [
    [
     "胸外科",
@@ -160,7 +160,6 @@
      "43b87d8c836701ea7b86dfa92cf4161b3bf7d67d573f816ca61c14b3a72de264",
      "50a26ed7745ae7cf6125bfb290de9bb49d379643cc1bb15605bce2f8a7a67e80",
      "6010c835bb3e5e6f9bc9d6e79d278bb494296c94ce093064ec2c65535ac6158b",
-     "6edcb21be4452c348d30a1b334b974bd6b754a2b6a41b89b07ec4a5873597467",
      "7426c8e9c6b385baeec5ae9cdc78961b094ed290927287e89a6b7b6cfd532ad2",
      "7f2896ad5974ae01530b2264588c4efa51d538ff6ae95bcadf15070e183118c7",
      "809097b04780f29e62373835bf76ff5ea1f15c526fac6fec5e7b944302c9eaf6",
@@ -413,6 +412,14 @@
     ]
    ],
    [
+    "肿瘤内科(胸部肿瘤)",
+    [
+     "3a83303a5afc1e507d3c79cd4335987560a679ba51464fb838711b27cccb5dae",
+     "42c50036866bec5b9604b7fcfce2a77abf848de7101ef5de7d2315e0d28c6d07",
+     "7b8e9bf04c375046295a72c83b1327d6d8259074b533ea12daee064c52dfc7ca"
+    ]
+   ],
+   [
     "东院介入治疗科",
     [
      "fa971e04bbd2127963bd200a10d7fe5421db1c59315eb70efc7307d492dc2b72"
@@ -461,14 +468,6 @@
     ]
    ],
    [
-    "肿瘤内科(胸部肿瘤)",
-    [
-     "3a83303a5afc1e507d3c79cd4335987560a679ba51464fb838711b27cccb5dae",
-     "42c50036866bec5b9604b7fcfce2a77abf848de7101ef5de7d2315e0d28c6d07",
-     "7b8e9bf04c375046295a72c83b1327d6d8259074b533ea12daee064c52dfc7ca"
-    ]
-   ],
-   [
     "乳腺癌综合治疗",
     [
      "448a81036c40242528f3fb6829d06b80950d3b2dde5820ff38d038d3948660e6"
@@ -508,5 +507,5 @@
    ]
   ]
  },
- "checksum": "673178689cee1552b8adb865663fb9db4646c991ca7f1d70c919eadd17989748"
+ "checksum": "b13575692a2b2b21e9860c0617f6f1d25e1dbae1375bffec5b0957b4e25576b5"
 }
