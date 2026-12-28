@@ -238,7 +238,7 @@ export function qualifyComparisons(report: Report, locale: string) {
   }
   w.warning += fx
   if (locale !== 'zh') return
-  if (/普通部\s*(?:[、和与或／/]|及)\s*(?:国际|特需|VIP)/i.test(b.standardNote)) {
+  if (/普通部\s*(?:[、和与或／/]|及)\s*(?:国际(?!患者|病人|人士)|特需|VIP)/i.test(b.standardNote)) {
     const caution = '费用描述涉及不同收费渠道，未取得同一渠道报价，请分别向普通部和国际门诊询价。'
     if (!b.standardNote.includes(caution)) b.standardNote = caution + b.standardNote
     for (const row of w.routes.slice(0, 2)) row.scores[0] = null

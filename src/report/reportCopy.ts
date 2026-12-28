@@ -47,6 +47,42 @@ function chinese(value: string) {
     .replace(/([，；])\1/g,'$1')
 }
 
+// Do not promote an unverified directory attribute to a service or
+// remove the qualifier from a price, appointment or medical outcome.
+function pendingCopy(value:string, field?:string) {
+  if (!value.includes('待核实')) return value
+  if (field==='serviceLabel' || field==='fee') return '—'
+  if (field==='international' || field==='experience' || field==='service') {
+    if (value==='待核实') return '—'
+    return value.replace(/([^，；。]+)待核实([。]?)/g,(_,topic:string,end:string)=>
+      '预约前询问'+topic.replace(/条件$/,'要求')+end)
+  }
+  if (field==='tech' || field==='technology') {
+    value=value.replace(/同日临时修复待核实/g,'评估能否当天临时修复')
+      .replace(/粒子治疗服务待核实/g,'预约前询问是否开展粒子治疗')
+      .replace(/(?:具体适用|机器人适用|机器人条件)待核实/g,'术前评估是否适用')
+  }
+  if (field==='outcome' || field==='prognosis' || field==='interpretation') {
+    value=value.replace(/理论定位更准，长期效果与常规手术的差异待核实/g,'定位精度不能直接说明长期效果优于常规手术')
+      .replace(/有条件获批与真实世界数据待核实/g,'需按适应症查阅批准条件和随访数据')
+      .replace(/([，；])(?:个体疗效|证据条件|条件|疗效证据|个体)待核实/g,'')
+      .replace(/^疗效(?:证据)?待核实[：:，](?=.)/,'')
+      .replace(/疗效、速度和体验评分均待核实/g,'无法可靠比较疗效、速度和体验')
+      .replace(/所有方案均待核实后比较/g,'先完成分型和分期再比较方案')
+  }
+  return value
+    .replace(/（供方排期待核实）/g,'（以院方排期为准）')
+    .replace(/(\d+周)待核实$/,'$1，以院方排期为准')
+    .replace(/；费用仅为待核实情景/g,'；费用为估算')
+    .replace(/骨量与近期影像仍待核实/g,'需结合近期影像评估骨量')
+    .replace(/完整细胞治疗需数月且待核实/g,'完整细胞治疗可能需数月')
+    .replace(/能否接诊高端套餐待核实/g,'能否提供高端套餐尚不清楚')
+    .replace(/(?:，|；)(?:费用与可及性|项目与价格|项目与次数|价格)待核实(?=。?$)/,'')
+    .replace(/普通部接诊(?:能力)?待核实/g,'预约前询问普通部能否接诊')
+    .replace(/含证据摘要与待核实问题/g,'含证据摘要与就诊问题')
+    .replace(/旺季可能延长，待核实/g,'旺季可能延长，以院方排期为准')
+}
+
 // Run after assembling a new report, and on the detached copy of an old one.
 // Keep links, abbreviations, procedure names and all numbers intact.
 export function cleanReportCopy(report: GeneratedReport, locale: string): GeneratedReport {
@@ -57,7 +93,7 @@ export function cleanReportCopy(report: GeneratedReport, locale: string): Genera
         .replace(/<think\b[^>]*>[\s\S]*$/i,'').replace(/\}?<\/think>\{?/gi,'')
       return plain.split(/(https?:\/\/[^\s，。；]+|data:image\/\S+)/i).map((s,i)=>{
         if (i%2) return s
-        if (locale === 'zh') return chinese(s).replace(/\btertiary(?: (?:general )?hospital)?\b/gi,'三级医院')
+        if (locale === 'zh') return pendingCopy(chinese(s),field).replace(/\btertiary(?: (?:general )?hospital)?\b/gi,'三级医院')
         s = foreignFields(s, locale)
         if (locale === 'ms') return s
           .replace(/\btertiary\b/gi, 'peringkat tertiari')
@@ -78,7 +114,13 @@ export function cleanReportCopy(report: GeneratedReport, locale: string): Genera
         return s
       }).join('')
     }
-    if (Array.isArray(value)) return value.map(item => clean(item))
+    if (Array.isArray(value)) {
+      const values = field==='reminders' ? value.map(v=>typeof v==='string' ? v.replace(
+        /^(?:区间较宽，请先向医院核实|Wide range, verify with hospital|Rentang besar, konfirmasi ke rumah sakit|Julat luas, semak dengan hospital|Faixa ampla, confirme com o hospital)\s*·\s*/i,'') : v)
+        .filter(v=>typeof v!=='string' ||
+        !/^(?:按条件另计|医疗与生活合计|Conditional extra|Medical and living costs|Tambahan bersyarat|Biaya medis dan hidup|Jumlah perubatan dengan item ini|Kos perubatan dan sara hidup|Adicional condicional|Tratamento e estadia).*?(?:待核实|To confirm|Perlu konfirmasi|Perlu disahkan|A confirmar)/i.test(v)) : value
+      return values.map(item=>clean(item,field))
+    }
     if (value && typeof value === 'object') return Object.fromEntries(
       Object.entries(value).map(([k,v]) => [k,copyMetadata.has(k) ? v : clean(v,k)]))
     return value

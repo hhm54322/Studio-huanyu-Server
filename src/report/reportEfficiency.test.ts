@@ -424,3 +424,35 @@ test('only a changing, fully reviewed issue may use the last focused correction'
   assert.deepEqual(seen, [[0,1,2],[0],[0],[0],[0]])
   assert.equal(draft.duration,'Visits depend on the plan.')
 })
+
+test('malformed full review rechecks every slot and commits both groups together', async () => {
+  const sections = { lines: Array.from({length:80}, (_,i)=>'Original line '+i) }
+  const counts:number[]=[]
+  await auditGuide(sections,{},'en',()=>[],async ({messages})=>{
+    const {reviewLines}=JSON.parse(messages[1].content)
+    counts.push(reviewLines.length)
+    assert.equal(sections.lines[0],'Original line 0')
+    if(counts.length===1) return '{"edits":[{"id":1,"text":"bad","reason":"unexpected"}]}'
+    return JSON.stringify({edits:[{id:reviewLines[0][0],text:'Reviewed'}]})
+  })
+  assert.deepEqual(counts,[80,40,40])
+  assert.equal(sections.lines[0],'Reviewed')
+  assert.equal(sections.lines[40],'Reviewed')
+})
+
+test('review booking questions without erasing negation or mistaking care duration for a waiting list',async()=>{
+  const routes=[
+    { wait:'Guaranteed appointment within 2 days.', tech:'Pathology processing takes 2 days.' },
+    { wait:'No guaranteed appointments.' },
+    { wait:'No waiting time is available.' },
+  ]
+  await auditGuide({routes},{},'en',()=>[],async ({messages})=>{
+    const {reviewLines,errors}=JSON.parse(messages[1].content)
+    assert.deepEqual(errors,[])
+    assert.match(reviewLines[0][2],/Ask the clinic/)
+    return '{"edits":[]}'
+  })
+  assert.equal(routes[0].tech,'Pathology processing takes 2 days.')
+  assert.equal(routes[1].wait,'No guaranteed appointments.')
+  assert.equal(routes[2].wait,'No waiting time is available.')
+})

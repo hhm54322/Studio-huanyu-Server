@@ -36,6 +36,26 @@ const verdict = z
   })
   .strict()
 
+function promisesAppointment(text: string) {
+  const claims = text.replace(/(?:无法|不能|不)(?:保证|确保)(?:当天|当日|立即)?(?:接诊|预约|开治|挂号)|\bno guaranteed appointments?\b|no waiting (?:time|list) (?:estimate|data|information|has been (?:provided|confirmed)|is (?:available|confirmed|known|guaranteed))/gi, '')
+  return /(?:无需|不用|不必|无须|没有)(?:额外|另行)?(?:等待|排队)|随到随(?:看|治)|(?:保证|确保|肯定)(?:当天|当日|立即)?(?:接诊|预约|开治|挂号)|no waiting (?:time|list)|guaranteed appointment|consulta garantida|sem (?:fila|espera)|tanpa (?:antrean|menunggu)|janji temu dijamin/i.test(claims)
+}
+
+function unsupportedWait(label: string, text: string) {
+  return /\.(wait|waitSummary)$/.test(label) &&
+    /\d+\s*(?:天|日|周|小时|个月|days?|weeks?|months?|hours?|dias?|semanas?|meses|horas?|hari|minggu|bulan|jam)/iu.test(text)
+}
+
+const bookingQuestion = {
+  ru: 'Спросите в клинике, нужны ли медицинские документы до записи на приём.',
+  mn: 'Цаг авахаас өмнө эмнэлгийн бичиг баримтаа илгээх шаардлагатай эсэхийг эмнэлгээс асуугаарай.',
+  zh: '向接诊科室询问预约前是否需先提交病历。',
+  en: 'Ask the clinic whether it needs your records before offering an appointment.',
+  pt: 'Pergunte se a clínica precisa dos seus exames antes de agendar a consulta.',
+  ms: 'Tanya klinik sama ada rekod perubatan diperlukan sebelum membuat janji temu.',
+  id: 'Tanyakan apakah klinik perlu menerima rekam medis sebelum menjadwalkan kunjungan.',
+}
+
 // Index only explicitly selected patient-facing strings. Never accept model-supplied paths.
 export async function auditGuide(
   sections: Record<string, unknown>,
@@ -57,6 +77,14 @@ export async function auditGuide(
     }
   }
   walk(sections, 'report')
+  // The appointment field has no live slot feed. Remove unsupported times
+  // before review so the same correction also undergoes full validation.
+  for (const { label, parent, key } of slots) {
+    const value = String(parent[key])
+    if (/\.(wait|waitSummary)$/.test(label) &&
+        (promisesAppointment(value) || unsupportedWait(label, value)))
+      parent[key] = bookingQuestion[locale]
+  }
   const reviewLines = slots.map(
     ({ label, parent, key }, id) =>
       [
@@ -154,7 +182,7 @@ export async function auditGuide(
       if (locale === 'en' && !triage) {
         const faqLine = /^report\.draft\.faq\.(\d+)\.[01]$/.exec(label)
         if (faqLine) {
-          const problem = englishFaqIssue(Number(faqLine[1]), String(parent[0]), String(parent[1]))
+          const problem = englishFaqIssue(Number(faqLine[1]), String(parent[0]), String(parent[1]), requested + ' ' + (budgetFacts.data?.items.map(i=>i.item).join(' ') || ''))
           if (problem) return ['ID ' + id + ' ' + problem]
         }
       }
@@ -485,15 +513,8 @@ export async function auditGuide(
             id +
             ' 不假定有旧片，不要求先做检查；说明可以先咨询，若有资料可带，其他检查来华后由医生判断。',
         ]
-      const promise =
-        /(?:无需|不用|不必|无须|没有)(?:额外|另行)?(?:等待|排队)|随到随(?:看|治)|(?:保证|确保|肯定)(?:当天|当日|立即)?(?:接诊|预约|开治|挂号)|no waiting (?:time|list)|guaranteed appointment/i.test(
-          text,
-        )
-      const estimate =
-        /(?:\.wait$|\.waitSummary$)/.test(label) &&
-        /\d+\s*(?:天|日|周|小时|个月|days?|weeks?|months?|hours?|dias?|semanas?|hari|minggu)/iu.test(
-          text,
-        )
+      const promise = promisesAppointment(text)
+      const estimate = unsupportedWait(label, text)
       if (
         locale === 'zh' &&
         label.includes('.preparation.') &&
@@ -538,7 +559,9 @@ export async function auditGuide(
             ' 保留已知事实。可以先来华初诊，已有资料可以带来，其余到院后再判断。删除带齐清单和必须先完成检查的暗示。不能称价格来自患者。',
         ]
       return promise || estimate
-        ? ['ID ' + id + ' 没有实时号源。用一项可向接诊方确认的预约条件代替无依据的等候时间或保证。']
+        ? ['ID ' + id + (locale === 'zh'
+          ? ' 没有实时号源。用一项可向接诊方确认的预约条件代替无依据的等候时间或保证。'
+          : ' Replace the unsupported wait or guarantee with a specific question about booking. No estimated wait, no numbers or promises. Use the patient language.')]
         : []
     })
   // A review is mandatory. Narrow the next request only after a complete,
@@ -643,6 +666,7 @@ export async function auditGuide(
         )
       : facts
   const original = slots.map(({ parent, key }) => String(parent[key]))
+  let splitReview = false
   let finalRepair = false
   const reviewStarted = Date.now()
   for (let turn = 0; turn < (finalRepair ? 5 : 4); turn++) {
@@ -690,55 +714,73 @@ export async function auditGuide(
                       outputLanguage(locale),
                     ].join('\n')) +
             '\n仅修改确实错误的行。timingLabels中文四至六字，stay只写何时定停留，firstVisit只写预约看初诊，course只谈疗程。uncertainty不重复前文的检查清单。'
-      const answer = await chat({
-        expertKnowledgeModules: [],
-        stream: false,
-        temperature: turn ? 0.2 : 0,
-        maxTokens: 5000,
-        timeoutMs: 55000,
-        requireComplete: true,
-        disableFallbackVariants: true,
-        maxAttempts: 2,
-        responseFormat: 'json_object',
-        messages: [
-          { role: 'system', content: system },
-          {
-            role: 'user',
-            content: JSON.stringify({
-              // No patient history or prices are needed to shorten a label.
-              facts:
-                titleOnly && facts && typeof facts === 'object'
-                  ? Object.fromEntries(
-                      Object.entries(facts).filter(
-                        ([key]) =>
-                          ['locale', 'intervalQuotes', 'timeEndpoints'].includes(key) ||
-                          (key === 'standard' && !hasPeriod),
-                      ),
-                    )
-                  : timingOnly
-                    ? { locale, triage: !!triage, series, hasPeriod }
-                    : captionsOnly
-                      ? {
-                          ...(captionFacts as object),
-                          ...(series &&
-                          z.object({ cadence: z.array(z.string()).min(1) }).safeParse(facts).success
-                            ? { intervalQuotes: undefined, schedule: undefined }
-                            : {}),
-                          chartLabel: largest?.chartLabel,
-                        }
-                      : facts,
-              reviewLines: lines,
-              previous: previous.length ? previous : undefined,
-              keep: keep.length ? keep : undefined,
-              errors,
-            }),
-          },
-        ],
-      })
-      // A truncated '{"edits":[' must never turn into an empty approval.
-      const { edits } = verdict.parse(
-        JSON.parse((answer ?? '').trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')),
-      )
+      // A malformed full review must be repeated in full. Smaller responses
+      // reduce truncation and schema failures without skipping any slot.
+      const contract = locale === 'zh'
+        ? '\n只输出一个对象，只含 edits 数组。没有错误时输出 {"edits":[]}。每项仅含 id 和 text，text 是 1 到 450 字符的完整替换句。不要写原因、原句、空值或未改动的行。'
+        : '\nReturn one object with just the edits array. Return {"edits":[]} if correct. Each edit has ONLY id and text. Use 1–450 characters for the complete replacement. Omit explanations, originals, nulls and unchanged lines.'
+      async function review(batch: typeof lines) {
+        const answer = await chat({
+          expertKnowledgeModules: [],
+          stream: false,
+          temperature: turn ? 0.2 : 0,
+          maxTokens: 5000,
+          timeoutMs: 55000,
+          requireComplete: true,
+          disableFallbackVariants: true,
+          maxAttempts: 2,
+          responseFormat: 'json_object',
+          messages: [
+            { role: 'system', content: system + contract },
+            {
+              role: 'user',
+              content: JSON.stringify({
+                // No patient history or prices are needed to shorten a label.
+                facts:
+                  titleOnly && facts && typeof facts === 'object'
+                    ? Object.fromEntries(
+                        Object.entries(facts).filter(
+                          ([key]) =>
+                            ['locale', 'intervalQuotes', 'timeEndpoints'].includes(key) ||
+                            (key === 'standard' && !hasPeriod),
+                        ),
+                      )
+                    : timingOnly
+                      ? { locale, triage: !!triage, series, hasPeriod }
+                      : captionsOnly
+                        ? {
+                            ...(captionFacts as object),
+                            ...(series &&
+                            z.object({ cadence: z.array(z.string()).min(1) }).safeParse(facts).success
+                              ? { intervalQuotes: undefined, schedule: undefined }
+                              : {}),
+                            chartLabel: largest?.chartLabel,
+                          }
+                        : facts,
+                reviewLines: batch,
+                previous: previous.length ? previous : undefined,
+                keep: keep.length ? keep : undefined,
+                errors,
+              }),
+            },
+          ],
+        })
+        // A truncated '{"edits":[' must never turn into an empty approval.
+        return verdict.parse(
+          JSON.parse((answer ?? '').trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')),
+        ).edits
+      }
+      const edits: z.infer<typeof verdict>['edits'] = []
+      if (splitReview && !focus && lines.length > 64) {
+        const middle = Math.ceil(lines.length / 2)
+        for (const batch of [lines.slice(0, middle), lines.slice(middle)]) {
+          const patch = await review(batch)
+          const allowed = new Set(batch.map(([id]) => id))
+          if (patch.some(({ id }) => !allowed.has(id)))
+            throw Error('invalid edit outside reviewed group')
+          edits.push(...patch)
+        }
+      } else edits.push(...await review(lines))
       const seen = new Set<number>()
       const proposed = new Map(staged)
       // A prohibited change never reaches the report. Re-review that original
@@ -840,6 +882,11 @@ export async function auditGuide(
         finalRepair = true
     } catch (error) {
       if (isPermanentMedicalLlmError(error)) throw error
+      const schema = error instanceof z.ZodError ? error.issues[0] : undefined
+      splitReview = !!schema || error instanceof SyntaxError ||
+        (error instanceof Error && /Incomplete medical response|did not include content/.test(error.message))
+      if (process.env.ANING_QA === '1') console.log('review rejected',
+        schema?.code ?? (error instanceof Error ? error.name : 'unknown'))
       // Invalid envelopes, unknown IDs or unsafe patches need a fresh review.
       focus = undefined
       previous = []
@@ -847,7 +894,8 @@ export async function auditGuide(
       errors = [
         error instanceof Error && error.message.startsWith('invalid edit')
           ? error.message
-          : 'Return complete valid JSON edits only',
+          : schema ? 'Invalid edits format (' + schema.code + '). Only id and nonempty text are allowed in each edit.'
+            : 'Return complete valid JSON edits only',
         ...initialIssues,
       ]
     } finally {

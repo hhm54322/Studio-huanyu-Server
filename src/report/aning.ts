@@ -1,5 +1,7 @@
+import { applyPathways, pathwayContext } from './pricing/scenarios.js'
+import { adultAtGeneration, examples } from './pricing/benchmarks.js'
 import { reconcileBillingNotes, syncBillingSummary } from './billingNotes.js'
-import { reconcileScenarios, describeDual } from './priceScenarios.js'
+import { describeDual } from './priceScenarios.js'
 import { consultationTopic } from './consultationTopics.js'
 import { budgetScope, contradictoryRoute, evaluationOnly, comparisonRows, intakeScope, scopeConflict } from './comparisonScope.js'
 import {requestDiscovery} from './pricing/discovery.js'
@@ -9,7 +11,7 @@ import { bindPackage, catalogueExample, scopedFees } from './quoteContext.js'
 import { partnerEstimate } from './dentalKnowledge.js'
 import {populationReferences} from './pricing/cohorts.js'
 import { partnerMatches, prioritize, type PartnerMatch } from '../partners/match.js'
-import { dualInstruction, assessmentRequested, treatmentBudgetRequested, separateVisitAndTreatment, assessmentFeeConflict, draftScopeIssues, separateConditionalFees, scopeInstruction, sectionConflict, checkServiceScope } from './serviceScope.js'
+import { coreTreatment, visitOption, dualInstruction, assessmentRequested, treatmentBudgetRequested, separateVisitAndTreatment, assessmentFeeConflict, draftScopeIssues, scopeInstruction, sectionConflict, checkServiceScope } from './serviceScope.js'
 import { writePatientGuide } from './writePatientGuide.js'
 import { repairDescriptions } from './repairDescriptions.js'
 import { applyVisitBasis, describeItinerary } from './visitPlanning.js'
@@ -22,7 +24,7 @@ import {
   protectNarrative,
   qualifyComparisons,
 } from './clinicalReferences.js'
-import { reviewFees, mergeRepair } from './feeReview.js'
+import { mergeRepair } from './feeReview.js'
 import { evidencedProviders } from './pricing/providers.js'
 import { lookupReferences, isProfile } from './pricing/references.js'
 import { lookupVolumes } from './pricing/centres.js'
@@ -109,7 +111,7 @@ const spec = {
   budget: budgetPrompt,
   world: '输出对象{routes,warning,waitSummary}。' + routeInstructions + 'warning写备选方案适用条件。waitSummary写影响排期的因素。最终三句解读将在数据核实后单独生成。',
   hospitals: `输出对象。hospitals 按指定数量列出不同的国内候选机构，每家{name,city,level,volume,wait,fee,profile,tech,mdt,international,fit,reason,doctors}，依次为医院、城市、等级定位、年病例量或机构定位、接诊至治疗、费用或转诊条件、概况、技术、会诊方式、国际服务、适合谁、推荐理由、对接岗位。doctors 为{role,department,duty,why}数组（岗位、科室、负责、为什么需要），按机构顺序分别3/2/1个，不增加机构凑数。selection 一句话选院指南。医院可另给出 volumeLabel、feeLabel（对应指标的简短标题），serviceLabel（已核实服务标签），highlight（适合情境短句），choiceSummary（选院索引短句，写需求和对应医院），contacts（拟对接岗位简称字符串数组，按医院顺序最多5/4/4项）。不确定则省略这些可选字段，不虚构人员、数字、服务或承诺。医院fee仅写询价条件，未取得该医院报价，不能编造医院收费。每个文字字段控制在40字以内，禁止省略键。`,
-  pathway: `输出对象。roles 为5个{title,description}的医生分工环节。support 为2个全程支持岗位对象，每个为{role,department,duty,why}（岗位、科室、职责、原因）。timeline 必须是长度严格等于4的数组，每一项都是{time,title,description}，依次为出发前、落地、方案确定、治疗和回国随访（最后两项合为一步），duration 必须是表示全程时长的字符串。preparation 为5个{title,description}按重要顺序列出资料与用途。optional 有则提交的记录，background 需说明的个人背景，teamOverview 说明各岗位怎样协作，upgradeIntro 指出本次初评不能确定的问题，costFactors 说明哪些材料影响估算，upgrade 解释专业评估比初评多核对什么，quoteNote 说明影响最终报价的因素。可选的 teamCaption 是团队短标题，rolesHeading 是分工标题，coordination 简述各专科如何协作，requiredRecords 和 requiredTests 分别概括评估所需病历与检查资料，不能把可选资料列为必交。teamOverview 到 quoteNote 五项分别成句，不重复，不提供未核实金额、精度或承诺。advancedQuestion 有关备选技术的患者提问，advancedAnswer 回答，family 给家属的生活质量建议。时间线的time写阶段名或前提，不推断天数。按requiredPathway的键和数组长度返回。除数组外均为字符串。`,
+  pathway: `输出对象。roles 为5个{title,description}的医生分工环节。support 为2个全程支持岗位对象，每个为{role,department,duty,why}（岗位、科室、职责、原因）。timeline 必须是长度严格等于4的数组，每一项都是{time,title,description}，依次为出发前、落地、方案确定、治疗和回国随访（最后两项合为一步），duration 必须是表示全程时长的字符串。preparation 为5个{title,description}按重要顺序列出资料与用途。optional 有则提交的记录，background 需说明的个人背景，teamOverview 说明各岗位怎样协作，upgradeIntro 指出本次初评不能确定的问题，costFactors 说明哪些材料影响估算，upgrade 解释专业评估比初评多核对什么，quoteNote 说明影响最终报价的因素。可选的 teamCaption 是团队短标题，rolesHeading 是分工标题，coordination 简述各专科如何协作，requiredRecords 和 requiredTests 分别概括评估所需病历与检查资料，不能把可选资料列为必交。teamOverview 到 quoteNote 五项分别成句，不重复，不提供未核实金额、精度或承诺。advancedQuestion 有关备选技术的患者提问，advancedAnswer 回答，family 只写一句给家属的生活建议，键值必须为非空字符串，不要提前输出家属卡片。时间线的time写阶段名或前提，不推断天数。按requiredPathway的键和数组长度返回。除数组外均为字符串。`,
 }
 
 export type AssessmentContext = {
@@ -132,6 +134,9 @@ function sections(
   pricing?: Promise<Evidence>,
   partners: Promise<PartnerMatch[]> = Promise.resolve([]),
 ) {
+  // The patient writer owns the opening. Urgent cases and the standalone
+  // budget endpoint still need a clinical message in this section.
+  const writerOpening = !!context && !context.urgent && !context.mismatch
   const p = input.basicInfo
   const destinations = [
     ...new Set(input.selectedRegions.map((k) => regions[k]?.[0]?.name || k)),
@@ -222,11 +227,12 @@ function sections(
         alternative: dual ? '仅门诊评估与已有资料复核' : '另一种方案简称',
         planComparison:'两种选择有什么区别', standardDescription:'基准适用前提', alternativeDescription:'备选适用前提',
         standardNote:'自费情景估算只写包含与排除项，禁止金额', alternativeNote:'备选只写包含与排除项，禁止金额',
+        alternativeBasis: 'independent 独立价格（含仅评估）或 basePlus 同基准加唯一升级差价或 variable 按需检查组合',
         alternativeCny:'[低,高] 或 null', course:'预算覆盖的临床阶段',imrtSessions:'整数或null',
-        medical:[{item:dual ? '含核心治疗在内的独立收费项目' : '独立收费项目',cny:'[低,高] 或 null',note:'计价单位及变动原因'}],
-        extras:[{item:'按需项目，无则空数组',cny:'[低,高] 或 null',note:'何时另计，不与基准重复'}],living:['住宿每晚','市内交通每天','餐饮每天','签证保险单次'].map(item=>({item,cny:'[低,高] 或 null',note:'单价依据'})),
+        medical:[{item:dual ? '含核心治疗在内的独立收费项目' : '独立收费项目',cny:'[低,高] 或 null',billing:'separate 独立计费或 bundlable 可能打包或 historical 只有历史参考价',note:'计价单位及变动原因'}],
+        extras:[{item:'按需项目，无则空数组',cny:'[低,高] 或 null',billing:'conditional 按需或 upgrade 唯一升级差价或 replacement 整项替换',note:'何时另计，不与基准重复'}],living:['住宿每晚','市内交通每天','餐饮每天','签证保险单次'].map(item=>({item,cny:'[低,高] 或 null',note:'单价依据'})),
         costAdvice:'结合分项解释费用大头',reminders:['估算范围','波动因素','不含项目'],
-        message:'本次评估目标',next:'可咨询的下一步',uncertainty:'影响方案的主要未知',
+        ...(writerOpening ? {} : {message:'本次评估目标，限一句话'}),next:'可咨询的下一步',uncertainty:'影响方案的主要未知',
       }
       return fields ? Object.fromEntries(Object.entries(full).filter(([k]) => fields.includes(k))) : full
     }
@@ -286,10 +292,10 @@ function sections(
               (key === 'hospitals'
                 ? `只列出${count}家机构。有reviewedCentres时仅使用这些候选，按所给机构名称和城市依次逐一列出，标明合作机构，不得输出医生姓名或可识别个人的履历。无确切数据时不杜撰接诊量和排期，医生只写岗位。publicDepartmentContext仅供相关专科候选参考，不能据此断言适用、已接诊、医生可约或院方报价。每项说明限25字，volume、wait、fee无依据时用待询院方。机构名称与城市原样复制，不翻译，由系统单独本地化。`
                 : key === 'budget'
-                  ? 'disease只写短病名，病史放在message。病名限14字，方案名限16字，时间字段保留适用条件并控制在18字内。只预算所咨询部位。' +
-                    (dual ? '基准全部字段统一为假设实施治疗，备选全部字段统一为仅门诊复核。' :
+                  ? (writerOpening ? '不要返回message，不复述病史。' : 'message只写一句评估目标。') + 'disease只写短病名。病名限14字，方案名限16字，时间字段保留适用条件并控制在18字内。只预算所咨询部位。' +
+                    (dual ? '基准全部字段统一为假设实施治疗，medical中按实际名称单列实施或产品费（未知保留null）。备选只能是一次门诊复核，alternativeBasis=independent，禁止写成另一种治疗。' :
                       '备选方案只选一种同范围可比较的服务，初诊可与初诊加按需检查评估比较。') +
-                    '分次或分周期项目在对应行注明包含次数、超出后如何计费。无依据明确次数和加收起点待核实，不从收费推断临床方案。若有合理依据可给同口径情景总价区间及包含范围，不能因非正式报价直接省略，也不能把单项公示价冒充全程价。核对术语与错字。medical须按独立收费环节列出1到9行，打包价允许单行，每个note限40字，重点写计价范围和变动原因。standardNote和reminders的排除项不得与medical已列入费用的项目冲突。若选常规IMRT且预算按明确次数，请填写imrtSessions并在course写同一预算假设，不得用计费上限倒推次数。'
+                    '分次或分周期项目在对应行注明包含次数、超出后如何计费。缺少计费次数时仅列有依据的单位价格和适用条件，不从收费推断临床方案。若有合理依据可给同口径情景总价区间及包含范围，不能因非正式报价直接省略，也不能把单项公示价冒充全程价。核对术语与错字。medical须按独立收费环节列出1到9行，打包价允许单行，每个note限40字，重点写计价范围和变动原因。standardNote和reminders的排除项不得与medical已列入费用的项目冲突。若选常规IMRT且预算按明确次数，请填写imrtSessions并在course写同一预算假设，不得用计费上限倒推次数。'
                   : key === 'pathway'
                     ? '时间线区分出发准备、在华和回国后。每项说明限32字。optional、requiredRecords、requiredTests 必须为纯字符串，不能输出对象、数组或空值。'
                     : '各行用短语，method限18字，tech、outcome、experience各限20字，wait限30字。三条结论各限45字。未获证实的数字不能写成事实。') +
@@ -347,6 +353,8 @@ function sections(
                   : {
                       ...facts,
                       tariffs:repair?undefined:tariffs,
+                      billingUnits:key==='budget' ? pathwayContext(disease+' '+p.chiefComplaint) : undefined,
+                      benchmarkOnly:key==='budget' ? examples(disease+' '+p.chiefComplaint, !dual && !!(reviewOnly||visitScope?.evaluation), p.dateOfBirth) : undefined,
                       requiredShape: key === 'budget' ? budgetShape(repair?.fields) : undefined,
                       correctionContext: repair
                         ? {
@@ -402,7 +410,7 @@ function sections(
                         duration:'如何安排行程', preparation:Array(5).fill({title:'已有资料',description:'用途简述，中文限十八字'}),
                         optional:'有则提供',background:'需了解的个人情况',teamOverview:'谁来协作',upgradeIntro:'待解决的问题',
                         costFactors:'关键收费项',upgrade:'专业版的帮助',quoteNote:'变动原因',requiredRecords:'先确认受理条件',
-                        advancedQuestion:'患者关于备选技术的问题',advancedAnswer:'如何判断',family:'给家属的建议',
+                        advancedQuestion:'患者关于备选技术的问题',advancedAnswer:'如何判断',family:'一条非空字符串，不返回数组、对象或卡片',
                       }:undefined,
                       reviewedCentres: key === 'hospitals' ? centres : undefined,
                     },
@@ -476,6 +484,7 @@ function sections(
         }
         // The intake has no confirmed calendar. Discard guessed trips, totals and provenance.
         if (key === 'budget' && candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+          if (writerOpening) candidate.message = candidate.standard
           delete candidate.stayDays
           candidate.schedule={trips:[],arrival:null,treatmentDays:null,continuous:false,dailyLiving:true}
           candidate.stay=input.locale==='zh'?'按到院阶段安排':'Plan around on-site visits'
@@ -533,6 +542,16 @@ function sections(
             ? '选定计价单位与example不一致，只能按单颌All-on-6即刻负重这一参考套餐列一项，不能推断个人适用。'
             : sectionConflict(key, result.data, p.chiefComplaint)
           if (conflict) {
+            // If just the second scenario drifted, keep all validated primary
+            // charges and request only the missing visit. Revalidate both.
+            if (key === 'budget' && dual && conflict === dualInstruction &&
+                !visitOption(result.data.alternative) && result.data.medical.some((row: {item:string}) => coreTreatment(row.item)) &&
+                !sectionConflict(key, {...result.data, alternative:'门诊评估'}, p.chiefComplaint) && attempt < 2) {
+              repair = { original: result.data, fields: ['alternative','alternativeDescription','alternativeNote',
+                'alternativeCny','alternativeBasis','planComparison'] }
+              correction = '只修正列出的备选字段。备选仅为门诊咨询与已有资料复核，名称必须明确写出评估或咨询。独立估价，无依据为null。'
+              continue
+            }
             if (key === 'budget' && (dual || reviewOnly || conflict.includes('互斥术式')) &&
                 (attempt < 2 || (attempt === 2 && Date.now() - started < 45000 && !repair))) {
               if (attempt === 2) retryIncompletePatch = true
@@ -545,6 +564,7 @@ function sections(
                   'alternativeNote',
                   'medical',
                   'alternativeCny',
+                  'alternativeBasis',
                   'standardDescription',
                   'alternativeDescription',
                   'planComparison',
@@ -678,12 +698,14 @@ function sections(
   return part
 }
 export async function generateAningBudget(input: ReportSubmissionInput, disease: string) {
-  const started = Date.now()
+  const query = [disease,input.basicInfo.chiefComplaint].join('。')
+  const pricing = retrieve(selectSources(query, false))
   const [prices, raw] = await Promise.all([
-    retrieve(selectSources(disease, false)),
-    sections(input, disease)('budget', estimate),
+    pricing,
+    sections(input, disease, undefined, undefined, pricing)('budget', estimate),
   ])
-  const b=finalizeEstimate(await reviewFees(raw, prices, input.locale, started + 28500),input.locale)
+  auditComponents(raw, prices, input.locale)
+  const b = finalizeEstimate(raw, input.locale, prices)
   return Object.assign(b,readiness(input,prices,false,Date.now(),{standard:b.standard,spans:await courseEvidence(prices,disease,b.standard)}))
 }
 export async function generateAning(
@@ -712,7 +734,7 @@ export async function generateAning(
   const partners = partnerMatches(disease, [input.basicInfo.chiefComplaint, input.basicInfo.careNeedOther].join(' '),
     context.urgent || context.mismatch || context.specialty === 'dental')
   const part = sections(input, disease, context, profiles, pricing, partners)
-  const draft = part('budget', estimate).then(b => { separateConditionalFees(b); return b })
+  const draft = part('budget', estimate)
   const budgetTask = Promise.all([pricing, draft]).then(
     async ([initial, original]) => {
       // A generic intake may only identify the procedure once the budget
@@ -724,22 +746,19 @@ export async function generateAning(
         original.standard,
         original.alternative,
         ...original.medical.map((row) => row.item),
-      ].join(' ')
+      ].join('。')
       const planIds = selectSources(plan, japan, input.selectedRegions)
-      // Fee review may correct a unit or overlap, never the procedure. Start
-      // matching the same plan immediately, without weakening either check.
       const rates = planIds.some((id) => !ids.includes(id)) ? lookup(planIds) : includeArrivedTariffs(initial)
-      const [prices, checked, refs] = await Promise.all([
+      const [prices, refs] = await Promise.all([
         rates,
-        rates.then((p) => reviewFees(original, p, input.locale, started + 28500)),
         lookupReferences(consultation ? [referenceIntent, original.standard].join(' ') : [plan, disease, original.standard].join(' '), false,
           input.selectedRegions, referenceIntent, original.standard, true, disease || intent),
       ])
       const evidence = { ...await includeArrivedTariffs(prices), references: refs.references, flags: [...prices.flags, ...refs.flags] }
-      const spans = context.urgent || context.mismatch || evaluationOnly(checked.standard)
-        ? [] : await courseEvidence(evidence, disease, checked.standard)
+      const spans = context.urgent || context.mismatch || evaluationOnly(original.standard)
+        ? [] : await courseEvidence(evidence, disease, original.standard)
       if (process.env.ANING_QA === '1') console.log('reviewed ms', Date.now() - started)
-      return {raw: checked, prices: evidence, spans}
+      return {raw: original, prices: evidence, spans}
     },
   )
   const [{ raw, prices, spans }, w, h, path] = await Promise.all([
@@ -748,7 +767,6 @@ export async function generateAning(
     part('hospitals', team.pick({ hospitals: true, selection: true })),
     part('pathway', team.omit({ hospitals: true, selection: true })),
   ])
-  // Recheck the reviewed charges as well as the initial draft.
   if (scopeConflict(intakeScope(disease, input), raw))
     throw Error('Reviewed fees outside requested scope')
   const original = displayStrings([raw, w, h, path])
@@ -847,10 +865,12 @@ export function assembleAning(
   checkServiceScope(raw, prices, p.chiefComplaint, input.locale)
   auditComponents(raw, prices, input.locale)
   applyLocalExample(raw, t, prices, input.locale)
-  reconcileScenarios(raw, input.locale)
+  if (/CAR[\s‑-]?T\b/i.test(raw.standard) && !adultAtGeneration(p.dateOfBirth))
+    prices.flags.push('exclude_adult_drug_examples')
+  applyPathways(raw,prices,input.locale,p.chiefComplaint)
   if (separateVisitAndTreatment(p.chiefComplaint) && !context?.urgent && !context?.mismatch)
     describeDual(raw, input.locale)
-  const b = finalizeEstimate(raw, input.locale)
+  const b = finalizeEstimate(raw, input.locale, prices)
   if (!w.routes.slice(0, 2).every((r) => /中国|china|tiongkok|cina|🇨🇳/i.test(r.country)))
     throw Error('Missing domestic comparison')
   guardTotals(b, w, prices, input.locale)

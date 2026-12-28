@@ -152,18 +152,22 @@ const englishTopics = [
   /cost|charg|estimat|includ|exclud|quot|fee|expens|price|budget|cover|bill|packag|pay/i,
   /chang|extra|cost|charg|includ|exclud|add|expens|price|pay|fee|budget|more|separat|bill/i,
   /hospital|clinic|partner|institution|centre|center|provider|facilit|referra|specialist|doctor|recommend/i,
-  /treat|tech|procedur|surg|option|method|assess|decid|select|test|approach|choos|need|suit|care|evaluat|therapy|plan|right for|better|help/i,
+  /treat|tech|procedur|surg|option|method|assess|decid|select|test|approach|choos|need|suit|eligib|candidat|qualif|appropriate|indicat|criteria|consider|care|evaluat|therapy|plan|right for|better|help/i,
   /follow[- ]?up|aftercare|home|local|discharg|return|remote|monitor|continu|check[- ]?up/i,
   /trip|stay|visit|travel|appoint|depart|itinerar|flight|abroad|china|return|journey|schedul/i,
 ]
-export function englishFaqIssue(index: number, question: string, answer: string) {
+export function englishFaqIssue(index: number, question: string, answer: string, scope = '') {
+  // A confirmed identifier such as CD19 or C5-C6 is not a quantity.
+  const tokens = (text:string) => text.match(/\b[A-Z]{1,6}[-]?\d{1,3}[A-Z]?\b/g) ?? []
+  const names = new Set(tokens(scope).filter(token => !/^(?:CNY|USD|RMB|EUR|GBP|DAY|DAYS)/.test(token)))
+  const numeric = (text:string) => /\d/.test(text.replace(/\b[A-Z]{1,6}[-]?\d{1,3}[A-Z]?\b/g, s=>names.has(s) ? '' : s))
+
   const subject = faqIntents[index]
   if (!subject || !question || !answer) return
   if (
     !englishTopics[index].test(question + ' ' + answer) ||
     (index === 0 && !englishTopics[index].test(answer)) ||
-    /\d|[?]$/.test(answer) ||
-    /\d/.test(question)
+    numeric(answer) || /[?]$/.test(answer) || numeric(question)
   )
     return (
       'Rewrite the question and its answer about ' +

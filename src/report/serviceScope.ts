@@ -95,11 +95,11 @@ const excludedPrice = /(?:不要|不问|无需|不需要|不含|不考虑|不估
 const reviewOnly = /(?:仅|只)(?:想|需|做|咨询|考虑|了解|要|先){0,3}(?:复核|检查|评估|咨询|初诊|会诊)|(?:evaluation|assessment|consultation|review)[ -]only|only (?:an? )?(?:evaluation|assessment|consultation|review)|(?:apenas|somente) (?:a )?(?:consulta|avaliação)|(?:consulta|avaliação) apenas|hanya (?:untuk )?(?:konsultasi|evaluasi|penilaian)|(?:evaluasi|penilaian|konsultasi) (?:saja|sahaja)/i
 const visit = /门诊|会诊|初诊|咨询|评估|复核|consultation|second opinion|review|assessment|evaluation|avaliação|consulta|konsultasi|evaluasi|penilaian/i
 const price = /费用|预算|价格|报价|多少钱|花费|cost|price|quote|budget|estimate|custa|custo|orçamento|estimativa|preço|biaya|kos|anggaran|harga/i
-const treatment = /手术|治疗|疗程|置换|输注|种植|放疗|化疗|减压术|surgery|operation|treatment(?! planning)|therapy|decompression|cirurgia|tratamento|operasi|pembedahan|rawatan|pengobatan|terapi/i
+const treatment = /细胞回输|细胞产品|细胞制剂|CAR[ ‐‑-]?T\b|infusão|infus (?:sel|CAR)|手术|治疗|疗程|置换|输注|种植|放疗|化疗|减压术|surgery|operation|treatment(?! planning)|therapy|decompression|cirurgia|tratamento|operasi|pembedahan|rawatan|pengobatan|terapi/i
 const historical = /术后|曾做|做过|已接受|既往(?:手术|治疗)|(?:prior|previous|already (?:had|underwent)|last year|sebelumnya|sebelum ini)\b|(?:after|após) (?:surgery|treatment|radiotherapy|chemotherapy|cirurgia|tratamento)/i
 const purposeOnly = /(?:consultation|opinion|review|assessment|evaluation) (?:about|for|of|to discuss|on whether) [^,.;]{0,40}(?:therapy|treatment|surgery)|(?:治疗|手术)(?:前|的)?(?:评估|复核|会诊)(?:费|价格)|(?:avaliação|consulta) (?:sobre|para) (?:a |o )?(?:cirurgia|tratamento)|(?:konsultasi|penilaian|evaluasi) (?:untuk|tentang) (?:operasi|pembedahan|rawatan|pengobatan)/i
 function pricesTreatment(clause: string) {
-  return treatment.test(clause.replace(purposeOnly, ''))
+  return treatment.test(clause.replace(purposeOnly, '').replace(/(?:opinion|assessment|consultation|avaliação|consulta|penilaian|konsultasi|evaluasi) (?:on|for|about|para|sobre|untuk|tentang) CAR[ ‐‑-]?T\b/gi, ''))
 }
 function positiveRequests(text: string) {
   return text.split(/[.。！？!?;；\n]|[,，]\s*(?=not |no |without |não |bukan |tidak |不|但|but |if )/i)
@@ -231,6 +231,20 @@ export function draftScopeIssues(plan: Pick<Estimate, 'standardNote' | 'alternat
   return [...fields]
 }
 
+// Recognize delivery and the product itself even when its price is unknown.
+// Planning or checking eligibility for an intervention is not delivery.
+export function coreTreatment(item: string) {
+  if (/评估|咨询|适配|复核|检查|术前|术后|监测|随访|筛查|eligibility|evaluation|consult|screening|review|assessment|planning|monitoring|follow.up|work.up|pre.op|post.op|avaliação|triagem|penilaian|evaluasi|konsultasi|pemantauan|perancangan/i.test(item))
+    return /(?:含|合并|加做|包括|plus |including |includes? |and |e |dan )(?:手术|治疗|回输|surgery|infusion|treatment|cirurgia|tratamento|pembedahan|operasi|pengobatan|rawatan)(?!前|后| planning| review| assessment| evaluation)/i.test(item)
+  return interventionCharge(item) ||
+    /疗程|置换|治疗费|放疗|手术|输注|细胞(?:产品|制剂)|制剂费|药品费|植入|化疗|回输|treatment|surgery|cirurgia|tratamento|pengobatan|rawatan|terapi|radioter|quimioter|kemoter|infusion|infusão|infus(?:i)?\b|cell (?:product|therapy)|produto celular|produk sel|CAR[ ‐‑-]?T\b|immunotherapy|chemotherapy|radiotherapy|arthroplasty|replacement|transplant|\b(?:IMRT|SBRT|ACDF|PCI)\b/i.test(item)
+}
+
+export function visitOption(title: string) {
+  if (coreTreatment(title)) return false
+  return visit.test(title) || /专科复诊|第二诊疗意见|outpatient|record[s ]+review|second[- ]opinion|clinic visit|revisão|parecer|rawat jalan|pendapat kedua|pesakit luar|semakan|tinjauan|pemeriksaan/i.test(title)
+}
+
 export function sectionConflict(key: string, value: unknown, complaint: string) {
   // An explicit exclusion in the scope is not a prescribed procedure.
   if (lowerArchOnly(complaint) && upperProcedure.test(JSON.stringify(value, (k, v) =>
@@ -261,8 +275,7 @@ export function sectionConflict(key: string, value: unknown, complaint: string) 
   if (key === 'budget' && treatmentBudgetRequested(complaint)) {
     const { standardNote, standard, medical, alternative } = value as Estimate
     if (separateVisitAndTreatment(complaint) &&
-        (!/门诊|咨询|评估|复核|会诊|初诊|consult|assessment|evaluation|review|consulta|avaliação|penilaian|konsultasi|evaluasi/i.test(alternative) ||
-          !medical.some(row => interventionCharge(row.item) || /疗程|置换|治疗费|放疗|手术|treatment|surgery|cirurgia|tratamento|pengobatan|rawatan/i.test(row.item))))
+        (!visitOption(alternative) || !medical.some(row => coreTreatment(row.item))))
       return dualInstruction
     if (assessmentRowsOnly(medical))
       return '费用明细只有评估或检查。按患者咨询的治疗情景列入核心治疗费；无价格依据仍列出该项目，cny填null。不得只将评估费相加当作全程费用'
@@ -327,10 +340,23 @@ export function separateConditionalFees(raw:Pick<Estimate, 'standardNote'|'medic
 // In a consultation budget an explicitly optional test is not an unavoidable
 // fee. Keep real unknown costs intact. Ask for a corrected breakdown rather
 // than dropping a line or treating it as free.
+// Only the actual, priced consultation can absorb its own unpriced
+// components. A possible inclusion, another visit or an add-on is not coverage.
+const visitFee = /医事服务费|门诊(?:服务|诊查)?费|初诊费|诊察费|诊查费|(?:first|initial|specialist) visit|\bconsultation\b|\bconsulta\b|\bkonsultasi\b/i
+const covered = /(?:已|通常)?(?:包?含在|并入|计入)(?:首次|普通|初诊)?(?:门诊|初诊|医事|诊查|问诊)|(?:already )?included in (?:the )?(?:first |initial |specialist )?(?:visit|consultation)|termasuk (?:dalam )?(?:(?:biaya|caj|yuran) )?konsultasi|inclu[íi]d[oa]s? (?:na|no preço da) (?:primeira )?consulta/i
+const uncertain = /不含|不包|未含|未包|是否|可能|若|如需|另收|另计|除外|不一定|(?:\bnot|\bif|\bmay|\bmight|\bunconfirmed|\bunless|\bpossibly|\btidak|\bjika|\bmungkin|\bnão|\bse|\btalvez)\b|additional charge|charged separately|à parte|terpisah|berasingan/i
+export function includedInVisit<T extends Pick<Estimate['medical'][number],'item'|'cny'|'note'|'billing'>>(row:T, rows:T[]) {
+  if (row.cny || (row.billing && row.billing !== 'included') ||
+    !covered.test(row.note) || uncertain.test(row.note.replace(/不另收(?:费)?/g,''))) return
+  const parents = rows.filter(p => p !== row && p.cny && (!p.billing || p.billing === 'separate') &&
+    visitFee.test(p.item) && !/复诊|随访|follow[- ]?up|return visit|retorno|susulan|lanjutan/i.test(p.item))
+  if (parents.length === 1) return parents[0]
+}
+
 export function assessmentFeeConflict(plan: Pick<Estimate,'medical'|'standard'>) {
   if(!/初诊|门诊评估|咨询|初步检查|首次就诊|(?:initial|first) (?:specialist )?(?:visit|consultation|assessment)/i.test(plan.standard)) return
-  const conflict=plan.medical.some(({note,cny})=>
+  const conflict=plan.medical.some(({note,cny},i)=>
     /是否(?:加做|做|需要).{0,9}(?:决定|判断|确定)|按需加做|仅在.{1,15}时加做|optional test|only if (?:needed|required)/i.test(note)
-    || (!cny && /不单独收费|已含在|已包含在|不另收|no separate charge|already included/i.test(note)))
+    || (!cny && !includedInVisit(plan.medical[i],plan.medical) && /不单独收费|已含在|已包含在|不另收|no separate charge|already included/i.test(note)))
   if(conflict) return '初诊费用中混入可选检查或已含的条目。可选检查只放extras，不单独收费的内容合并到对应收费项说明。保留无法估价的必需项目为null。'
 }

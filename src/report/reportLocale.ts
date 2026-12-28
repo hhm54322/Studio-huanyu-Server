@@ -79,7 +79,7 @@ export async function localizeStrings<T>(
   function visit(item: unknown): unknown {
     if (Array.isArray(item)) return item.map(visit)
     if (item && typeof item === 'object')
-      return Object.fromEntries(Object.entries(item).map(([k, v]) => [k, k==='scoreBasis'||(chinese && copyMetadata.has(k))?v:visit(v)]))
+      return Object.fromEntries(Object.entries(item).map(([k, v]) => [k, k==='billing'||k==='alternativeBasis'||k==='scoreBasis'||(chinese && copyMetadata.has(k))?v:visit(v)]))
     if (typeof item !== 'string' || ((chinese || !han.test(item)) && !added?.has(item))) return item
     // Preserve the boundary between the feasibility answer and the next decision.
     if (item.includes('\n')) return item.split('\n').map(line=>{

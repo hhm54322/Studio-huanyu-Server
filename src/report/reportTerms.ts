@@ -2,6 +2,10 @@
 // never the structured evidence, tariff keys or URLs. Keep the amounts opaque.
 const languages = ['id', 'ms', 'pt']
 const terms: [string, string, string, string][] = [
+  ['A single component or limited package cannot establish the full cost.', 'Harga satu komponen atau paket terbatas tidak mencakup seluruh biaya.', 'Harga satu komponen atau pakej terhad tidak meliputi semua kos.', 'O valor de um item ou pacote limitado não cobre o custo total.'],
+  ['A component or limited package cannot establish the total.', 'Harga satu komponen atau paket terbatas tidak mencakup seluruh biaya.', 'Harga satu komponen atau pakej terhad tidak meliputi semua kos.', 'O valor de um item ou pacote limitado não cobre o custo total.'],
+  ['Published price covers irradiation only. Confirm total cost with the hospital.', 'Tarif publik hanya mencakup penyinaran. Tanyakan biaya total kepada rumah sakit.', 'Tarif awam hanya meliputi penyinaran. Semak jumlah kos dengan hospital.', 'A tarifa pública cobre apenas a irradiação. Consulte o hospital sobre o custo total.'],
+  ['Product estimate conflicts with the available listings. Total withheld pending product and international price confirmation.', 'Perkiraan harga berbeda dari daftar. Periksa produk dan tarif pasien internasional.', 'Anggaran berbeza daripada harga tersenarai. Semak produk dan tarif pesakit antarabangsa.', 'A estimativa difere do preço de tabela. Confira o produto e a tarifa para pacientes internacionais.'],
   ['Price confirmation', 'Konfirmasi biaya', 'Pengesahan kos', 'Confirmação de custos'],
   ['Annual volume', 'Jumlah pasien per tahun', 'Bilangan pesakit setahun', 'Volume anual de atendimentos'],
   ['No verified public figure', 'Belum ada angka publik yang terverifikasi', 'Tiada angka awam yang disahkan', 'Nenhum dado público verificado'],

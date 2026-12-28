@@ -92,6 +92,14 @@ export function budgetScope(b: EstimateScope): 'planning'|'consultation'|'treatm
   const note = b.standardNote ?? ''
   const charged = b.medical.filter(row => row.cny && !assessmentLine.test(row.item))
   if (charged.some(row => delivered.test(row.item))) return 'treatment'
+  // A missing fee affects the subtotal, not the requested clinical stage.
+  // Excluding surgery, for example, does not exclude a listed irradiation.
+  const includesDelivery = /(?:含|包括|涵盖|includes?|including|inclui|incluindo|merangkumi|mencakup|termasuk)[^;；。.]{0,68}(?:照射|回输|化疗|切除术|植体植入|irradiation|beam delivery|irradiação|penyinaran|infusion|infusão|infusi|infus\b)/i
+  const positive = note.replace(/(?:不含|未含|不包括|排除|excludes?|excluding|without|não inclui|sem\b|tidak termasuk|tanpa)[^;；。.]+/gi,'')
+  if (!planningNote.test(note) && !limitedAssessment.test(note) && includesDelivery.test(positive) &&
+      b.medical.some(r=>!r.cny && !assessmentLine.test(r.item) &&
+        (delivered.test(r.item) || /照射|irradiation|beam delivery|irradiação|penyinaran/i.test(r.item)) &&
+        !/评估|计划|咨询|适用|可行性|assessment|evaluation|planning|consultation|avaliação|penilaian|evaluasi/i.test(r.item))) return 'treatment'
   const assessment = evaluationOnly(b.standard) || limitedAssessment.test(note) ||
     (workup.test(b.standard) && /不含手术|不含治疗|excludes surgery|without treatment|sem cirurgia|tidak termasuk (?:operasi|pembedahan)/i.test(note))
   if (planningNote.test(note) || (assessment && charged.some(r => planningLine.test(r.item)))) return 'planning'

@@ -154,3 +154,23 @@ test('a domestic estimate cannot fill a missing foreign quote or an unpriced alt
   reconcileBillingNotes(a,'en')
   assert.equal(a.world.warning,'Japan prices are blank. Alternative prices are not filled.')
 })
+
+test('multiple independent fee reductions stay on their rows without replacing the original FAQ',()=>{
+  const a=fixture()
+  a.budget.medical=[row('Consultation'),row('Initial review',billing.en.bundleDetail),row('Imaging review',billing.en.bundleDetail)]
+  const faq=structuredClone(a.budget.guide!.faq)
+  for(let i=0;i<3;i++) {
+    reconcileBillingNotes(a,'en')
+    assert.deepEqual(a.budget.guide!.faq,faq)
+  }
+})
+
+test('a priced domestic plan cannot claim a dash in a cost explanation or a treatment answer',()=>{
+  const a=fixture()
+  a.world.warning='China rows are — because no quote was obtained. Review the records. Japan prices are —.'
+  a.team.advancedAnswer='The current estimate is — because there is no hospital quote. Check the itemized fees.'
+  a.world.routes.push({...a.world.routes[0],country:'Japan',currency:'JPY',local:null})
+  reconcileBillingNotes(a,'en')
+  assert.equal(a.world.warning,'Review the records. Japan prices are —.')
+  assert.equal(a.team.advancedAnswer,'Check the itemized fees.')
+})

@@ -1,3 +1,4 @@
+import { pathways } from './pathways.js'
 import { createHash } from 'node:crypto'
 import { request } from 'node:https'
 import { execFile } from 'node:child_process'
@@ -35,11 +36,13 @@ export async function publicDocument(
   hops = 0,
 ): Promise<{ doc: string; digest: string; checkedAt: string }> {
   if (form && url !== 'https://qd3y.cn/API/Handler.ashx') throw Error('Invalid public catalogue')
-  const limit = new URL(url).hostname === 'www.nkjx.gov.cn' ? 12000000 : 7000000
+  const limit = url === pathways.gastric.url ? 36_000_000 :
+    new URL(url).hostname === 'www.nkjx.gov.cn' ? 12_000_000 : 7_000_000
+  const seconds = pages && Object.values(pathways).some(s=>s.url===url) ? 90 : 35
   // Use compression for large tables and a compatible TLS client. The client never follows redirects automatically.
   let body: Buffer
   if (
-    url.endsWith('/fullTextXML') || [
+    url.endsWith('/fullTextXML') || Object.values(pathways).some(s => s.url === url) || [
       'ybj.huaibei.gov.cn',
       'ybj.fujian.gov.cn',
       'www.nkjx.gov.cn',
@@ -70,7 +73,7 @@ export async function publicDocument(
         '--proto',
         '=https',
         '--max-time',
-        '35',
+        String(seconds),
         '--max-filesize',
         String(limit),
         '-A',
@@ -79,7 +82,7 @@ export async function publicDocument(
         '\n%{http_code} %{redirect_url}',
         url,
       ],
-      { encoding: 'buffer', maxBuffer: limit + 4096, timeout: 37000 },
+      { encoding: 'buffer', maxBuffer: limit + 4096, timeout: (seconds + 2) * 1000 },
     )
     const boundary = stdout.lastIndexOf(10)
     const [code, location] = stdout

@@ -63,7 +63,10 @@ test('included English first visit items must not turn a quoted visit into an un
     { item:'First visit', cny:[1200,3800] as [number,number], note:'One visit' },
     { item:'Record review', cny:null, note:'Included in the first visit. No separate charge.' },
   ]}
+  assert.equal(assessmentFeeConflict(plan), undefined)
+  plan.medical.push({...plan.medical[0], item:'Specialist visit'})
   assert.ok(assessmentFeeConflict(plan))
+  plan.medical.pop()
   plan.medical[1].note = 'Price to confirm'
   assert.equal(assessmentFeeConflict(plan), undefined)
 })
@@ -114,4 +117,19 @@ test('international visits start on arrival, independent of surgery and appointm
   assert.equal(await read(row.replace('arrival', 'submitting records')), null)
   assert.equal(await read(row.replace('2–5','5–2')), null)
   assert.deepEqual(timeScope('consultationArrival', '脊柱外科', '融合术'), [])
+})
+
+test('unpriced treatment stays treatment when the exclusions concern another procedure',async()=>{
+  const {budgetScope}=await import('./comparisonScope.js')
+  for(const [item,standardNote] of [
+    ['质子照射治疗费','含评估、定位、计划、照射与复查，不含手术与化疗'],
+    ['Proton irradiation','Includes irradiation. Excludes surgery.'],
+    ['Irradiação','Inclui irradiação. Não inclui cirurgia.'],
+    ['Penyinaran','Termasuk penyinaran. Tidak termasuk operasi.'],
+    ['Penyinaran','Merangkumi penyinaran. Tidak termasuk pembedahan.'],
+  ]) {
+    const medical=[{item:'放疗定位与计划',cny:[100,250]},{item,cny:null}]
+    assert.equal(budgetScope({standard:'放疗评估与疗程',standardNote,medical}),'treatment')
+    assert.equal(budgetScope({standard:'放疗评估与计划',standardNote:'仅评估与计划，不含照射',medical}),'planning')
+  }
 })

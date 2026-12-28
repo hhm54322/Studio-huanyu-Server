@@ -52,7 +52,11 @@ const price = z.preprocess(
     .refine(([lo, hi]) => lo <= hi)
     .nullable(),
 )
-const line = z.object({ item: text, chartLabel: text.optional(), cny: price, note: text })
+// Optional on archived reports. Never infer a zero cost from a billing label.
+const line = z.object({
+  item: text, chartLabel: text.optional(), cny: price, note: text,
+  billing: z.enum(['separate', 'included', 'conditional', 'bundlable', 'historical', 'upgrade', 'replacement']).optional(),
+})
 const step = z.object({ title: text, description: text, time: text })
 const material = z.object({ title: text, description: text })
 const doctor = z.object({ role: text, department: text, duty: text, why: text })
@@ -155,6 +159,7 @@ export const budget = z.object({
   alternative: text,
   alternativeNote: text,
   alternativeCny: price,
+  alternativeBasis: z.enum(['independent', 'basePlus', 'variable']).optional(),
   medical: z.array(line).min(1).max(12),
   living: z.array(line).min(1).max(8),
   costAdvice: text,
@@ -215,7 +220,18 @@ export const team = z.object({
   upgrade: text,
   advancedQuestion: text,
   advancedAnswer: text,
-  family: text,
+  family: z.preprocess(value => {
+    // The pathway uses one legacy string. The later guide has its own
+    // three mandatory cards, which must still pass their full validation.
+    if (typeof value === 'string') return value
+    const card = z.union([
+      text, material.strict().transform(v => v.title + ' — ' + v.description),
+      z.tuple([text, text]).transform(pair => pair.join(' — ')),
+      z.object({advice:text}).strict().transform(v => v.advice),
+    ])
+    const cards = z.array(card).min(1).max(5).safeParse(Array.isArray(value) ? value : [value])
+    return cards.success ? cards.data.join(' · ') : value
+  }, text),
 })
 export const aningSchema = z.object({
   alert: text.optional(),

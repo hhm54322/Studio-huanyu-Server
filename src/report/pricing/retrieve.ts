@@ -1,3 +1,4 @@
+import { bAll } from "./benchmarks.js"
 import {refreshDiscovery} from './discovery.js'
 import { eligible, serviceGroups, type Group } from './departmentFees.js'
 import { resolvePackage } from './directory.js'
@@ -170,7 +171,7 @@ export function selectSources(text: string, japan: boolean, regions: string[] = 
       case 'whAxi':
       case 'shRelma':
       case 'smc':
-        return cart.test(text)
+        return cart.test(text) && !bAll.test(text)
       default:
         return beam
     }

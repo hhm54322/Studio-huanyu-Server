@@ -1,3 +1,4 @@
+import '../report/pricing/verifyBenchmarks.js'
 import { refreshAll } from '../report/pricing/retrieve.js'
 import { centreIds } from '../report/pricing/centres.js'
 import { dataDir } from '../report/pricing/refresh.js'

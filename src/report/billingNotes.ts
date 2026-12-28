@@ -1,3 +1,4 @@
+import { alignAnswers } from './priceAnswers.js'
 import type { GeneratedReport } from './types.js'
 import { total } from './aningBudget.js'
 
@@ -90,7 +91,7 @@ export function appendOnce(text: string, note: string, limit = 1200) {
   return text.includes(note) || text.length + 1 + note.length > limit ? text : (text + ' ' + note).trim()
 }
 
-const claimsEmpty = /(?:金额|价格|费用|中国.{0,6}数字).{0,15}(?:均?留空|均?为空|未填|暂不列|未列出)|(?:figures?|amounts?|prices?|estimates?|costs?|values?) (?:are|is|were|have been|has been) (?:all )?(?:not (?:filled|shown|listed|provided)|left\b|blank|empty|omitted)|(?:valores|preços).{0,24}(?:em branco|não foram preenchidos)|(?:angka|biaya|harga|amaun|kos|nilai).{0,25}(?:dikosongkan|kosong|tidak diisi)/i
+const claimsEmpty = /(?:china (?:rows?|costs?)|figures?|amounts?|prices?|estimates?|costs?|values?) (?:are|is|remain|shown as|left) [“"]?—|(?:preços?|valores?|harga|biaya|kos|jumlah|nilai|montante|custos?) (?:é|são|está|adalah|ialah|masih|ditulis|dipaparkan|ditampilkan) ?—|(?:金额|费用|总价|价格)(?:为|是|显示为) ?—|(?:amounts?|figures?|prices?) remain (?:—|blank|empty)|(?:金额|价格|费用|中国.{0,6}数字).{0,15}(?:均?留空|均?为空|未填|暂不列|未列出)|(?:figures?|amounts?|prices?|estimates?|costs?|values?) (?:are|is|were|have been|has been) (?:all )?(?:not (?:filled|shown|listed|provided)|left\b|blank|empty|omitted)|(?:valores|preços).{0,24}(?:em branco|não foram preenchidos)|(?:angka|biaya|harga|amaun|kos|nilai).{0,25}(?:dikosongkan|kosong|tidak diisi)/i
 const rank = /最大(?:一项|开支|支出|的费用|的开销|费用项)|(?:费用|开支|支出|占比)最大|占比最高|\b(?:largest|biggest|most expensive|maior (?:custo|despesa|parcela)|terbesar|paling besar)\b/i
 const visitComparison = /(?:您|你).{0,12}(?:对比|比较|两种术式|两种治疗)|options for comparison|your (?:comparison|question about .{0,50}(?:versus| vs\.? |compared))|sua comparação|perbandingan (?:anda|Anda)/i
 const feeQuestion = /费用|报价|总价|收费|估价|预算|总花费|花费|估算|\b(?:costs?|fees?|prices?|estimate|budget|self-pay|charge|custo|custos|orçamento|preço|estimativa|biaya|estimasi|kos|anggaran|caj)\b/i
@@ -107,28 +108,63 @@ export function reconcileBillingNotes(a: Report, locale: string) {
   if (!Object.hasOwn(billing, locale)) return
   const l = billing[locale as keyof typeof billing]
   const b = a.budget
+  // A separately itemised extra must not also drive the base price.
+  const stains = /免疫组化|immunohistoch|imuno.histo|imunohisto|\bIHC\b/i
+  const intensive = /重症监护|intensive care|\bICU\b|terapia intensiva|rawatan rapi|perawatan intensif/i
+  const [slides, routine] = {
+    zh:['按例收取已有切片复阅费，追加染色另计。','按疗程计常规支持治疗，重症监护另计。'],
+    en:['Per case for existing slides. Additional stains are separate.','Routine supportive care per course. Intensive care is separate.'],
+    pt:['Por caso com lâminas existentes. Colorações adicionais à parte.','Suporte de rotina por ciclo. Cuidados intensivos à parte.'],
+    ms:['Setiap kes bagi slaid sedia ada. Pewarnaan tambahan dicaj berasingan.','Sokongan rutin setiap kursus. Rawatan rapi dicaj berasingan.'],
+    id:['Per kasus untuk preparat yang ada. Pewarnaan tambahan ditagih terpisah.','Perawatan suportif rutin per rangkaian. Perawatan intensif ditagih terpisah.'],
+  }[locale as keyof typeof billing]
+  for (const row of b.medical) {
+    if (!row.cny || /另计|不含|separate|excluded|not included|à parte|berasingan|terpisah/i.test(row.note)) continue
+    const separate = (kind:RegExp) => b.extras?.some(x=>kind.test(x.item) && x.cny) && kind.test(row.note) && !kind.test(row.item)
+    if (/切片.*复|slide review|revisão de lâminas|semakan slaid|tinjauan preparat/i.test(row.item) && separate(stains)) row.note=slides
+    if (/支持治疗|supportive care|cuidados de suporte|rawatan sokongan|perawatan suportif/i.test(row.item) && separate(intensive) &&
+        /疗程|per (?:treatment )?course|por ciclo|setiap kursus|per rangkaian/i.test(row.note)) row.note=routine
+  }
   const domestic = a.world.routes.slice(0, 2).some(r => r.currency === 'CNY' && r.local)
   const sum = total(b.medical)
   // Older guides use a different question order. Never attach costs to
   // a question about timing or travel just because of its position.
   const faq = b.guide?.faq?.find(([question]) => feeQuestion.test(question) && !extraQuestion.test(question))
   const end = locale === 'zh' ? '。' : '.'
-  const outside = a.world.routes.slice(2).flatMap(row =>
-    row.country && !row.local ? [row.country.trim().toLowerCase()] : [])
+  const outside = a.world.routes.flatMap(row =>
+    row.country && !row.local && !/^(?:中国|China|Tiongkok|Cina)$/i.test(row.country) ? [row.country.trim().toLowerCase()] : [])
   function correct(text: string) {
     if (!claimsEmpty.test(text)) return text
     const original = sentences(text)
     const parts = original.filter(s =>
-      !claimsEmpty.test(s) ||
+      !claimsEmpty.test(s) || (!/(?:china|中国|all amounts|todos os valores|semua (?:jumlah|biaya))/i.test(s) && (
       outside.some(name => name && s.toLowerCase().includes(name)) ||
-      /(?:other countries|outside China|其他国家|其他地区|outros países|negara lain|\b(?:US|UK|USA)\b|alternative (?:figures|amounts|prices)|备选金额)/i.test(s))
+      /(?:other countries|outside China|其他国家|其他地区|outros países|negara lain|\b(?:US|UK|USA)\b|alternative (?:figures|amounts|prices)|备选金额)/i.test(s))))
     if (parts.length === original.length) return text
-    return appendOnce(parts.join(' '), l.priced)
+    const kept = parts.join(locale==='zh'?'':' ')
+    // Keep the estimate/quote distinction without duplicating the same
+    // warning when removing an obsolete display placeholder.
+    if (kept && original.some(line=>!parts.includes(line) && line.includes('—'))) return kept
+    return appendOnce(kept,l.priced)
   }
+  a.world.warning = a.world.warning?.replace(/listed separately below/gi, 'listed separately')
   if (domestic) {
     a.world.warning = correct(a.world.warning)
+    if (a.team.advancedAnswer) a.team.advancedAnswer=correct(a.team.advancedAnswer)
+    if (b.costAdvice) b.costAdvice=correct(b.costAdvice)
     if (Array.isArray(a.world.interpretation)) a.world.interpretation = a.world.interpretation.map(correct)
   }
+  if (b.alternativeNote && !b.alternativeCny) {
+    // Retain the reason a different procedure cannot be priced, without
+    // directing readers to a dash when the view displays a text label.
+    b.alternativeNote=b.alternativeNote
+      .replace(/Total price is — because ([a-z])/gi,(_,letter:string)=>letter.toUpperCase())
+      .replace(/ and the full course total is —\./gi,'.')
+      .replace(/，故总价留空/g,'')
+      .trim()
+  }
+  if (locale==='zh') for(const row of b.living??[])
+    row.note=row.note.replace(/(未住宿|无住宿)则为—/g,'$1则不计住宿费')
   if (sum && faq && claimsEmpty.test(faq[1])) {
     const answer = correct(faq[1])
     const items = b.medical.map(r => r.item).join(locale === 'zh' ? '、' : ' · ')
@@ -166,12 +202,10 @@ export function reconcileBillingNotes(a: Report, locale: string) {
     if (!merged) continue
     const note = l.bundle + ' ' + row.item + end + ' ' + l.merged + ' CNY ' + merged.map(n => n.toLocaleString('en-US')).join('–') + end
     b.standardNote = appendOnce(b.standardNote, note)
-    if (faq && !faq[1].includes(note)) {
-      const next = appendOnce(faq[1], note, 380)
-      // Preserve the response length contract, even for long item names.
-      if (next !== faq[1]) faq[1] = next
-      else if (b.standard.length + note.length + 3 <= 380) faq[1] = b.standard + end + ' ' + note
-    }
+    // Keep the original answer intact. Several independent discounts
+    // belong on their own rows, not in a single conditional FAQ total.
+    if (faq && b.medical.filter(r=>r.note?.includes(l.bundleDetail)).length===1)
+      faq[1] = appendOnce(faq[1], note, 380)
   }
   for (const row of b.extras ?? []) {
     if (units.test(row.item + ' ' + row.note) && /额外|追加|超出|extra |additional |adicionais|tambahan/i.test(row.item) && !count.test(row.note))
@@ -186,12 +220,19 @@ export function reconcileBillingNotes(a: Report, locale: string) {
       if (visitComparison.test(h.reason)) h.reason = l.reason
     }
   }
+  alignAnswers(a, locale as keyof typeof billing, faq)
 }
 
 // Keep the older, flat report fields consistent for saved links and clients
 // that still read those fields. Leave any unpriced range unpriced.
 export function syncBillingSummary(report: GeneratedReport) {
   const {budget, team, world} = report.aning
+  if(report.aning.pricing?.scenarios?.length && total(budget.medical)) {
+    // The hero consumes budget.message. Older clients read the flat treatment field.
+    const current=(s:string)=>s?.replace(/, but the total cost is withheld [^.]+\./gi,'.')
+    if (budget.message) budget.message=current(budget.message)
+    if (report.treatment) report.treatment=current(report.treatment)
+  }
   const money = (r: [number,number] | null) => r ? '￥' + r.join('–￥') : '—'
   if (report.plan && Array.isArray(report.plan.breakdown)) {
     report.plan.totalCost = money(total(budget.medical))
@@ -206,6 +247,9 @@ export function syncBillingSummary(report: GeneratedReport) {
     const current = team.hospitals.find(row => row.name === h.name && row.city === h.city)
     if (current) h.reason = current.reason
   }
+  if(report.highlights && world.interpretation?.length) report.highlights = [...world.interpretation]
+  if(report.plan?.timeline && team.timeline?.length)
+    report.plan.timeline = team.timeline.map(({time,title,description})=>({time,title,description}))
   const primary = report.advantages?.[0]
   if (primary?.label === budget.standard) primary.value = budget.standardNote
 }

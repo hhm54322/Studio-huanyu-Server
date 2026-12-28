@@ -135,13 +135,27 @@ test('model factors cannot set the score, independent extras never stack', () =>
     false,
   )
 })
-test('uncertain ranges get review without truncation, duplicate lines fail', () => {
+test('range width cannot invalidate, reprice or add warnings to an otherwise valid estimate', () => {
+  for (const locale of ['zh','en','pt','ms','id']) {
+    for (const high of [100, 250, 251, 3000]) {
+      const x = fixture()
+      x.medical[0].cny = [100, high]
+      x.alternativeCny = [100, high]
+      x.living[0].cny = [100, high]
+      x.extras[0].cny = [100, high]
+      assert.deepEqual(review(x), [])
+      const b = finalizeEstimate(x, locale)
+      assert.deepEqual(b.medical,x.medical)
+      assert.deepEqual(b.alternativeCny,x.alternativeCny)
+      assert.deepEqual(b.extras?.[0].cny,x.extras[0].cny)
+      assert.deepEqual(b.living[0].cny,x.living[0].cny)
+      assert.deepEqual(total(b.medical), [500, 600+high])
+      assert.doesNotMatch(b.reminders.join(' '), /区间较宽|Wide range|Rentang besar|Julat luas|Faixa ampla/)
+    }
+  }
+})
+test('duplicate charges are rejected regardless of width', () => {
   const x = fixture()
-  x.medical[0].cny = [100, 400]
-  assert.equal(review(x).length, 1)
-  const b = finalizeEstimate(x, 'zh')
-  assert.match(b.reminders[0], /区间较宽/)
-  assert.deepEqual(total(b.medical), [500, 1000])
   x.extras[0].item = x.medical[0].item
   assert.throws(() => finalizeEstimate(x, 'en'), /Overlapping/)
 })
@@ -150,9 +164,10 @@ test('unknown amount propagates only to related subtotals', () => {
   x.extras[0].cny = null
   x.living[0].cny = null
   const b = finalizeEstimate(x, 'en')
-  assert.match(b.reminders[0], /To confirm/)
-  assert.match(b.reminders[1], /To confirm/)
-  assert.match(b.reminders[2], /700–1,050/)
+  assert.doesNotMatch(b.reminders.join(' '), /To confirm|Medical and living costs/)
+  assert.ok(b.reminders[0].includes(x.extras[0].item))
+  assert.doesNotMatch(b.reminders[0], /Medical total/)
+  assert.match(b.reminders[1], /700–1,050/)
   assert.deepEqual(total(b.medical), [500, 750])
 })
 
@@ -192,7 +207,7 @@ test('PET-CT cannot be priced twice when already inside the staging line', () =>
   assert.equal(finalizeEstimate(x, 'zh').extras?.length, 1)
 })
 
-import { flaggedFees, amend, mergeRepair } from './feeReview.js'
+import { mergeRepair } from './feeReview.js'
 import {
   knowledgeFor,
   protectNarrative,
@@ -207,33 +222,10 @@ const noReferences: Evidence = {
   missing: [],
   flags: [],
 }
-test('only flagged fees can be patched, never a diagnosis, remainder or normal amount', () => {
-  const b = fixture()
-  b.medical[1].cny = [10, 90]
-  const targets = flaggedFees(b, noReferences)
+test('a field repair cannot rewrite other validated prices or the score', () => {
   assert.deepEqual(
-    targets.map((t) => t.id),
-    ['medical.1'],
-  )
-  const one = {
-    id: 'medical.1',
-    cny: [30, 90],
-    note: '计量单位纠正',
-    reason: 'unit',
-  }
-  const out = amend(b, targets, { changes: [one, { ...one, id: 'medical.0' }] })
-  assert.deepEqual(out.medical[0], b.medical[0])
-  assert.deepEqual(out.medical[1].cny, [30, 90])
-  assert.deepEqual(b.medical[1].cny, [10, 90])
-  assert.deepEqual(amend(b, targets, { changes: [one, one] }), b)
-  assert.deepEqual(amend(b, targets, { changes: [one], score: 100 }), b)
-  assert.deepEqual(
-    amend(b, targets, { changes: [{ ...one, cny: [90, 10] }] }),
-    b,
-  )
-  assert.deepEqual(
-    amend(b, targets, { changes: [{ ...one, cny: [500, 600] }] }),
-    b,
+    mergeRepair({message:'A',medical:[line([1,1000])]},['message'],{message:'B',medical:[line([3,4])]}),
+    {message:'B',medical:[line([1,1000])]},
   )
   assert.deepEqual(
     mergeRepair({ score: 70, medical: [] }, ['medical'], {

@@ -1,3 +1,6 @@
+import { applyPathways } from './pricing/scenarios.js'
+import { applyBeamExample } from './pricing/check.js'
+import { importArchiveItems } from './archiveInput.js'
 import { reconcileBillingNotes, syncBillingSummary } from './billingNotes.js'
 import { reconcileScenarios, describeDual } from './priceScenarios.js'
 import type { GeneratedReport } from './types.js'
@@ -92,9 +95,16 @@ const separateScenarios: Record<string,string> = {
   ms:'Anggaran setiap pilihan berasingan. Jangan jumlahkannya. Untuk penilaian sahaja, rujuk caj penilaian sahaja. Doktor akan mengesahkan sama ada rawatan sesuai.',
 }
 
-function reconcileCharges(a: Data, excluded: string, inconsistent: string, locale: string) {
+function reconcileCharges(a: Data, excluded: string, inconsistent: string, locale: string, need: string) {
   const {budget: b, world: w} = a
   const original = b.standard
+  const priorAlternative = b.alternative
+  // Remove only the retired system-generated comparison prefix. Preserve
+  // the actual service definition, pricing assumptions and exclusions.
+  for (const r of b.medical) {
+    const note=r.note?.replace(/^(?:与公示单项口径或金额有差异，须核对加收与接诊渠道。|Differs from public service rates\. Confirm inclusions and payer\.|Berbeda dari tarif publik\. Konfirmasikan cakupan dan pihak pembayar\.|Berbeza daripada kadar awam\. Sahkan skop dan pihak pembayar\.|Difere das tarifas públicas\. Confirme os itens incluídos e o responsável pelo pagamento\.)\s*/,'')
+    if (note) r.note = note
+  }
   const restricted = excludesIntervention(b.standardNote)
   const assessment = restricted || /仅评估不含治疗|(?:仅含|仅限|只含|只做).{0,18}(?:评估|检查|会诊)|不含手术|assessment only|consultation only/i.test(b.standardNote)
   const secondary = /术中|术后|住院|重症监护|植体植入|固定修复体|牙冠|inpatient|postoperative|intensive care|perioperative|intraoperative|early outpatient follow-up|复查与随访评估/i
@@ -135,11 +145,15 @@ function reconcileCharges(a: Data, excluded: string, inconsistent: string, local
     b.patientReminders = b.patientReminders?.filter(t => !wrong.test(t))
     b.uncertainty = b.uncertainty.replace(/\/?上颌窦相关处理/g, '')
   }
-  const revised = reconcileScenarios(b, locale)
-  if (revised) {
+  if (a.pricing) {
+    applyBeamExample(b, a.team, a.pricing, locale)
+    applyPathways(b,a.pricing,locale,need)
+  }
+  const revised = reconcileScenarios(b, locale, a.pricing)
+  if (revised || a.pricing?.scenarios?.length) {
     // Archived reminders may contain precomputed sums using the old base.
     b.reminders = b.reminders.filter(line => !/含此项的医疗合计|total medical|medical total with this item|total médico|total biaya medis|jumlah kos perubatan/i.test(line))
-    w.interpretation = []
+    // The interpretation is checked against the final scope below.
   }
   const scope = budgetScope(b)
   if (scope === 'treatment' && b.medical.some(r => interventionCharge(r.item)) && evaluationOnly(b.alternative || '') &&
@@ -191,6 +205,14 @@ function reconcileCharges(a: Data, excluded: string, inconsistent: string, local
   const key = (s: string) => s.normalize('NFKC').replace(/\s+/g, '').replace(/^调强放疗\(IMRT\)$/i, 'IMRT').toLowerCase()
   for (const [i, r] of w.routes.entries()) {
     const domestic = i < 2 && /^(?:中国|china|tiongkok|cina|🇨🇳)/i.test(r.country)
+    if (domestic && i===1 && priorAlternative!==b.alternative && key(r.method||'')===key(priorAlternative) &&
+        evaluationOnly(b.alternative) && b.alternativeCny) {
+      r.method=b.alternative
+      r.tech=b.alternativeNote
+      r.outcome=r.wait=r.experience=inconsistent
+      r.days=null
+      r.scores=[null,null,null,null,null]
+    }
     const same = domestic && !!r.method && key(r.method) === key(i ? oldAlternative : original)
     if ((domestic && !same) || contradictoryRoute(r.method, r.tech)) {
       r.tech = r.wait = r.outcome = r.experience = inconsistent
@@ -227,6 +249,7 @@ function reconcileCharges(a: Data, excluded: string, inconsistent: string, local
 // Only the detached public copy is updated. An archived score is never
 // invented, recalculated from another case, or written back to storage.
 export function normalizeSavedReport(report: GeneratedReport, locale: string, extra: Sources) {
+  importArchiveItems(report)
   const a = report.aning
   if (!a?.budget?.standard || !Array.isArray(a.budget.medical) || !a.world?.routes?.length ||
       !Array.isArray(a.team?.hospitals) || !a.team.timeline) return
@@ -234,7 +257,7 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
   const [unit, excluded, inconsistent, caption] = copy[locale as keyof typeof copy]
   const b = a.budget
   if ('score' in b) report.score = b.score
-  reconcileCharges(a, excluded, inconsistent, locale)
+  reconcileCharges(a, excluded, inconsistent, locale, report.need)
   a.team.hospitals = a.team.hospitals.filter((h,i,all) =>
     all.findIndex(row => row.name.trim() === h.name.trim() && row.city === h.city) === i)
   for (const h of a.team.hospitals) {

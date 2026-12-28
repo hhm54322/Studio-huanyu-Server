@@ -294,3 +294,10 @@ test('a misplaced FAQ carries both editable lines and the intended subject into 
   assert.equal(calls, 2)
   assert.match(draft.faq[0][1], /interpreter/)
 })
+
+test('suitability includes candidacy, with confirmed medical identifiers but never prices or dates', () => {
+  assert(!englishFaqIssue(4,'Am I eligible for CAR-T?', 'Eligibility depends on the centre reviewing your CD19 results.', 'CD19'))
+  assert(englishFaqIssue(4,'Am I eligible?', 'Your CD20 result is needed.', 'CD19'))
+  assert(englishFaqIssue(4,'Am I eligible?', 'In 7 days.', '7 days'))
+  assert(englishFaqIssue(4,'Am I eligible?', 'It costs USD500.', 'USD500'))
+})
