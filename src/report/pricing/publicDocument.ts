@@ -36,14 +36,15 @@ export async function publicDocument(
   hops = 0,
 ): Promise<{ doc: string; digest: string; checkedAt: string }> {
   if (form && url !== 'https://qd3y.cn/API/Handler.ashx') throw Error('Invalid public catalogue')
-  const limit = url === pathways.hangzhou.url ? 9_000_000 :
+  const feeAnnex = url === 'https://www.beijing.gov.cn/zhengce/zhengcefagui/202611/W020261106609020409996.doc'
+  const limit = feeAnnex ? 16_000_000 : url === pathways.hangzhou.url ? 9_000_000 :
     url === pathways.gastric.url ? 36_000_000 :
     new URL(url).hostname === 'www.nkjx.gov.cn' ? 12_000_000 : 7_000_000
   const seconds = pages && Object.values(pathways).some(s=>s.url===url) ? 90 : 35
   // Use compression for large tables and a compatible TLS client. The client never follows redirects automatically.
   let body: Buffer
   if (
-    url.endsWith('/fullTextXML') || Object.values(pathways).some(s => s.url === url) || [
+    feeAnnex || url.endsWith('/fullTextXML') || Object.values(pathways).some(s => s.url === url) || [
       'www.jining.gov.cn',
       'ybj.huaibei.gov.cn',
       'ybj.fujian.gov.cn',
@@ -59,6 +60,9 @@ export async function publicDocument(
       'www.england.nhs.uk',
       'www.cms.gov',
       'www.shca.org.cn',
+      'www.sgh.com.sg',
+      'www.shanghai.gov.cn', 'www.cicams.ac.cn', 'www.btch.edu.cn', 'www.bjcancer.org', 'ft.shdingzhidental.com',
+      'en.z2hospital.com', 'jiahui.com', 'www.jiahui.com',
       'rjvpn2.rjh.com.cn',
       'summitks.com',
       'scottishmedicines.org.uk',
@@ -148,7 +152,16 @@ export async function publicDocument(
   }
   const digest = createHash('sha256').update(body).digest('hex')
   let doc: string
-  if (pages) {
+  if (feeAnnex) {
+    // This public .doc is never executed. Only accept the specific audited
+    // binary and parse its contiguous, uncompressed tariff rows.
+    if (body.subarray(0,8).toString('hex') !== 'd0cf11e0a1b11ae1') throw Error('Expected Word tariff')
+    doc = body.toString('utf16le')
+  } else if (/^https:\/\/www\.btch\.edu\.cn\/images\/2026-12\/[0-9a-f]{32}\.jpg$/.test(url)) {
+    // Match the reviewed attachment by digest. Do not interpret it as HTML.
+    if (body.subarray(0,3).toString('hex') !== 'ffd8ff') throw Error('Expected screening package sheet')
+    doc=''
+  } else if (pages) {
     if (!body.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw Error('Expected PDF')
     const { PDFParse } = await import('pdf-parse')
     const pdf = new PDFParse({ data: new Uint8Array(body) })

@@ -38,6 +38,8 @@ export function unitMismatch(row:Line) {
 // Name the missing basis in the existing note. These rules cannot assign a
 // price, a drug, a procedure, a frequency or a new diagnosis to the patient.
 const bases:[RegExp,Basis][]=[
+  [/病理切片复阅|review of (?:your )?existing (?:tissue )?slides|revisão de lâminas|semakan slaid|tinjauan preparat/i,
+    t('按送审病例和切片范围计费，追加染色单列。','Based on the case and slides submitted. Additional stains are separate.','Berdasarkan kasus dan preparat yang ditinjau. Pewarnaan tambahan dihitung terpisah.','Berdasarkan kes dan slaid yang disemak. Pewarnaan tambahan dikira berasingan.','Conforme o caso e as lâminas analisadas. Colorações adicionais são cobradas à parte.')],
   [/穿颧|穿翼|zygomatic|pterygoid|zigom|pterigo/i,
     t('按同一牙弓的植体、手术及修复范围比较方案，不与常规种植费叠加。','Compare separate plans for the arch, placement method and restoration. Do not add the standard implant fee again.','Bandingkan rencana sesuai rahang, teknik dan restorasi tanpa menambah biaya implan standar lagi.','Bandingkan pelan mengikut rahang, teknik dan pemulihan tanpa menambah caj implan biasa sekali lagi.','Compare os planos por arcada, técnica e restauração, sem somar novamente o implante convencional.')],
   [/eye procedure|眼科操作|prosedur mata|procedimento ocular/i,

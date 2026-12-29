@@ -1,9 +1,18 @@
-import { consultationDepartments, isConsultationDepartment, internationalVisits, isVisitListing, visitEvidence } from './internationalVisits.js'
+import {courseSources, type CourseSource} from './courseSources.js'
+import { screeningMenu, readScreeningMenu } from './screeningMenu.js'
+import { officeSheets, confirmEyeSheet } from './providerSheet.js'
+import { clinicalService, clinicalServices } from './serviceEvidence.js'
+import { verifyBeijingEye } from './officeVisit.js'
+import { consultationDepartments, consultationSheets, isConsultationDepartment, internationalVisits, isVisitListing, pairedVisits, visitEvidence } from './internationalVisits.js'
 import {clinicalResources,clinicalResource,loadedArch,primary,imrt} from './clinicalResources.js'
 import {cohortMatches,cohorts,isCohort,readStudy} from './cohorts.js'
 import { technology } from './technology.js'
 import { departmental, dentalDirectory } from './departmentProfiles.js'
 import { publicDocument } from './publicDocument.js'
+import { comparisonSource, comparisonSources, verifyComparisonSource, type ComparisonClinic } from './comparisonVisit.js'
+import { isDentalGuide, type GuideKey } from './clinicGuideSources.js'
+import { internationalCourse, readInternationalCourse } from './internationalCart.js'
+import { publishedGuides } from './clinicPublication.js'
 import { SourceStore } from './refresh.js'
 import { hip, knee, cart, spine, dental, visible, applies } from './projects.js'
 import type { Evidence } from './catalog.js'
@@ -21,6 +30,7 @@ export const isProfile = (id: string) =>
     'pkuBreast',
     'shJiahui',
     'shInternational',
+    'shSinoCourse',
     'qmuEndoscopy',
     'tjuJoint',
     'tjuSpine',
@@ -33,6 +43,9 @@ export const isProfile = (id: string) =>
   ].includes(id)
 const oncologyIntake = (s: string) => /癌|恶性肿瘤|淋巴瘤|白血病|cancer|carcinoma|NSCLC/i.test(s)
 const monitors = {
+  ...comparisonSources,
+  btScreen:screeningMenu,
+  shSinoCourse:internationalCourse,
   // Published international patient itineraries, never booked dates or population statistics.
   oncologyArrival: {
     url: 'https://chinamedservices.com/cancer-treatment-wait-times-china/',
@@ -55,9 +68,14 @@ const monitors = {
     zh: '初诊及按需补充检查在华停留参考，不含手术和治疗，不与抵达后等待相加。',
     en: 'Stay for consultation with testing if needed. Excludes treatment. Do not add the arrival interval.',
   },
+  ...officeSheets,
+  ...courseSources,
   ...consultationDepartments,
   ...internationalVisits,
   ...clinicalResources,
+  ...Object.fromEntries(Object.entries(clinicalServices).map(([id, service]) => [id, {
+    ...service, match: service.indication,
+  }])) as { [K in keyof typeof clinicalServices]: typeof clinicalServices[K] & { match: (s: string) => boolean } },
   ...technology,
   ...cohorts,
   ...departmental,
@@ -129,6 +147,10 @@ const monitors = {
       'Carteyva®(relmacabtageneautoleucel,relma-cel)',
       'themedicationcostisexpectedtodecreasetoapproximatelyRMB300,000,',
       'theadjustedpricewillapplytoinfusionsadministeredonorafterJanuary1,2027,andisalsoavailabletointernationalpatients.',
+      'threeindicationsinadultpatients:',
+      'relapsedorrefractorylargeB-celllymphoma(r/rLBCL)',
+      'relapsedorrefractoryfollicularlymphoma(r/rFL)',
+      'relapsedorrefractorymantlecelllymphoma(r/rMCL)',
     ],
     zh: '嘉会国际医院 2026 年 11 月公告，瑞基奥仑赛预计药费约 30 万元，适用于 2027 年 1 月 1 日起回输的国际患者。仅限该药，非全程报价，需向院方核实',
     en: 'Jiahui, Nov 2026. Estimated relma-cel drug cost about CNY 300,000 for international patients infused on or after 1 Jan 2027. Drug only. Confirm with the hospital, not a full treatment quote.',
@@ -454,12 +476,10 @@ const monitors = {
       'internationalCAR-Tcelltherapycenter',
       'ZhouLili,thedirectorofhematology',
       '23-daytreatmentpackage',
-      '8to10millionyuan',
-      'SinoUnitedHealth,itonlytakesone-fifthofthecostincludingservice',
       'cellcollection,preparation,infusion,andrehabilitation',
     ],
-    zh: '上海市政府 2025 年报道，上海 SinoUnited 国际 CAR-T 中心，血液科 Zhou Lili。报道中的 23 天方案涵盖采集、制备、回输与康复，非排期承诺。受访者称含服务费用约为其所述海外费用（人民币 800 万至 1,000 万元）的五分之一，产品、住院及并发症范围未列，不能用作个人报价',
-    en: 'Shanghai government, 2025. SinoUnited International CAR-T Center, Zhou Lili. Reported 23-day package covers collection, preparation, infusion and rehabilitation. Actual timing varies. The interview cites one fifth of a CNY 8–10 million overseas example, including services. Product, admission and complication coverage unspecified. Not a quote.',
+    zh: '上海市政府 2025 年报道，上海曜影医院国际 CAR-T 中心提供采集、制备、回输与康复服务。实际安排需结合病情。',
+    en: 'Shanghai government, 2025. Shanghai SinoUnited Hospital international CAR-T centre. Collection, preparation, infusion and recovery. Individual schedules vary.',
   },
   hnHeme: {
     url: 'https://muhn.edu.cn/info/9222/151182.htm',
@@ -611,7 +631,16 @@ export const retiredRefs: Monitor[] = ['cms', 'nhs', 'qdLatest']
 export const monitorIds = (Object.keys(monitors) as Monitor[]).filter(
   (id) => !retiredRefs.includes(id),
 )
-const store = new SourceStore<Ref>()
+const store = new SourceStore<Ref>(undefined, undefined, row => row.courseOffer?.published)
+// Compare the billed facts for both first visits and saved reports. In
+// particular, a standard-clinic fee can change without a change to the
+// international fee in visitRates. The collection timestamp is not a change.
+export function referenceVersion(v:Ref){
+  if(v.id==='shSinoCourse')return JSON.stringify([v.id,v.url,v.digest,v.courseOffer])
+  return JSON.stringify([v.id,v.url,v.summary,v.summaryEn,v.planningDays,v.stagingDays,
+    v.id==='xhVision'?v.digest:undefined,v.visitRates,v.visitPairs,
+    v.visitSheets?.map(s=>[s.profile,s.url])])
+}
 async function qdData(form: string) {
   const data = await publicDocument('https://qd3y.cn/API/Handler.ashx', undefined, 'utf8', form)
   const body = JSON.parse(data.doc)
@@ -748,6 +777,14 @@ export function currentBenchmark(id: Monitor, page: string, checkedAt: string) {
   return (s: string) => s
 }
 export async function readReference(id: Monitor, get = publicDocument): Promise<Ref | null> {
+  if(comparisonSource(id)){
+    const {url,zh,en}=comparisonSources[id]
+    const {doc,checkedAt,digest}=await get(url)
+    if(!verifyComparisonSource(id,doc))return null
+    return {id,url,checkedAt,digest,summary:zh,summaryEn:en}
+  }
+  if (id === 'shSinoCourse') return readInternationalCourse(get)
+  if (id === 'btScreen') return readScreeningMenu(get)
   if (id === 'qdLatest') return latest()
   const meta = monitors[id]
   let downloaded
@@ -773,7 +810,12 @@ export async function readReference(id: Monitor, get = publicDocument): Promise<
   if (isVisitListing(id)) {
     const rates = visitEvidence(id, doc, checkedAt)
     if (!rates) return null
+    const sheets = rates.length ? [] : await consultationSheets(id, downloaded, get)
+    const pairs=rates.length ? pairedVisits(id,doc,checkedAt) : []
+    for (const sheet of sheets) rates.push(...sheet.rates)
     return { id, url: meta.url, checkedAt, digest, visitRates: rates,
+      ...(pairs.length ? {visitPairs:pairs} : {}),
+      ...(sheets.length ? { visitSheets: sheets.map(s => s.proof) } : {}),
       summary: rates.length ? meta.zh : '北京协和医院相关专科诊疗方向，仅作初诊参考，国际门诊费用与接诊另核。',
       summaryEn: rates.length ? meta.en : 'PUMCH specialty directory. Confirm international fees and appointment availability separately.' }
   }
@@ -793,6 +835,12 @@ export async function readReference(id: Monitor, get = publicDocument): Promise<
     const clean=visible(body).replace(/\s/g,'')
     if(!resource.verify.every(token=>clean.includes(token)))return null
     return {id,url:'https://doi.org/'+resource.doi,checkedAt,digest,summary:resource.zh,summaryEn:resource.en}
+  }
+  if (id === 'npcStandardCourse' && /article-type="retraction"|ref-type="retraction-in"/i.test(doc)) return null
+  if (id === 'xhVision'||id==='bjVision') {
+    if (id==='xhVision'?!confirmEyeSheet(doc):!verifyBeijingEye(doc,digest)) return null
+    const sheet = officeSheets[id]
+    return { id, checkedAt, digest, url:sheet.url, summary:sheet.zh, summaryEn:sheet.en }
   }
   let text = visible(doc)
   let url = meta.url
@@ -823,6 +871,7 @@ export async function readReference(id: Monitor, get = publicDocument): Promise<
     '',
   )
   if (!meta.verify.every((v) => page.includes(v))) return null
+  if (id === 'shRelmaIntl' && /(?:no(?:t|longer)(?:valid|available|applicable)|(?:offer|price|notice)(?:hasbeen|is)?(?:withdrawn|revoked|superseded|cancelled|canceled|expired)|(?:revised|corrected|updated)price)/i.test(page)) return null
   if (isScheduleExample(id)) {
     const pattern = id === 'oncologyArrival'
       ? /Yourfirstin-personconsultationhappenswithin(\d{1,2})[–-](\d{1,2})daysofarrival\./i
@@ -918,6 +967,8 @@ export async function lookupReferences(
     if (force) return true
     // The itinerary depends on the visit, never on incidental treatment keywords.
     if (isScheduleExample(id)) return matchesReference(id, visitCategory)
+    const service=clinicalService(id)
+    if(service)return service.indication(intent) && service.procedure(standard)
     const resource=clinicalResource(id)
     if(resource)return resource.match(intent+' '+standard)
     if (isCohort(id)) {
@@ -956,10 +1007,10 @@ export async function lookupReferences(
         id,
         () => readReference(id),
         force,
-        (v) => v.url + v.summary + v.summaryEn + [v.planningDays, v.stagingDays, JSON.stringify(v.visitRates)].join('|'),
+        referenceVersion,
         // A cold, verified source can exceed the preview budget. Rejoin
         // its current request for the final score without forcing a refetch.
-        scoringSnapshot && (isProfile(id) || isConsultationDepartment(id) || isVisitListing(id) || isScheduleExample(id) || clinicalResource(id) || 'timing' in monitors[id]) ? 39000 : 9000,
+        scoringSnapshot && (isProfile(id) || isConsultationDepartment(id) || isVisitListing(id) || isScheduleExample(id) || clinicalResource(id) || clinicalService(id) || 'timing' in monitors[id]) ? 39000 : 9000,
       ),
     ),
   )
@@ -974,6 +1025,13 @@ export function resourceFacts(id:string, disease:string,standard:string):readonl
   const source=monitors[id as Monitor]
   const plan=disease+' '+standard
   if(!source.match(plan))return []
+  // A department biography can establish the procedures it explicitly lists,
+  // never a package, a price or availability at a different institution.
+  if (id === 'xmuDental' && /(?:种植|植体|implan|all[ -]?on)/i.test(standard) &&
+      /固定修复|固定桥|fixed (?:bridge|prosthes)|prótese fixa|(?:jembatan|jambatan|prostesis) (?:tetap|kekal)/i.test(standard) &&
+      !/穿颧|穿翼|zygom|pterygoid/i.test(standard)) return ['institution','specialtyProfile']
+  const service=clinicalService(id)
+  if(service)return service.indication(disease) && service.procedure(standard) ? ['institution'] : []
   if(Object.hasOwn(technology,id)){
     if(!source.match(standard))return []
     return 'facts' in source ? source.facts : ['delivery','technicalReport']
@@ -988,12 +1046,49 @@ export function resourceFacts(id:string, disease:string,standard:string):readonl
 
 // Older reports have no structured itinerary. Reuse the public source cache
 // without a full price lookup or any patient data in the request.
-export async function archivedVisitReferences() {
+export async function archivedVisitReferences(
+  score?: { intent: string; standard: string; migrate?:boolean; disease?:string }, includePlanning = true, office = false, courses: CourseSource[] = [],
+  consultation?: keyof typeof internationalVisits,
+  screening = false,
+  providerNotices: ('shRelmaIntl'|'shSinoCourse')[] = [],
+  overseasClinic?: ComparisonClinic,
+  clinicAccess: GuideKey[] = [],
+) {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return []
-  const ids = ['consultationArrival', 'consultationStay'] as const
-  const result = await Promise.all(ids.map(id =>
+  const ids = new Set<Monitor>(includePlanning ? ['consultationArrival','consultationStay'] : [])
+  if (office) { ids.add('xhVision'); ids.add('bjVision') }
+  if (consultation && isVisitListing(consultation)) ids.add(consultation)
+  if (screening) ids.add('btScreen')
+  for (const id of providerNotices) if (id==='shSinoCourse' || id==='shRelmaIntl') ids.add(id)
+  for (const id of clinicAccess) if (isDentalGuide(id)) ids.add(id)
+  if(overseasClinic && comparisonSource(overseasClinic)) {
+    ids.add('sgSpecialist')
+    ids.add(overseasClinic)
+  }
+  for(const id of courses) ids.add(id)
+  if (score && !score.migrate) {
+    const { intent, standard } = score
+    for (const id of monitorIds) {
+      const service = clinicalService(id)
+      if (service ? service.indication(intent) && service.procedure(standard)
+        : (isConsultationDepartment(id) || isVisitListing(id) || isProfile(id) || isScheduleExample(id))
+          && id !== 'btGeneral' && matchesReference(id,intent)) ids.add(id)
+    }
+  }
+  const migration=score?.migrate ?
+    lookupReferences(score.intent+' '+score.standard,false,[],score.intent,score.standard,true,score.disease)
+    : undefined
+  const requested = [...ids]
+  const initial = await Promise.all(requested.map(id =>
     store.get(id, () => readReference(id), false,
-      v => v.url + v.summary + v.summaryEn + [v.planningDays, v.stagingDays, JSON.stringify(v.visitRates)].join('|'), 1800),
+      referenceVersion,
+      // An explicitly requested fee can require the clinic's dated sheet.
+      // Bound that work separately from optional comparison and planning data.
+      id === consultation || id === 'shSinoCourse' ? 9000 : comparisonSource(id) ? 750 : 1800),
   ))
-  return result.filter((r): r is Ref => !!r)
+  const matched=(await migration)?.references ?? []
+  // A short guide lookup can finish while the same request is waiting for
+  // its fee sheet. Re-read validated entries together without waiting again.
+  const available=initial.map((row,i)=>row ?? store.current(requested[i])).filter((r): r is Ref => !!r)
+  return [...available,...matched.filter(r=>!ids.has(r.id as Monitor)),...publishedGuides(clinicAccess)]
 }

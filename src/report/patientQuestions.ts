@@ -62,7 +62,7 @@ const answers = {
 
 type Context = { complaint?: string; desiredCare?: string; urgent?: boolean; mismatch?: boolean }
 export function answerIssue(opening: string, priority: string, data: Context) {
-  if ((!data.complaint && !data.desiredCare) || data.urgent || data.mismatch) return
+  if ((!data.complaint && !data.desiredCare) || data.mismatch) return
   const questions = patientQuestions(data.complaint || '', data.desiredCare)
   // An echo of the question cannot count as its answer.
   const content = (opening + '。' + priority)
@@ -70,12 +70,12 @@ export function answerIssue(opening: string, priority: string, data: Context) {
     .filter((s) => !/^(?:你|您)(?:最)?(?:关心|想知道|想了解|问的是|想问)/.test(s.trim()))
     .join(' ')
   const missing = questions.slice(0, 2).filter((q) => {
-    if (!answers[q.name].test(content)) return true
+    if (!answers[q.name].test(content) && !(q.name==='cost' && mentionsCharge(content))) return true
     if (
       q.name === 'cost' &&
       /预算要算|主要花在|费用包括|费用包含|花在哪/.test(data.complaint || '')
     )
-      return !/费项|项目|手术费|耗材|麻醉|药费|检查费|材料|住院费|假体|治疗费|化验费|设备|单价|床位|另计|另算|收费清单/.test(
+      return !/费项|项目|手术费|耗材|麻醉|药费|检查费|材料|住院费|假体|治疗费|化验费|设备|单价|床位|另计|另算|收费清单|(?:问诊|诊查|会诊|病理|复核|挂号|面诊|门诊|影像|翻译|护理|加收)费/.test(
         content,
       )
     return false
@@ -130,11 +130,12 @@ export function faqIssue(index: number, question: string, answer: string) {
 
 // Do not mistake the fee for the paid report for the cost being checked.
 // A specific consultation or procedure fee need not also say “费用”.
-export function upgradeCoversCost(line: string) {
+function mentionsCharge(line: string) {
   return /费用|费项|预算|报价|总价|价格|开支|开销|花费|收费|花多少钱|价目|金额|[\p{Script=Han}A-Za-z]{2,}费/u.test(
-    line.replace(/付费|收费(?:的)?专业版|自费|免费|缴费/g, ''),
+    line.replace(/付费|收费(?:的)?(?:专业(?:版|报告|评估|意见)|专家(?:评估|咨询|会诊|复核))|自费|免费|缴费/g, ''),
   )
 }
+export const upgradeCoversCost=mentionsCharge
 
 // The FAQ keys are stable across languages. Return the topic to the editor
 // even if both lines of the pair have drifted to the same unrelated subject.

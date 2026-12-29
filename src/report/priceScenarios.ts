@@ -1,8 +1,15 @@
+import { splitCellConditions } from './pricing/conditionalServices.js'
+import {reconcileStages} from './pricing/stageBudget.js'
+import { alignOptionalCopy, deferredVisitItem, dependentVisit } from './pricing/visitItems.js'
+import {reconcileCourse, separateParticleOptions} from './pricing/courseBudget.js'
+import { removeImportedAmounts, reconcileJointEpisode } from './pricing/episode.js'
+import { applyVisitSheet } from './pricing/providerSheet.js'
+import { priceOfficeVisit, usesBeijingRate } from './pricing/officeVisit.js'
 import { applyOptionalRates } from './pricing/optional.js'
 import { separateConditionalFees } from './serviceScope.js'
-import { appendOnce, assessment, billing, planning } from './billingNotes.js'
+import { appendOnce, assessment, billing, planning, alignBundleScope } from './billingNotes.js'
 import type { GeneratedReport } from './types.js'
-import { chargeCopy, classifyCharges, replacePackage, isOptionalReserve, isAlternative, overlapsBase } from './chargeScope.js'
+import { chargeCopy, classifyCharges, isOptionalReserve, isAlternative, overlapsBase } from './chargeScope.js'
 import type { Evidence } from './pricing/catalog.js'
 import { total } from './aningBudget.js'
 import { budgetScope } from './comparisonScope.js'
@@ -13,49 +20,55 @@ type Quote = Pick<Budget, 'standard' | 'alternative' | 'medical' | 'extras' | 'a
 const copy = {
   zh: {
     separate: '本预算按操作费和耗材费分开收取估算。如医院按包价收费，请确认包含项目，已含的耗材不要重复计费。',
-    conditional: '只按医生确认需要的项目另计。具体项目未确定，请按下方各项增量询价，不要把全部可选费用相加。',
+    assessmentOnly: '仅含追加评估，不含治疗。是否增加检查由医生决定。',
+    conditional: '是否需要补做检查由医生判断，先确认项目和次数，再核对增加的费用。',
     extended: '包含基础评估及下列按需追加的评估，不含治疗。此金额已含基础评估费，请勿重复相加。',
     independent: '两种情况分别估算，请勿相加。仅评估时参考门诊方案。治疗预算只在医生确认适用时供参考。',
   },
   en: {
     separate: 'This estimate prices the procedure and supplies separately. Confirm the package contents and do not pay again for included supplies.',
-    conditional: 'Only tests ordered by your doctor add to the cost. Confirm the tests and individual charges below. Do not add all optional items together.',
+    assessmentOnly: 'Additional assessment only. Treatment is excluded. Your doctor will decide which tests are needed.',
+    conditional: 'Your doctor will decide if further tests are needed. Check which tests and how many before budgeting for them.',
     extended: 'Includes the initial assessment and the additional assessment below, without treatment. Do not add the initial fee again.',
     independent: 'Use the outpatient estimate for assessment alone. The treatment estimate applies only if your doctor confirms suitability. Do not add the two estimates.',
   },
   id: {
     separate: 'Biaya tindakan dan bahan dihitung terpisah. Periksa isi paket agar bahan yang sudah termasuk tidak ditagih lagi.',
-    conditional: 'Hanya pemeriksaan yang diminta dokter yang dikenai biaya tambahan. Konfirmasikan jenis dan biaya satuan di bawah ini. Jangan jumlahkan semua pilihan.',
+    assessmentOnly: 'Hanya evaluasi tambahan, tanpa pengobatan. Dokter akan menentukan pemeriksaan yang diperlukan.',
+    conditional: 'Dokter akan menilai perlunya pemeriksaan tambahan. Pastikan jenis dan jumlahnya sebelum menghitung biaya.',
     extended: 'Mencakup evaluasi awal dan evaluasi tambahan di bawah ini, tanpa pengobatan. Jangan menambahkan biaya evaluasi awal lagi.',
     independent: 'Untuk evaluasi saja, gunakan estimasi rawat jalan. Estimasi pengobatan hanya berlaku bila dokter menyatakan sesuai. Jangan jumlahkan keduanya.',
   },
   ms: {
     separate: 'Caj prosedur dan bahan dikira berasingan. Sahkan kandungan pakej supaya bahan yang telah termasuk tidak dicaj dua kali.',
-    conditional: 'Hanya pemeriksaan yang diminta doktor dikenakan caj tambahan. Sahkan jenis dan caj setiap pemeriksaan di bawah. Jangan jumlahkan semua pilihan.',
+    assessmentOnly: 'Penilaian tambahan sahaja, tanpa rawatan. Doktor akan menentukan ujian yang diperlukan.',
+    conditional: 'Doktor akan menilai keperluan ujian tambahan. Semak jenis dan bilangannya sebelum mengira kos.',
     extended: 'Termasuk penilaian awal dan penilaian tambahan di bawah, tanpa rawatan. Jangan tambah kos penilaian awal sekali lagi.',
     independent: 'Untuk penilaian sahaja, rujuk anggaran pesakit luar. Anggaran rawatan hanya terpakai jika doktor mengesahkan kesesuaian. Jangan jumlahkan kedua-duanya.',
   },
   pt: {
     separate: 'O procedimento e os materiais foram estimados separadamente. Confirme o conteúdo do pacote para não pagar de novo por materiais já incluídos.',
-    conditional: 'Apenas os exames solicitados pelo médico geram custos adicionais. Confirme os exames e os valores individuais abaixo. Não some todos os itens opcionais.',
+    assessmentOnly: 'Apenas avaliação adicional, sem tratamento. O médico indicará os exames necessários.',
+    conditional: 'O médico avaliará se precisa de mais exames. Confirme quais são e quantos antes de calcular os custos.',
     extended: 'Inclui a avaliação inicial e a avaliação adicional indicada abaixo, sem tratamento. Não some novamente a avaliação inicial.',
     independent: 'Para avaliação isolada, consulte a estimativa ambulatorial. O orçamento do tratamento só se aplica se o médico confirmar a indicação. Não some os valores.',
   },
 }
 
-// Only explicit conditions on the charge itself qualify. A test with a missing
-// price or a note about a possible repeat does not become optional by default.
-const optional = /是否加做由医生(?:决定|判断)|(?:^|[，；。;, ])按需加做|仅在.{1,18}时(?:加做|收取|计费)|仅在.{0,12}需要时|仅按需|only (?:if|when) (?:medically )?(?:needed|required|indicated|ordered)|optional test|apenas (?:se (?:necessári[oa]|indicad[oa])|acrescentad[oa] após)|somente se necessári[oa]|(?:hanya |cuma )(?:jika|bila|apabila) (?:diperlukan|perlu|diindikasikan|disarankan)/i
-const bundled = /有(?:些|的)医院(?:已|会|可能)?(?:打包|包含|合并)|部分医院.{0,9}(?:打包|包含|合并)|(?:some (?:hospitals|cent(?:er|re)s) (?:may )?(?:bundle|include) (?:it|this)|(?:may|can) be bundled\b)|(?:sebagian|beberapa|sesetengah) (?:rumah sakit|hospital).{0,32}(?:termasuk|menggabungkan|merangkumi|digabung|disertakan)|alguns hospitais.{0,28}(?:incluem|incluir|agrupam)|(?:listed|billed|charged) separately.{0,40}(?:bundles|if included|included only)|(?:可|可能)(?:合并|并入|计入|包含).{0,32}(?:单收|单独|另收|分开|另计)|(?:may|can) be (?:bundled|included).{0,50}(?:separately|separate charge)|(?:bisa|boleh|dapat) (?:digabung|disatukan|termasuk).{0,55}(?:terpisah|berasingan)|pode (?:ser incluíd[oa]|estar incluíd[oa]).{0,60}(?:separad[oa]|à parte)/i
 const material = /耗材|植入物|假体|supplies|consumables|implant materials|materiais|bahan (?:habis pakai|guna habis|implan)/i
 const noSeparateSupply = /不另(?:收取?|计)(?:取)?(?:植入物|耗材|材料)(?:费用?|款)?|(?:no separate (?:fee|charge) for (?:supplies|consumables)|(?:supplies|consumables) (?:are )?(?:included|not billed separately))|materiais (?:incluídos|sem cobrança adicional)|bahan (?:habis pakai|guna habis|implan) (?:sudah termasuk|tidak (?:dicaj|ditagih) (?:berasingan|terpisah))/i
 const extraTests = /补充检查|按需补查|加做检查|additional (?:tests|investigations)|exames (?:adicionais|complementares)|pemeriksaan tambahan|ujian tambahan/i
+const openSet=/具体项目以.{0,12}开单|随实际开立项目|所需项目未定|tests? (?:will )?depend on (?:the )?doctor|tests? (?:not yet|to be) specified|exames a definir|ujian belum (?:ditetapkan|ditentukan)|jenis pemeriksaan belum ditentukan/i
+const incrementOnly=/在(?:初诊|原价|基准|基础费用)之外.{0,10}(?:按次|另|加做)|^仅(?:为|计|含)(?:加项|增项|追加|额外)|only (?:the )?(?:added|extra|additional) (?:check |test )?(?:costs?|fees?)|add-on (?:cost|fee) only|(?:hanya|cuma) (?:biaya|caj|kos) tambahan|apenas (?:o |os )?(?:custo|valor)s? adicio(?:nal|nais)/i
+function unpricedVisitOption(b:Quote) {
+  if(b.alternativeBasis==='basePlus')return false
+  const note=b.alternativeNote || ''
+  return incrementOnly.test(note) || (/^加做/.test(b.alternative) && /按项计费|按次加做/.test(note)) ||
+    (extraTests.test(b.alternative) && openSet.test(note))
+}
 const feasibility = /可行性|适用性|feasibility|viabilidade|kelayakan|kebolehlaksanaan/i
 const evaluation = /评估|复核|assessment|evaluation|consulta|avaliação|penilaian|evaluasi|konsultasi/i
 
-// Match the trigger for the charge, not a possible repeat mentioned
-// after the description of an already necessary service.
-const triggered = /^(?:only (?:if|when)|apenas (?:se|quando)|somente (?:se|quando)|hanya (?:jika|bila|apabila)|仅在|仅当)|(?:may|can) be waived (?:if|when)|(?:可免收|可免除|免收此项|可减免此项)|pode ser dispensad[oa] se|(?:dapat|boleh) (?:dibebaskan|dikecualikan) (?:jika|apabila)/i
 const modalities = [
   /影像|拍片|磁共振|imaging|scan|imagem|pencitraan|pengimejan|\b(?:CT|MRI)\b/i,
   /监测|监护|monitoring|monitoriza|monitoramento|pemantauan/i,
@@ -96,19 +109,45 @@ function reconcileExtras(b: Quote, labels: typeof billing[keyof typeof billing])
   b.alternativeNote = appendOnce(b.alternativeNote, b.alternativeCny ? labels.additive : labels.uncertain)
 }
 
-export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evidence, 'records'|'scenarios'|'optionalPrices'>, need='') {
+// The initial model draft and previously saved budgets share this partition.
+export function separateVisitOptions(b:Quote,locale:string) {
+  const separated=splitCellConditions(b,locale as keyof typeof copy)
+  const reserve = /^(?:conditional reserve|optional reserve|仅作备用|仅为预备金|reserva condicional|dana cadangan bersyarat|rizab bersyarat)/i
+  const options = b.medical.filter(row => row.billing === 'conditional' ||
+    isOptionalReserve(row) || deferredVisitItem(row,b) || reserve.test(row.note))
+  dependentVisit(b,options)
+  const fixed = b.medical.filter(row => !options.includes(row))
+  const changed = !!(options.length && fixed.length)
+  if (changed) {
+    b.medical = fixed
+    alignOptionalCopy(b,options,locale as keyof typeof copy)
+    const names = new Set(options.map(r => r.item))
+    b.extras = [...options, ...(b.extras ?? []).filter(r => !names.has(r.item))]
+  }
+  return changed || separated
+}
+
+export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evidence, 'records'|'scenarios'|'optionalPrices'|'budgetBasis'|'references'>, need='') {
   if (!Object.hasOwn(copy, locale)) return false
   const labels = copy[locale as keyof typeof copy]
   const terms = billing[locale as keyof typeof billing]
   const records = evidence?.records ?? []
   const notices = chargeCopy[locale as keyof typeof chargeCopy]
+  alignBundleScope(b, locale as keyof typeof billing)
   const before = b.medical.length
   if (b.extras) {
     const draft = {medical:b.medical,extras:b.extras,standardNote:b.standardNote || ''}
     separateConditionalFees(draft)
     b.medical = draft.medical
   }
-  const { matched, revised } = classifyCharges(b, records, notices)
+  const lang = locale as keyof typeof copy
+  for(const row of b.extras ?? []) {
+    if(lang==='zh')row.item=row.item.replace(/[（(]假设情景增量[）)]$/,'')
+  }
+  const retired = evidence && removeImportedAmounts(b,evidence,lang)
+  const course = reconcileCourse(b,lang,evidence,need)
+  const joint = evidence && reconcileJointEpisode(b,lang,evidence,need)
+  const { revised } = classifyCharges(b, records, notices)
   // The item heading must reflect an explicit supplies-only description,
   // even if the draft used a broader implant category.
   for (const row of b.medical) {
@@ -120,33 +159,19 @@ export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evi
   }
   if (b.extras) b.extras = b.extras.filter(r => r.billing === 'upgrade' ||
     (!isAlternative(r,b) && !overlapsBase(r,b)))
-  const condition = /(?:\bif (?:clinically )?(?:required|indicated|necessary|needed)|\bas needed|somente se necessário|se necessári[oa]|jika perlu|bila diperlukan|apabila diperlukan|按需另计|如需另计)[.)。 ）]*$/i
-  const reserve = /^(?:conditional reserve|optional reserve|仅作备用|仅为预备金|reserva condicional|dana cadangan bersyarat|rizab bersyarat)/i
-  const options = b.medical.filter(row => row.billing === 'conditional' ||
-    isOptionalReserve(row) || condition.test(row.item) || reserve.test(row.note) || optional.test(row.note) || triggered.test(row.note?.trim()))
-  const fixed = b.medical.filter(row => !options.includes(row))
-  const changed = !!(options.length && fixed.length) &&
-    new Set([...options, ...(b.extras ?? [])].map(r => r.item)).size <= 16
-  if (changed) {
-    b.medical = fixed
-    const names = new Set(options.map(r => r.item))
-    b.extras = [...options, ...(b.extras ?? []).filter(r => !names.has(r.item))]
-  }
+  const changed = separateVisitOptions(b,locale)
+  const beijing = usesBeijingRate(b,evidence)
+  const posted = !beijing && applyVisitSheet(b,locale,evidence,need)
   for (const row of b.medical) {
     if (!row.cny) continue
     if (noSeparateSupply.test(row.note) && b.medical.some(r => r !== row && r.cny && material.test(r.item))) {
       row.note = row.note.replace(noSeparateSupply, '').replace(/[,，、;；]\s*(?=[。.]|$)/g, '').replace(/^\s*[。.]/, '').trim()
       row.note = [row.note, labels.separate].filter(Boolean).join(' ')
     }
-    if ((row.billing === 'bundlable' || bundled.test(row.note)) && !row.note.includes(terms.bundleDetail)) {
-      const merged = total(b.medical.filter(r => r !== row))
-      if (merged) row.note = appendOnce(row.note, terms.bundleDetail + ' CNY ' + merged.map(n => n.toLocaleString('en-US')).join('–') + (locale === 'zh' ? '。' : '.'))
-    }
   }
-  const replaced = matched && replacePackage(b, matched, notices)
-  // Remove historic course caps before adding any assessment explanation.
-  if (assessment.test(b.alternative) || planning.test(b.alternative))
-    b.alternativeNote = (b.alternativeNote ?? '').replace(oldCap, '').trim() || terms.variable
+  // A component ceiling is not a quote for any primary or alternative.
+  if (oldCap.test(b.alternativeNote ?? ''))
+    b.alternativeNote = b.alternativeNote.replace(oldCap, '').trim() || terms.variable
   const rows = b.extras ?? []
   if (planning.test(b.alternative) && budgetScope(b) === 'consultation' &&
       ![...rows, ...b.medical].some(r => planning.test(r.item) || r.item === terms.planning) &&
@@ -154,50 +179,45 @@ export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evi
     b.extras = [...rows, {item: terms.planning, cny: null, note: terms.variable}]
     b.alternativeNote = appendOnce(b.alternativeNote, terms.variable)
   }
-  applyOptionalRates(b, locale as keyof typeof copy, evidence, need)
+  if (evidence?.scenarios?.some(r=>r.unit==='slide-review')) {
+    // Retire the derived sum as well as its obsolete cross-provider source.
+    if (b.alternativeBasis==='basePlus') {
+      b.alternativeBasis='variable'
+      b.alternativeCny=null
+      b.alternativeNote=b.planComparison=b.costAdvice=labels.conditional
+      b.alternativeDescription=terms.variable
+    }
+  }
+  const repriced=applyOptionalRates(b, locale as keyof typeof copy, evidence, need)
   reconcileExtras(b, terms)
   const extras = b.extras ?? []
   const additions = extras.filter(row => feasibility.test(row.item) && evaluation.test(row.item))
-  // Only total the primary visit plus one identified read. A menu of
-  // additional tests has no single price and is never summed wholesale.
-  const example = evidence?.scenarios?.find(s=>s.unit==='slide-review')
-  const slide = example && extras.find(r=>r.item===example.item && r.cny?.every((v,i)=>v===example.cny[i]))
-  if (slide && budgetScope(b)==='consultation' && (!b.alternativeCny || b.alternativeBasis==='basePlus') &&
-      /病理复核|切片(?:复阅|复核)|repeat pathology|slide review|revisão de lâminas|semakan slaid|tinjauan preparat/i.test(b.alternative) &&
-      !/多学科|染色|活检|影像|追加检查|分子|imaging|bi[oó]ps|stain|FISH|IHC|extra tests|molecular|MDT|pewarnaan|coloração/i.test(b.alternative) &&
-      total(b.medical)) {
-    const note = {
-      zh:'自费预算示例含初诊及一次已有切片复阅，不含追加检测。',
-      en:'Self-pay example including the initial visit and one review of existing slides. Additional tests excluded.',
-      pt:'Exemplo particular com consulta inicial e uma revisão de lâminas existentes. Sem exames adicionais.',
-      id:'Contoh biaya mandiri meliputi konsultasi awal dan satu tinjauan preparat yang ada, tanpa tes tambahan.',
-      ms:'Contoh bayaran sendiri termasuk lawatan awal dan satu semakan slaid sedia ada, tanpa ujian tambahan.',
-    }[locale as keyof typeof copy]
-    b.alternativeBasis='basePlus'
-    b.alternativeCny=total([...b.medical,slide])
-    b.alternativeNote=b.planComparison=note
-    b.alternativeDescription=slide.note
-    b.costAdvice=note
-  } else if (feasibility.test(b.alternative) && evaluation.test(b.alternative) && additions.length === 1 &&
-      evaluation.test(b.standard) && (changed || b.alternativeNote === labels.extended)) {
+  if (feasibility.test(b.alternative) && evaluation.test(b.alternative) && additions.length === 1 &&
+      evaluation.test(b.standard) && (changed || b.alternativeNote === labels.extended || b.alternativeNote === labels.assessmentOnly)) {
     // Only derive a combined range when the additional evaluation is actually
     // itemised. Never promote a treatment tariff or a price cap to a total.
     b.alternativeCny = total([...b.medical, ...additions])
-    b.alternativeNote = labels.extended
+    b.alternativeBasis = b.alternativeCny ? 'basePlus' : 'variable'
+    b.alternativeNote = b.alternativeCny ? labels.extended : labels.assessmentOnly
     b.alternativeDescription = additions[0].item
-    b.planComparison = labels.extended
-  } else if (extras.length && budgetScope(b) === 'consultation' &&
+    b.planComparison = b.alternativeNote
+  } else if (unpricedVisitOption(b) || (extras.length && budgetScope(b) === 'consultation' &&
     (b.alternativeBasis === 'variable' || /按需复评|按需再评估|on[ -]demand reassessment|reavaliação (?:se necessário|sob demanda)|(?:evaluasi|penilaian) (?:lanjutan|semula) (?:jika|bila)/i.test(b.alternative) ||
     (extraTests.test(b.alternative) &&
-      /按需|如需|as (?:needed|required)|if (?:needed|required)|conforme|sesuai kebutuhan|ikut keperluan/i.test(b.alternative + ' ' + b.alternativeNote)))) {
+      /按需|如需|as (?:needed|required)|if (?:needed|required)|conforme|sesuai kebutuhan|ikut keperluan/i.test(b.alternative + ' ' + b.alternativeNote))))) {
     // A variable menu has no single price. Preserve the itemised increments.
     b.alternativeCny = null
     b.alternativeBasis = 'variable'
-    b.alternativeNote = labels.conditional
-    b.planComparison = labels.conditional
-    b.alternativeDescription = terms.variable
+    if (!unpricedVisitOption(b)) {
+      b.alternativeNote = labels.conditional
+      b.planComparison = labels.conditional
+      b.alternativeDescription = terms.variable
+    }
   }
-  return before !== b.medical.length || changed || revised || replaced
+  const office = beijing && priceOfficeVisit(b,lang,evidence,need)
+  const particles=separateParticleOptions(b,lang,evidence,need)
+  const stages=reconcileStages(b,lang,evidence,need)
+  return !!(office || particles || stages || retired || course || joint || posted || repriced || before !== b.medical.length || changed || revised)
 }
 
 export function describeDual(b: Quote, locale: string) {

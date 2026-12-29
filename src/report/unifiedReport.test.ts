@@ -19,6 +19,8 @@ test('one structured pipeline for every intake, including package prices, urgenc
   const line = {item:'打包检查',cny:[1000,1500],note:'示例'}
   let uploadStatus = ''
   let missingDuration = false
+  let incompletePathway=false
+  let fieldPatches=0
   let patchedDuration = false
   let shortPatches = 0
   let incompleteNotes = 0
@@ -42,16 +44,16 @@ test('one structured pipeline for every intake, including package prices, urgenc
     if(facts.requiredJSON){
       const rows=(n:number)=>repeat(n,i=>['问题'+'甲乙丙丁戊己庚'[i],'解答'])
       const guide={courseTitle:'检查周期',timingLabels:['按阶段','按预约','复诊决定'],captions:['检查范围','行程安排','提前预约门诊','分步评估'],
-        opening:facts.facts.score==null?'先核实专科能否接诊。':'可行性评分为'+facts.facts.score+'分',priority:'先咨询',next:facts.facts.urgent ? '先在当地就诊' : '先确认手头材料能否用于付费专业版，核对费用并匹配医院。',uncertainty:'还需面诊',
-        interpretation:repairWorld?['修正一','修正二','修正三']:['一','二','三'],timeline:repeat(4,()=>({...task,time:'预约'})),duration:'行程摘要',
+        opening:facts.facts.score==null?(facts.facts.urgent?'在中国，牙体牙髓科可结合检查和牙片判断牙根是否受累、患牙能否保留。':'先核实专科能否接诊。'):'可行性评分为'+facts.facts.score+'分',priority:facts.facts.urgent?'牙髓是否感染会影响补牙还是根管治疗的选择。':'先咨询',next:facts.facts.urgent ? '现在可咨询国内专科医生，了解保牙的费用和复诊次数。' : '先确认手头材料能否用于付费专业版，核对费用并匹配医院。',uncertainty:'还需面诊',
+        interpretation:repairWorld?['问清检查费是否包括报告解读。','修正二','修正三']:['一','二','三'],timeline:repeat(4,()=>({...task,time:'预约'})),duration:'行程摘要',
         faq:[['语言不通怎么办？','预约时可说明翻译需求。'],['需要多少费用？','先分开看医疗费和生活预算。'],['还有额外收费吗？','问清哪些检查另算。'],['怎么选医院？','找能接诊的科室。'],['比较什么方案？','请医生判断是否适合。'],['如何复查？','与当地医生约好复诊。'],['何时出发？','先确认预约。']],family:[...rows(2),['自己','轮换休息']],serviceIntro:['先看材料','当面交流','联合讨论']}
       if (missingGuideLines && facts.requiredJSON.interpretation) {
         assert.deepEqual(Object.keys(facts.requiredJSON.interpretation), ['compare', 'tradeoff', 'question'])
         guideRetries.push(facts.round)
         if (facts.round) assert.deepEqual(facts.fields, ['interpretation'])
         const interpretation = --missingGuideLines
-          ? {compare:'对照', question:'问医生'}
-          : {question:'问医生', tradeoff:'条件', compare:'对照'}
+          ? {compare:'先问检查是否含复诊费用。', question:'请问医生哪些结果会影响下一步？'}
+          : {question:'请问医生哪些结果会影响下一步？', tradeoff:'问清拿到结果后是否需要再次面诊。', compare:'先问检查是否含复诊费用。'}
         return Response.json({choices:[{message:{content:JSON.stringify({...guide, interpretation})}}]})
       }
       return Response.json({choices:[{message:{content:JSON.stringify(guide)}}]})
@@ -59,7 +61,7 @@ test('one structured pipeline for every intake, including package prices, urgenc
     let result
     if (facts.correctionContext?.fields?.includes('interpretation')) {
       assert.ok(facts.correctionContext.routes.length>=2)
-      result={interpretation:['修正一','修正二','修正三'],routes:[],warning:'不可覆盖'}
+      result={interpretation:['问清检查费是否包括报告解读。','修正二','修正三'],routes:[],warning:'不可覆盖'}
     } else if (facts.mandatoryRows) {
       worldCalls++
       if (interruptComparison) {
@@ -116,6 +118,19 @@ test('one structured pipeline for every intake, including package prices, urgenc
       }
       result={...result,reminders:[]}
     }
+    if (incompletePathway && result && 'timeline' in result) {
+      if(!facts.correctionContext) {
+        result={...result,preparation:[...result.preparation, {title:'incomplete'}],background:null,upgrade:[]}
+      } else {
+        assert.deepEqual(facts.correctionContext.fields,['preparation','background','upgrade'])
+        assert.deepEqual(Object.keys(facts.requiredPathway),facts.correctionContext.fields)
+        assert.equal(facts.requiredPathway.preparation.length,5)
+        assert.equal(facts.correctionContext.previous,undefined)
+        assert.ok(!sys.includes('support 为2个'))
+        if(!fieldPatches++)return Response.json({choices:[{finish_reason:'length',message:{content:'{"preparation":['}}]})
+        result={requiredPathway:{preparation:repeat(5,()=>task),background:'相关病史',upgrade:'核对专科方向',family:'不得覆盖'}}
+      }
+    }
     if (missingDuration && result && 'timeline' in result) {
       if (facts.correctionContext) {
         assert.deepEqual(facts.correctionContext.fields,['duration'])
@@ -155,7 +170,11 @@ test('one structured pipeline for every intake, including package prices, urgenc
     if (purpose==='dental') {
       assert.equal(data.team.hospitals.length,1)
       assert.match(data.team.hospitals[0].name,/鼎植/)
-      assert.ok(data.alert)
+      assert.match(data.alert??'',/牙医/)
+      assert.match(data.budget.message,/保留|保住/)
+      assert.match(data.budget.next,/国内.*(?:费用|多少钱)/)
+      assert.ok(data.budget.medical.length && data.world.routes.length && data.team.timeline.length)
+      assert.doesNotMatch(data.budget.message,/先在当地|安排跨境/)
     }
   }
   scopeMode='fix'
@@ -175,30 +194,37 @@ test('one structured pipeline for every intake, including package prices, urgenc
   missingDuration=true
   const repaired=aningSchema.parse((await generateReport(input('dental'),'QA')).aning)
   assert.ok(patchedDuration)
-  assert.equal(repaired.team.duration,'行程摘要')
+  assert.equal(repaired.team.duration,'先确认初诊和取结果的日期。')
   assert.equal(repaired.team.family,'陪同')
   shortPatches=2
   const retried=aningSchema.parse((await generateReport(input('dental'),'QA')).aning)
   assert.equal(retried.team.family,'陪同')
-  assert.equal(retried.team.duration,'行程摘要')
+  assert.equal(retried.team.duration,repaired.team.duration)
   shortPatches=4
   await assert.rejects(generateReport(input('dental'),'QA'),/Invalid report section pathway/)
   assert.equal(shortPatches,1)
   missingDuration=false
+  incompletePathway=true
+  const patchedPath=aningSchema.parse((await generateReport(input('dental'),'QA')).aning)
+  assert.equal(fieldPatches,2)
+  assert.equal(patchedPath.team.family,'陪同')
+  assert.equal(patchedPath.team.preparation.length,5)
+  assert.equal(patchedPath.team.background,'相关病史')
+  incompletePathway=false
   const uploaded = input('dental')
   uploaded.parsedFiles.push({originalName:'QA',mimeType:'text/plain',parser:'test',status:'failed',text:'',summary:'',metadata:{}})
   assert.ok((await generateReport(uploaded, 'QA')).aning)
   assert.equal(uploadStatus, 'unreadable')
   repairWorld = true
   const patchedWorld = (await generateReport(input('dental'),'QA')).aning!
-  assert.equal(patchedWorld.world.interpretation[0],'修正一')
+  assert.equal(patchedWorld.world.interpretation[0],'问清检查费是否包括报告解读。')
   assert.ok(patchedWorld.world.routes.length >= 2)
   assert.ok(!patchedWorld.world.warning.includes('不可覆盖'))
   repairWorld = false
   missingGuideLines = 3
   const repairedGuide = await generateReport(input('dental'), 'QA')
   assert.deepEqual(guideRetries, [0, 1, 2])
-  assert.deepEqual(repairedGuide.aning.world.interpretation, ['对照', '条件', '问医生'])
+  assert.deepEqual(repairedGuide.aning.world.interpretation, ['先问检查是否含复诊费用。', '问清拿到结果后是否需要再次面诊。', '请问医生哪些结果会影响下一步？'])
   assert.deepEqual(repairedGuide.highlights, repairedGuide.aning.world.interpretation)
   missingGuideLines = 4
   await assert.rejects(generateReport(input('dental'), 'QA'), /REPORT_COPY_STRUCTURE: interpretation/)

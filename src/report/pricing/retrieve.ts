@@ -1,3 +1,4 @@
+import { refreshClinicGuides } from './clinicPublication.js'
 import { bAll } from "./benchmarks.js"
 import {refreshDiscovery} from './discovery.js'
 import { eligible, serviceGroups, type Group } from './departmentFees.js'
@@ -9,6 +10,7 @@ import { lookupReferences, qdDocument } from './references.js'
 import { annualExpiry, visible, hip, knee, spine, cart, dental, radiation } from './projects.js'
 import { lookupVolumes, centreIds } from './centres.js'
 import { publicDocument } from './publicDocument.js'
+import { refreshExchange } from './exchange.js'
 import { sources, sourceIds, readTariffs, type SourceId, type Evidence } from './catalog.js'
 type RecordRow = Evidence['records'][number]
 const store = new SourceStore<RecordRow>()
@@ -42,7 +44,7 @@ export function complete(id: SourceId, row: RecordRow) {
 export async function download(id: SourceId): Promise<RecordRow | null> {
   const s = sources[id]
   const pages =
-    id === 'ah'
+    id === 'bjVisit' ? [142] : id === 'ah'
       ? [1, 3, 32, 35, 38]
       : id === 'smc'
         ? [1, 15]
@@ -225,13 +227,14 @@ export async function includeArrivedTariffs(evidence: Evidence): Promise<Evidenc
 
 export async function refreshAll() {
   if (process.env.REPORT_PRICE_LOOKUP === 'false')
-    return { fees: await retrieve(sourceIds), counts: [], refs: { references: [], flags: [] } }
+    return { fees: await retrieve(sourceIds), counts: [], refs: { references: [], flags: [] }, exchange:null }
   // Expiry must be recorded even if no report requests this source.
   await Promise.all(sourceIds.filter((id) => !valid(id)).map((id) => cached(id, true)))
-  const [fees, counts, refs] = await Promise.all([
+  const [fees, counts, refs, exchange] = await Promise.all([
     retrieve(sourceIds, (id) => cached(id, true)),
     lookupVolumes(true),
     lookupReferences('', true),
+    refreshExchange().catch(()=>null),
   ])
   if (counts.length !== centreIds.length || fees.missing.length || refs.flags.length)
     console.warn(
@@ -240,7 +243,7 @@ export async function refreshAll() {
       refs.flags,
       centreIds.filter((id) => !counts.some((c) => c.id === id)),
     )
-  return { fees, counts, refs }
+  return { fees, counts, refs, exchange }
 }
 export function startPriceRefresh() {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return () => {}
@@ -252,9 +255,11 @@ export function startPriceRefresh() {
     const startedAt = new Date().toISOString()
     const previousStartedAt = lastStartedAt
     lastStartedAt = startedAt
+    void refreshClinicGuides().catch(()=>console.warn('Clinic guide refresh unavailable'))
     void refreshDiscovery().catch(()=>console.warn('Literature discovery unavailable'))
-    const { fees, counts, refs } = await refreshAll()
+    const { fees, counts, refs, exchange } = await refreshAll()
     const missing = [
+      ...(!exchange ? ['ecb-daily'] : []),
       ...fees.missing,
       ...refs.flags,
       ...centreIds.filter((id) => !counts.some((c) => c.id === id)),
@@ -270,6 +275,7 @@ export function startPriceRefresh() {
       prices: fees.records.length,
       volumes: counts.length,
       references: refs.references.length,
+      exchange:exchange?.day,
       missing,
     }
     try {

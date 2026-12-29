@@ -194,7 +194,7 @@ export const generatedReportSchema = z.object({
   layoutSections: z.array(reportLayoutSectionSchema).optional(),
   ...reportComparisonFields,
   disclaimer: z.string(),
-  generatedBy: z.enum(['llm', 'rules']),
+  generatedBy: z.enum(['llm', 'rules', 'knowledge']),
   aning: aningSchema,
   freeAssessmentVersion: z.literal(1).optional(),
   generatedAt: z.string().datetime().optional(),

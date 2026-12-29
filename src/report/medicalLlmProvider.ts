@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { config } from '../config.js'
+import { recordMedicalCall, type KnowledgeStats } from './reportKnowledge.js'
 import { appendExpertKnowledge } from '../expert/knowledge.js'
 
 export type MedicalLlmMessage = {
@@ -117,6 +118,7 @@ export const medicalLlmUsageTotals = (metrics: MedicalLlmUsageMetrics) => {
   }
   return {
     ...totals,
+    ...(metrics.knowledge?{knowledge:metrics.knowledge}:{}),
     logicalRequests: metrics.logicalRequests,
     httpRequests: metrics.httpRequests,
     missingUsage: metrics.httpRequests - totals.reportedResponses,
@@ -146,6 +148,7 @@ export type MedicalLlmRequestUsage = UsageCounts & {
 }
 
 export type MedicalLlmUsageMetrics = {
+  knowledge?:KnowledgeStats
   logicalRequests: number
   successfulLogicalRequests: number
   failedLogicalRequests: number
@@ -194,6 +197,11 @@ export const createMedicalLlmUsageMetrics = (): MedicalLlmUsageMetrics => ({
   httpRequests: 0,
   requests: [],
 })
+
+export function countKnowledge(stats:KnowledgeStats){
+  const metrics=medicalLlmUsageStorage.getStore()
+  if(metrics)metrics.knowledge=stats
+}
 
 export const runWithMedicalLlmUsageMetrics = async <T>(
   metrics: MedicalLlmUsageMetrics,
@@ -470,6 +478,7 @@ const getRequestVariants = (settings: ProviderSettings, options: RequestOptions)
 export const requestMedicalChatCompletion = async (options: RequestOptions) => {
   const settings = getProviderSettings(options.purpose)
   if (!settings) return null
+  recordMedicalCall()
   options = {
     ...options,
     messages: appendExpertKnowledge(options.messages, options.expertKnowledgeModules),

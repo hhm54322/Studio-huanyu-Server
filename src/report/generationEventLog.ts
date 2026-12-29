@@ -49,7 +49,7 @@ export type ReportGenerationEvent = {
   llmUsage?: ReturnType<typeof medicalLlmUsageTotals>
   llmUsageByModel?: ReturnType<typeof medicalLlmUsageByModel>
   parsedFileMetrics?: ParsedFileMetric[]
-  generatedBy?: 'llm' | 'rules'
+  generatedBy?: 'llm' | 'rules' | 'knowledge'
   errorCode?: string
   errorMessage?: string
   provider: string

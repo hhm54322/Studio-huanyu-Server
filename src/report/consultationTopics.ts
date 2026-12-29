@@ -181,7 +181,7 @@ const names = new Map<string,string>()
 for (const labels of consultationTopics) {
   for (const name of labels) names.set(key(name),labels[0])
 }
-const synonyms = {
+export const consultationAliases = {
   '膝骨关节炎': ['osteoarthritis of the knee','osteoarthritis of knee','gonarthrosis','artrose do joelho','osteoartritis sendi lutut'],
   '股骨头坏死': ['femoral head osteonecrosis','osteonecrosis of the femoral head','femoral head necrosis','osteonecrose da cabeça do fêmur','nekrosis kepala femur'],
   '发育性髋关节发育不良': ['hip dysplasia','developmental hip dysplasia','displasia do quadril','displasia panggul','displasia pinggul'],
@@ -200,7 +200,7 @@ const synonyms = {
   '脊柱疾病':['spine disorders','spinal disease'],
   '脑动静脉畸形（AVM）':['brain AVM'],
 }
-for (const [topic, terms] of Object.entries(synonyms)) for (const term of terms) names.set(key(term),topic)
+for (const [topic, terms] of Object.entries(consultationAliases)) for (const term of terms) names.set(key(term),topic)
 
 export function consultationTopic(text: string) {
   return names.get(key(text)) ?? text

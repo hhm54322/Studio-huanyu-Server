@@ -33,10 +33,13 @@ function foreignFields(value: string, locale: string) {
 
 function chinese(value: string) {
   return value
+    .replace(/[\u2f00-\u2fd5]/gu, radical=>radical.normalize('NFKC'))
+    .replace(/[⻅⻢⻜⻬⻔⻓]/gu, radical=>({ '⻅':'见','⻢':'马','⻜':'飞','⻬':'齐','⻔':'门','⻓':'长' })[radical] ?? radical)
     .replace(/(?:中国行?|国内)?local(?:与|和|、)usd(?:固定)?(?:为(?:null|—)|留空)[，,]?/g,'')
     .replace(/(?:无合理估计处为null|alternativeCny为(?:null|—))/g,'未给出可靠报价')
     .replace(/\bnull\b/gi,'未提供')
     .replace(/\s*\bversus\b\s*/gi,'或')
+    .replace(/基因检测扩展\s*panel/gi,'扩展基因检测组合')
     .replace(/检测\s*panel/gi,'检测组合')
     .replace(/cadence按工作日核实时/g,'治疗频次按工作日核实')
     .replace(/穿颧穿翼\s*Longer\s*路径/g,'穿颧穿翼路径')
@@ -83,6 +86,39 @@ function pendingCopy(value:string, field?:string) {
     .replace(/旺季可能延长，待核实/g,'旺季可能延长，以院方排期为准')
 }
 
+// The two Malay-speaking locales share medical abbreviations but have
+// different billing vocabulary. Keep clinical names, source URLs and actual
+// citations intact, even when a word also appears in a price description.
+const vocabulary = {
+  ms: {
+    'anggaran mandiri':'anggaran bayaran sendiri','semak dokter':'semak dengan doktor',
+    skenario:'senario',dokter:'doktor',pasien:'pesakit',setelah:'selepas',perawatan:'rawatan',
+    jadwal:'jadual',pencitraan:'pengimejan',operasi:'pembedahan',
+  },
+  id: {
+    'kantor mitra':'klinik mitra','kantor biasa rumah sakit':'layanan reguler rumah sakit',
+    'kutipan kursus penuh':'penawaran biaya satu rangkaian pengobatan lengkap',
+    'kutipan harga':'penawaran harga','kutipan resmi':'penawaran biaya resmi',
+    'kutipan lengkap':'penawaran biaya lengkap','kutipan rumah sakit':'penawaran biaya rumah sakit',
+    'kutipan tertulis':'penawaran biaya tertulis','kutipan biaya':'penawaran biaya',
+    'anggaran mandiri penuh':'biaya pribadi','anggaran mandiri':'biaya pribadi',
+    'skenario mandiri penuh':'skenario pembayaran pribadi','swadaya penuh':'biaya pribadi',swadaya:'biaya pribadi',
+    'mandiri penuh':'pembayaran pribadi penuh',
+  },
+  pt: {
+    planeamento:'planejamento',internamento:'internação',rastreio:'rastreamento',controlo:'controle',
+    cancro:'câncer','pelo doente':'pelo paciente','ex trazido':'exame apresentado',
+  },
+}
+function glossary(terms: Record<string,string>){
+  const pattern=new RegExp('\\b(?:'+Object.keys(terms).sort((a,b)=>b.length-a.length).join('|')+')\\b','gi')
+  return (text:string)=>text.replace(pattern, word=>{
+    const label=terms[word.toLowerCase()]
+    return /^\p{Lu}/u.test(word) ? label[0].toUpperCase()+label.slice(1) : label
+  })
+}
+const localTerms = {ms:glossary(vocabulary.ms),id:glossary(vocabulary.id),pt:glossary(vocabulary.pt)}
+
 // Run after assembling a new report, and on the detached copy of an old one.
 // Keep links, abbreviations, procedure names and all numbers intact.
 export function cleanReportCopy(report: GeneratedReport, locale: string): GeneratedReport {
@@ -94,8 +130,11 @@ export function cleanReportCopy(report: GeneratedReport, locale: string): Genera
       return plain.split(/(https?:\/\/[^\s，。；]+|data:image\/\S+)/i).map((s,i)=>{
         if (i%2) return s
         if (locale === 'zh') return pendingCopy(chinese(s),field).replace(/\btertiary(?: (?:general )?hospital)?\b/gi,'三级医院')
-        s = foreignFields(s, locale)
+        s = foreignFields(s, locale).replace(/\bOniology\b/gi,'Oncology')
+        if(locale==='ms'||locale==='id'||locale==='pt')s=localTerms[locale](s)
         if (locale === 'ms') return s
+          .replace(/\bsamaada\b/gi,'sama ada')
+          .replace(/laporan tertulis/gi,'laporan bertulis')
           .replace(/\btertiary\b/gi, 'peringkat tertiari')
           .replace(/\bplus\b/g, 'dan')
           .replace(/\bbawa kepala asal MRI\b/gi, 'membawa imej MRI kepala yang asal')
@@ -106,6 +145,10 @@ export function cleanReportCopy(report: GeneratedReport, locale: string): Genera
           .replace(/\s*\(upgrade\)/gi, '')
           .replace(/\breview\b/gi,'tinjauan').replace(/\bimaging\b/gi,'pencitraan')
         if (locale === 'pt') return s
+          .replace(/\bCom (?:extras|medical)(?:\.\d+|\[\d+\])\s*[“"]([^"”]{1,144})[”"] apresenta risco de cobrança duplicada[^.]*\./gi,
+            'Confirme se “$1” já faz parte desta avaliação para evitar pagar duas vezes.')
+          .replace(/\bparticular e autofinanciado\b/gi,'com pagamento particular')
+          .replace(/(?<!\p{L})autosserviço(?!\p{L})(?! (?:digital|eletrônico|do portal))/giu,'pagamento particular')
           .replace(/(cenários?) de autópsia/gi,'$1 de pagamento particular')
           .replace(/\btertiary\b/gi, 'nível terciário')
           .replace(/(?<!\p{L})iões(?!\p{L})/gu, 'íons')

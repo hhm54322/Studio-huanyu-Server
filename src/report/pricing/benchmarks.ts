@@ -1,7 +1,6 @@
 import { projects } from './projects.js'
 // Reviewed examples are a separate evidence class from the hospital's quote.
-// An individual listing is not a payable bill. Only the named, dated scenarios
-// with an explicit unit and indication in scenarios.ts may consume one.
+// An individual listing is not a payable bill. Use these records for verification only.
 export const sources = {
   axicabtagene: {
     url:projects.whAxi.url, date:projects.whAxi.date, unit:'dose', cny:1200000,
@@ -42,66 +41,4 @@ export const sources = {
   },
 }
 export const bAll = /(?:\bB(?:-cell )?[\s‑–-]?ALL\b|LLA[- ]B\b|(?:LLA|ALL) sel B|B(?:细胞|系)急性淋巴(?:细胞)?白血病|急性B淋巴细胞白血病|B[- ]cell acute lymphoblastic leuk[ae]+mia|leucemia (?:linfoblástica|linfoide) aguda (?:de células )?B\b|leukemia limfoblastik akut (?:sel )?B\b)/i
-const relapsed = /复发|难治|relaps|refrat|refract|recidiv|refrakt|kambuh|berulang|r\/r\b/i
-const pediatric = /儿童|未成年|小儿|患儿|p[aá]e?diatr|child|infant|crian[çc]a|anak|kanak|(?:^|\D)(?:1[0-7]|[1-9])\s*(?:岁|years?[- ]old|anos|tahun)/i
-const otherProduct = /axicabtagene|relmacabtagene|阿基仑赛|瑞基奥仑赛|brexucabtagene|tisagenlecleucel|Kymriah|Tecartus|Yescarta|BCMA/i
-const cart = /CAR[\s‐‑–-]?T\b|嵌合抗原受体|纳基奥仑赛|inaticabtagene/i
 export const productItem = /细胞(?:制剂|产品|药品)|CAR[\s‑-]?T制剂|纳基奥仑赛|(?:cell |CAR[\s‑-]?T )?(?:drug |cell )?product\b|produto (?:de células|celular|CAR)|produk (?:sel|CAR)|inaticabtagene/i
-export const visitItem = /门诊|初诊|问诊|consultation|consulta\b|konsultasi|rawat jalan|pesakit luar/i
-export function productExample(text:string) {
-  return cart.test(text) && bAll.test(text) && relapsed.test(text) && !pediatric.test(text) &&
-    !otherProduct.test(text) && !/无复发|未复发|(?:no (?:signs? of )?|without (?:treatment or )?)relapse|not (?:relapsed|refractory)/i.test(text)
-}
-export function adultAtGeneration(birth?:string) {
-  const ageCutoff = new Date()
-  ageCutoff.setUTCFullYear(ageCutoff.getUTCFullYear()-18)
-  return !!birth && /^\d{4}-\d\d-\d\d$/.test(birth) && new Date(birth) <= ageCutoff
-}
-
-export function lymphomaExample(text:string) {
-  if (otherProduct.test(text.replace(/瑞基奥仑赛|relmacabtagene/gi,'')) ||
-      /未复发|无复发|(?:no (?:signs? of )?|without (?:treatment or )?)relapse|not (?:relapsed|refractory)|(?:非|non[- ])B[- ]?(?:细胞|cell)|T[- ]?(?:细胞|cell|sel)|sel T\b|células T\b/i.test(text.replace(new RegExp(cart.source,'gi'),''))) return false
-  if (!cart.test(text) || bAll.test(text) || pediatric.test(text) || !relapsed.test(text) ||
-    !/淋巴瘤|lymphoma|linfoma|limfoma|\b(?:D?LBCL|LDGCB)\b/i.test(text) ||
-    /霍奇金|(?<!non[- ])Hodgkin|T细胞淋巴瘤|T[- ]cell lymphoma|BCMA|纳基奥仑赛|inaticabtagene|tisagenlecleucel|brexucabtagene|Kymriah|Tecartus/i.test(text.replace(/非霍奇金/g,''))) return false
-  return true
-}
-
-export function examples(text:string, review:boolean, birth?:string) {
-  const leukemia=productExample(text)
-  const lymphoma=lymphomaExample(text)
-  return [
-    ...(adultAtGeneration(birth) && !review && (leukemia || lymphoma) ? [{
-      scope:(leukemia?'成人复发或难治性B-ALL，纳基奥仑赛':'仅适用于成人复发或难治大B细胞淋巴瘤获批适应证，瑞基奥仑赛')+'，每针公开标价示例。仅药品，不等于现价或国际报价，不得从此信息推断分型或用药。服务端按注明日期的单针示例单列',
-      cny:leukemia?sources.product.cny:sources.product.relma,date:sources.product.date,unit:sources.product.unit,
-    }] : []),
-    ...(visitItem.test(text) || review ? [{
-      scope:'广安门医院国际部仅门诊诊查费，非综合评估、病理或翻译套餐，不跨院套价',
-      cny:sources.visit.cny,unit:sources.visit.unit,
-    }] : []),
-  ]
-}
-
-// Single-item comparators, with their own issuer and unit. A combined
-// examination cannot be priced by taking a subset of these services.
-const eyeLabels = {
-  zh:['梁山县人民医院参考','眼压','裂隙灯','眼底','验光','次','项','单侧'],
-  en:['Liangshan County People’s Hospital reference','Tonometry','Slit lamp','Fundus exam','Refraction','test','item','eye'],
-  id:['Acuan Rumah Sakit Rakyat Kabupaten Liangshan','Tonometri','Lampu celah','Funduskopi','Refraksi','tes','item','mata'],
-  ms:['Rujukan Hospital Rakyat Daerah Liangshan','Tonometri','Lampu celah','Funduskopi','Refraksi','ujian','item','mata'],
-  pt:['Referência do Hospital Popular do Condado de Liangshan','Tonometria','Lâmpada de fenda','Fundo de olho','Refração','exame','item','olho'],
-}
-export function eyeReference(item:string,lang:keyof typeof eyeLabels) {
-  const [label,pressure,lamp,fundus,refraction,test,unit,eye]=eyeLabels[lang]
-  if (/冠脉|冠状|血管|coron|angiog|angiografi|青光眼手术|surgery|cirurgia/i.test(item)) return
-  const t=sources.eye
-  const lines=[
-    /眼压|tonometr|intraocular pressure|tekanan intraokular/i.test(item) && [pressure,t.pressure,test],
-    /裂隙灯|slit[- ]lamp|lampu celah|lâmpada de fenda/i.test(item) && [lamp,t.slit,test],
-    /眼底(?:镜)?检查|funduscop|fundoskop|fundus exam|fundo de olho|ophthalmoscop/i.test(item) &&
-      !/眼底照相|摄影|photograph|fotografi|裂隙灯下眼底/i.test(item) && [fundus,t.fundus,test],
-    /验光|\brefraction\b|refração|refraksi/i.test(item) && [refraction,t.refraction,unit],
-    /OCT\b/i.test(item) && ['OCT',t.oct,eye],
-  ].filter((x):x is (number|string)[]=>!!x)
-  if (lines.length) return label+' 2026 · '+lines.map(([name,n,u])=>name+' CNY '+n+'/'+u).join(lang==='zh'?'，':', ')
-}

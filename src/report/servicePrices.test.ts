@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { total } from './aningBudget.js'
 import { applyOptionalRates } from './pricing/optional.js'
 import { verifyPrices } from './pricing/chargeCatalog.js'
-import { registry, serviceRates } from './pricing/unitLabels.js'
 import { matchesSchedule, pathways } from './pricing/pathways.js'
 import { partnerEstimate, singleArchOffer } from './dentalKnowledge.js'
 import type { Evidence } from './pricing/catalog.js'
@@ -31,23 +30,15 @@ for(const lang of Object.keys(cases) as (keyof typeof cases)[]){
       assert.equal(evidence.optionalPrices,undefined)
     }
   })
-  test(lang+' · explicitly named matching procedures have traceable non-additive prices',()=>{
-    for(const rate of [serviceRates.oct,serviceRates.cornea,serviceRates.field,serviceRates.adjust,serviceRates.endothelium]){
-      const b:Quote={standard:'A',medical:[{item:'A',cny:[100,500],note:'—'}],extras:[line(rate.name[lang])]}
-      const evidence=receipt()
-      applyOptionalRates(b,lang,evidence)
-      assert.deepEqual(b.extras![0].cny,rate.cny)
-      assert.equal(evidence.optionalPrices?.[0].url,registry[rate.source].url)
-      assert.equal(evidence.optionalPrices?.[0].original?.item,rate.name[lang])
-      assert.deepEqual(total(b.medical),[100,500])
-      if(lang!=='zh') assert.doesNotMatch(JSON.stringify(b),/\p{Script=Han}/u)
-      const before=structuredClone({b,evidence})
-      applyOptionalRates(b,lang,evidence)
-      assert.deepEqual({b,evidence},before)
-    }
+  test(lang+' · no unverified amount from a saved model reply, even for a well-defined item',()=>{
+    const b:Quote={standard:'',medical:[],extras:[{...line(cases[lang][0]),cny:[100,300]}]}
+    const e=receipt()
+    applyOptionalRates(b,lang,e)
+    assert.equal(b.extras?.[0].cny,null)
+    assert.equal(e.optionalPrices,undefined)
   })
 }
-test('exact tests remain separate, a partly matched group stays intact, package conditions win',()=>{
+test('original tests retain their grouping, a partly matched group stays intact, package conditions win',()=>{
   const b:Quote={standard:'牙科',medical:[],extras:[
     line('OCT与视野检查'),line('角膜内皮镜与角膜地形图'),
     line('血常规复查与肝功能'),line('植骨或引导骨再生'),
@@ -57,14 +48,14 @@ test('exact tests remain separate, a partly matched group stays intact, package 
   ]}
   const e=receipt()
   applyOptionalRates(b,'zh',e)
-  assert.deepEqual(b.extras?.map(v=>v.cny?.[0]??null),[180,100,80,80,null,null,null,null,null,null])
-  assert.equal(b.extras?.[7].billing,'replacement')
-  assert.equal(e.optionalPrices?.length,4)
+  assert.deepEqual(b.extras?.map(v=>v.cny?.[0]??null),Array(8).fill(null))
+  assert.equal(b.extras?.[5].billing,'replacement')
+  assert.equal(e.optionalPrices,undefined)
   const first=structuredClone({b,e})
   applyOptionalRates(b,'zh',e)
   assert.deepEqual({b,e},first)
 })
-test('saved quotes remain independent unless the quoted scope contradicts the billed item',()=>{
+test('saved amounts need a provider document regardless of scope wording',()=>{
   const b:Quote={standard:'A',medical:[],extras:[
     {...line('同步化疗','每瓶，仅药价'),cny:[57.76,57.76]},
     {...line('ICU and advanced life support','Per bed-day'),cny:[300,300]},
@@ -73,7 +64,7 @@ test('saved quotes remain independent unless the quoted scope contradicts the bi
     {...line('Treatment planning assessment','one separate international expert visit'),cny:[1000,4000]},
   ]}
   applyOptionalRates(b,'zh',receipt())
-  assert.deepEqual(b.extras?.map(v=>v.cny),[null,null,[12000,20000],null,null])
+  assert.deepEqual(b.extras?.map(v=>v.cny),Array(5).fill(null))
 })
 test('expired automatic selections cannot be restored as independent quotes on repeated reads',()=>{
   const b:Quote={standard:'A',medical:[],extras:[{...line('穿颧种植体植入术','历史手术费'),cny:[1500,1500]}]}
@@ -89,7 +80,7 @@ test('the public source excludes arch quotations, single prices cannot activate 
   const s='上海鼎植口腔 发布时间：2026-04-02 方案四：疑难复杂型（需要穿颧穿翼技术）种植体：专用穿颧/穿翼种植体牙冠：根据情况定制 总价：单颗30000元起，半口/全口另议 以上价格不含植骨费用'
   assert(matchesSchedule(pathways.dingzhiScope,s))
   for(const x of ['单颗','30000','另议','元起','不含植骨','上海','2026-04-02'])assert(!matchesSchedule(pathways.dingzhiScope,s.replace(x,'变更')))
-  assert(!Object.hasOwn(registry,'dingzhiScope'))
+  assert(!Object.hasOwn(pathways.dingzhiScope,'cny'))
   for(const name of ['穿翼','穿颧','VIIV','pterygoid','zigomático','zygomatic']){
     const term='单颌种植即刻负重 '+name
     assert.equal(singleArchOffer(term),undefined)
@@ -118,6 +109,6 @@ test('a specific method, time, or separate charge needs its own evidence',()=>{
   ]}
   const e=receipt()
   applyOptionalRates(b,'en',e)
-  assert.deepEqual(b.extras?.map(r=>!!r.cny),[false,false,false,false,false,false,false,true,true,true,false,false])
-  assert.equal(e.optionalPrices?.length,3)
+  assert.deepEqual(b.extras?.map(r=>!!r.cny),Array(12).fill(false))
+  assert.equal(e.optionalPrices,undefined)
 })

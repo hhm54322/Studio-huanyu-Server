@@ -96,6 +96,50 @@ function directory(department = '呼吸内科', clinic = '国际医疗(呼吸内
     '<br /></th><td>门诊诊查费</td><td></td><td>600</td><td>900</td></table>'
   )
 }
+test('a blank clinic grid can use a currently linked, same-doctor and same-department international session',async()=>{
+  const roster=directory(undefined,'').replace('<div class="td">呼吸内科',
+    '<div class="td"><a href="./detail/100.html">甲某</a></div><div class="td">呼吸内科')
+    .replace('<td>600</td><td>900</td>','<td></td><td></td>')
+  const profile='<div class="dorname"><div class="title1">甲某</div>肺癌</div>'+
+    "<script>var _url='/dsearchs/dockerinfo_visit/__zhigonggh__.html';_url=_url.replace('__zhigonggh__','00123')</script>"
+  const slot='医生 科室 日期 地点<tr class="tr1"><div class="td">甲某</div><div class="td">国际医疗(呼吸内科)</div>'+
+    '<table class="table2"><th>2026-12-31<br>星期四</th><td>门诊诊查费</td><td></td><td>789</td><td></td></table>'+
+    '<div class="td">东院</div></tr>'
+  const host='https://www.pumch.cn'
+  async function read(dir=roster,bio=profile,sheet=slot,at=checkedAt){
+    const seen:string[]=[]
+    const ref=await readReference('imsLung',async url=>{
+      seen.push(url)
+      if(url===internationalVisits.imsLung.url)return {...verified,doc:dir}
+      if(url===host+'/detail/100.html')return {...verified,doc:bio}
+      if(url===host+'/dsearchs/dockerinfo_visit/00123.html')return {...verified,doc:sheet,checkedAt:at}
+      throw Error('Unexpected path')
+    })
+    return {ref,seen}
+  }
+  const {ref,seen}=await read()
+  assert.deepEqual(seen,[internationalVisits.imsLung.url,host+'/detail/100.html',host+'/dsearchs/dockerinfo_visit/00123.html'])
+  assert.deepEqual(ref?.visitRates,[{date:'2026-12-31',cny:789,clinic:'国际医疗(呼吸内科)'}])
+  assert.equal(ref?.visitSheets?.[0].url,seen[2])
+  assert.equal(ref?.visitSheets?.[0].profileDigest,verified.digest)
+  for(const [s,t] of [
+    ['甲某','乙某'],['呼吸内科','营养科'],['东院','西院'],['国际医疗','普通门诊'],
+    ['门诊诊查费','专家会诊费'],['2026-12-31','2026-12-27'],['2026-12-31','2027-01-05'],
+    ['789','约789'],['日期','时间']
+  ]){
+    assert.deepEqual((await read(roster,profile,slot.replace(s,t))).ref?.visitRates,[],s)
+  }
+  assert.deepEqual((await read(roster,profile,slot,'2026-12-28T05:00:00Z')).ref?.visitRates,[])
+  for(const t of ['甲某','肺癌','__zhigonggh__','00123']){
+    assert.equal((await read(roster,profile.replace(t,'x/1'))).seen.length,2,t)
+  }
+  for(const d of [
+    roster.replace('./detail/100.html','https://example.org/detail/100.html'),
+    roster.replace('./detail/100.html','//example.org/100.html'),
+    roster.replace('class="ith1">','class="ith1">普通门诊'),
+    roster.replace('<td></td>','<td>600</td>'),
+  ])assert.equal((await read(d)).seen.length,1)
+})
 test('only same-specialty international fees from the correct table and day count, never as a booking', async () => {
   assert.equal(visitEvidence('imsLung', directory('营养科'), checkedAt), undefined)
   for (const html of [
@@ -109,8 +153,8 @@ test('only same-specialty international fees from the correct table and day coun
   const ref = await readReference('imsLung', async () => ({ ...verified, doc: directory() }))
   assert.ok(ref)
   assert.deepEqual(ref.visitRates, [
-    { date: '2026-12-30', cny: 600 },
-    { date: '2026-12-30', cny: 900 },
+    { date: '2026-12-30', cny: 600, clinic:'国际医疗(呼吸内科)' },
+    { date: '2026-12-30', cny: 900, clinic:'国际医疗(呼吸内科)' },
   ])
   const ctx = { specialty: 'lung_cancer', disease: '肺癌', standard: '初诊' }
   const input = intake('lung_cancer')

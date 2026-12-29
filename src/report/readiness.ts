@@ -21,7 +21,7 @@ import { diseases } from './knowledgeBase.js'
 import { cohorts, isCohort, studyMatchesTreatment } from './pricing/cohorts.js'
 
 export function readiness(
-  input: ReportSubmissionInput,
+  input: { basicInfo: Pick<ReportSubmissionInput['basicInfo'], 'chiefComplaint' | 'careNeedOther'> },
   evidence: Evidence,
   listedPartner: boolean,
   now = Date.now(),

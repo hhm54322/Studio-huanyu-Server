@@ -1,3 +1,9 @@
+import { currentSymptoms } from './currentSymptoms.js'
+import { withReportKnowledge } from './reportKnowledge.js'
+import { countKnowledge } from './medicalLlmProvider.js'
+import { dentalVisit } from './dentalVisit.js'
+import { applyTriageAdvice } from './triageAdvice.js'
+import { patientLanguage } from './patientContext.js'
 import { finishReport } from './reportLocale.js'
 import { generateAning } from './aning.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
@@ -511,10 +517,8 @@ const getSpecialtyRules = (diseaseKey: string) => {
 
   const rules: Record<string, string[]> = {
     dental: [
-      '牙痛/蛀牙场景需先判断龋坏深度、牙髓感染、根尖炎或牙周问题；种植牙只应作为无法保留牙齿或已有缺牙后的修复选项。',
-      '如有面部肿胀、发热、张口受限、吞咽困难，应提示先在当地紧急处理感染风险。',
-      '费用应按补牙、根管、拔牙、CBCT、单颗/多颗种植、植骨、牙冠材料拆分。',
-      '完整种植修复可能需要数月或多次往返；短期在华通常适合完成检查、止痛、补牙/根管/拔牙和方案确认。',
+      '根据患牙和就诊目的解释可选路径。只为本次就诊的实际项目估价，区分每颗、每颌和完整方案，按实际收费范围选择计价单位。',
+      '只有已缺牙或确认无法保留后才讨论替代修复，不能把种植当作牙疼的常规选择。现有牙片可帮助评估，不要求先拍片。',
     ],
     breast_cancer: [
       '乳腺肿瘤场景需围绕病理类型、分期、受体状态、HER2、Ki-67、既往治疗和保乳/全切/系统治疗决策。',
@@ -564,16 +568,12 @@ const getSpecialtyRules = (diseaseKey: string) => {
 const buildPersonalization = (input: ReportSubmissionInput, match: DiseaseMatch): CasePersonalization => {
   const complaint = getComplaintForReport(input, match.requestedDisease.label)
   const text = `${match.key} ${match.disease.label} ${complaint}`.toLowerCase()
-  const urgentSignals = [
-    ['发热', '肿胀', '张口受限', '吞咽困难', '牙疼明显', '剧痛', '脓肿'],
-    ['chest pain', 'difficulty breathing', '胸痛', '呼吸困难', '晕厥', '咯血', '心悸加重'],
-    ['偏瘫', '意识', '抽搐', '大小便障碍', '肌力下降'],
-    ['大出血', '持续呕吐', '黄疸加重', '低血糖', '酮症'],
-  ].flat()
-  const hasUrgentSignal = includesAny(text, urgentSignals)
+  const hasUrgentSignal = !!currentSymptoms(
+    [input.basicInfo.chiefComplaint,input.basicInfo.careNeedOther].filter(Boolean).join('\n'),match.key,
+  )
   const hasPain = includesAny(text, ['疼', '痛', 'pain'])
   const hasSurgery = includesAny(text, ['手术', '切除', '微创', '搭桥', '瓣膜', '拔除', '拔牙'])
-  const hasImplant = includesAny(text, ['种植', 'implant'])
+  const oral = match.key==='dental' ? dentalVisit(complaint) : undefined
   const hasCancer = includesAny(text, ['癌', '肿瘤', '结节', '病理', '化疗', '放疗', '靶向', '免疫'])
   const hasCheckup = includesAny(text, ['体检', '筛查', '早筛', '风险'])
   const careNeedLabel = getCareNeedLabel(input.basicInfo.careNeed, input.basicInfo.careNeedOther)
@@ -598,11 +598,7 @@ const buildPersonalization = (input: ReportSubmissionInput, match: DiseaseMatch)
   }
 
   const decisionByDisease: Record<string, string[]> = {
-    dental: [
-      hasImplant ? '先判断患牙是否还能保留，再决定是否进入拔牙后种植路径' : '先明确牙痛来自龋坏、牙髓/根尖感染还是牙周问题',
-      '比较补牙、根管治疗、拔牙、临时修复和种植修复的先后顺序',
-      '确认种植是否需要植骨、上颌窦提升或牙周基础治疗',
-    ],
+    dental: oral?.goals ?? [],
     premium_checkup: ['根据用户关注点定制筛查项目', '异常结果的专科复查路径', '体检效率、解释质量和后续管理'],
     endocrinology_metabolism: ['明确指标异常的主因和风险等级', '评估用药调整和并发症筛查', '建立可远程追踪的慢病管理方案'],
     cardiology_cardiothoracic: ['判断是否仅需门诊评估、介入治疗或外科手术', '评估心功能和围术期风险', '制定术后/治疗后康复与复诊计划'],
@@ -628,10 +624,10 @@ const buildPersonalization = (input: ReportSubmissionInput, match: DiseaseMatch)
     consultOnly ? '用户当前仅咨询方案，报告应以远程资料预审、第二意见和后续决策清单为主，不直接推动赴华排期' : '',
     expectedTreatmentTimeLabel && !consultOnly ? `按“${expectedTreatmentTimeLabel}”倒排资料补全、专家预审和出行准备` : '',
     match.mismatch ? '所选科室与症状描述不一致，先做综合分诊和危险信号排查' : '',
-    match.weakMatch ? '主诉与所选科室关联信息不足，先做资料补全和专科预审，再进入治疗比较' : '',
+    hasUrgentSignal ? '急症提示会单独展示。患者现在就可以了解中国的就诊选择、医疗预算和复诊负担，说明安全出行后可做的评估和影响治疗选择的因素。' : '',
+    match.weakMatch ? '结合现有描述给出中国初诊方向，说明初诊可能解决什么和哪项信息会改变下一步，不预设检查或资料门槛。' : '',
     match.secondaryDirections?.length ? `症状中还出现${match.secondaryDirections.slice(0, 2).join('、')}信号，报告需避免单一科室过度推断` : '',
-    hasUrgentSignal ? '如症状提示急性风险，应先在当地急诊或专科就近处理，再安排跨境评估' : '',
-    hasPain ? '先处理疼痛来源和短期风险，再讨论长期治疗方案' : '',
+    hasPain ? '说明在中国如何查找疼痛来源、可能有哪些选择和何时需要复诊' : '',
     ...decisionPoints,
   ]).slice(0, 5)
 
@@ -654,12 +650,14 @@ const buildPersonalization = (input: ReportSubmissionInput, match: DiseaseMatch)
     urgentRisk: hasUrgentSignal,
     urgencyNote,
     decisionPoints,
-    requiredMaterials: unique([...(requiredByDisease[match.key] || requiredByDisease.other)]).slice(0, 6),
+    requiredMaterials: unique([...(oral?.materials || requiredByDisease[match.key] || requiredByDisease.other)]).slice(0, 6),
     planPriorities,
     costGuidance: '费用必须按用户可能发生的检查、治疗、材料、住院/住宿、翻译陪诊等项目拆分；如无法判断治疗强度，应写成分层区间而不是单一大包价。',
     countryGuidance: '国家对比必须围绕当前主诉和专科需求；若通用地区费用不适合该科室，应改写为按项目评估或给出更审慎的项目型费用描述。',
     specialtyRules: unique([
       ...specialtyRules,
+      ...(oral?.rules ?? []),
+      ...(oral?.goals ?? []),
       careNeedLabel ? `报告必须回应用户就医诉求“${careNeedLabel}”，并影响治疗目标、医院/专家匹配、费用拆分和下一步行动。` : '',
       expectedTreatmentTimeLabel ? `报告必须按期望治疗时间“${expectedTreatmentTimeLabel}”调整时间线；如果仅咨询方案，不应写成立即赴华安排。` : '',
     ]),
@@ -806,9 +804,8 @@ export const generateReport = async (
   }
   const profile = matchProfile({ chiefComplaint: input.basicInfo.chiefComplaint, careNeed: input.basicInfo.careNeed, careNeedOther: input.basicInfo.careNeedOther, summaries: input.parsedFiles.map(f => f.summary) }, medicalFacts,
     [input.basicInfo.fullName, input.basicInfo.phone, input.basicInfo.email, input.basicInfo.dateOfBirth])
-  return withExpertKnowledge('free', submissionNo, match.key, profile, async () => {
-
-    const { personalization: patient } = context
+  const { personalization: patient } = context
+  const generate=()=>withExpertKnowledge('free', submissionNo, match.key, profile, async () => {
     const result = await trackGenerationPhase('aning', options, () =>
       generateAning(input, submissionNo, match.disease.label, {
         specialty: match.key,
@@ -823,9 +820,16 @@ export const generateReport = async (
       }))
     if (!isLlmReportAlignedWithStructuredFacts(result, context))
       throw new Error('REPORT_FACT_MISMATCH')
-    if (patient.urgentRisk) result.aning.alert = '请先在当地就近排除急症，确认情况稳定后再安排跨境就医。'
     const {previewPeople,...content}=result
     const localized=await finishReport(sanitizeReportText(content),input.locale)
+    if(patientLanguage(input.locale))applyTriageAdvice(localized,input.locale,input.basicInfo)
     return {...localized,previewPeople}
   })
+  let entirelyFromKnowledge=false
+  const result=await withReportKnowledge(input,patient.urgentRisk || patient.mismatch,generate,(stats,provider)=>{
+    countKnowledge(stats)
+    entirelyFromKnowledge=!provider && stats.found>0
+  })
+  if(entirelyFromKnowledge)result.generatedBy='knowledge'
+  return result
 }

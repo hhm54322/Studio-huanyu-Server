@@ -1,0 +1,92 @@
+import { createHash } from 'node:crypto'
+import { publicDocument } from './publicDocument.js'
+import { visible } from './projects.js'
+import type { Evidence } from './catalog.js'
+
+// The centre uses a separate web origin. Establish that relationship from
+// the hospital itself on every refresh, without following arbitrary links.
+export const referringPage = 'https://www.suhhealth.com/featureDetail/2223/'
+const centre = 'https://cartcelltherapychina.com/'
+export const internationalCourse = {
+  url:centre+'costs',
+  // Available only for a separately requested site card. Never use these
+  // numbers as the drug tariff or the charge for another patient's episode.
+  match:(_text:string)=>false,
+  verify:['SinoUnitedHealth','2+21','Packagetotal','Pricesasof'],
+  zh:'上海曜影医院国际患者 CAR-T 套餐。含制剂和两次住院医疗服务，须经个案评估。',
+  en:'Shanghai SinoUnited Hospital, international CAR-T package. Product and medical services for two admissions, subject to assessment.',
+}
+const sha=(s:string)=>createHash('sha256').update(s).digest('hex')
+const review={
+  // Freeze scope, eligibility, inclusions, exclusions and payment terms.
+  // Monetary amounts and issue month are read afresh, never defaulted.
+  scope:'c949ca2e40cb6312938917a6475ad50bbef0555630dd3a90d4fb96673eae9d6b',
+  itinerary:'736879a8312f8478a537e3762c3fb2b77e7566658d2770844f9aa600d6f42e94',
+}
+type Source=NonNullable<Evidence['references']>[number]
+export type CourseOffer=NonNullable<Source['courseOffer']>
+const months='January February March April May June July August September October November December'.split(' ')
+function offerDigest(o:CourseOffer){
+  return sha(JSON.stringify([referringPage,internationalCourse.url,review.scope,
+    o.published,o.total,o.product,o.admissions,o.deposit,
+    o.journey ? [centre+'journey',review.itinerary] : null]))
+}
+function validOffer(o:CourseOffer,checkedAt:string){
+  const checked=Date.parse(checkedAt)
+  if(!Number.isFinite(checked) || checked>Date.now() || typeof o.journey!=='boolean' ||
+     !/^\d{4}-(0[1-9]|1[0-2])$/.test(o.published) || o.published<'2026-11' ||
+     o.published>new Date(checked+8*3600000).toISOString().slice(0,7))return false
+  if(!Array.isArray(o.total) || !Array.isArray(o.product) || o.total.length!==2 || o.product.length!==2 ||
+     ![...o.total,...o.product,o.admissions,o.deposit].every(x=>Number.isSafeInteger(x)&&x>0))return false
+  // The deposit is credited towards the bill. It is never an extra component.
+  return o.product[0]<=o.product[1] && o.deposit<=o.total[0] &&
+    o.total.every((amount,i)=>amount===o.product[i]+o.admissions)
+}
+export function reviewedPackage(record:Source){
+  const offer=record.courseOffer
+  if(record.id==='shSinoCourse' && record.url===internationalCourse.url && offer &&
+     record.summary===internationalCourse.zh && record.summaryEn===internationalCourse.en &&
+     validOffer(offer,record.checkedAt) && record.digest===offerDigest(offer))return offer
+}
+// Parse amounts in document order. They are usable only after the caller
+// validates the entire surrounding text, including all five field labels.
+export function courseFields(terms:string,checkedAt:string,journey:boolean){
+  const slots:number[][]=[]
+  const dates:string[]=[]
+  const scope=terms
+    .replace(/RMB([1-9]\d{0,2}(?:,\d{3})+(?:to[1-9]\d{0,2}(?:,\d{3})+)?)/g,(_,amounts:string)=>{
+      slots.push(amounts.split('to').map(n=>Number(n.replaceAll(',',''))))
+      return 'RMB{price}'
+    })
+    .replace(/Pricesasof([A-Za-z]+)(\d{4})\./g,(_,month:string,year:string)=>{
+      dates.push(year+'-'+String(months.indexOf(month)+1).padStart(2,'0'))
+      return 'Pricesasof{month}.'
+    })
+    .replace(/©20\d{2}SinoUnited/,'©{year}SinoUnited')
+  if(slots.map(s=>s.length).join()!=='2,2,1,2,1' || dates.length!==1)return
+  const [display,product,admissions,total,deposit]=slots
+  if(!total.every((v,i)=>v===display[i]))return
+  const offer:CourseOffer={published:dates[0],product:[product[0],product[1]],admissions:admissions[0],
+    total:[total[0],total[1]],deposit:deposit[0],journey}
+  if(validOffer(offer,checkedAt))return {offer,scope:sha(scope)}
+}
+export function linkedByHospital(doc:string){
+  const source=doc.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi,' ')
+  return /CAR-T Cell Therapy Center/i.test(visible(source)) &&
+    [...source.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].some(([,attrs,body])=>
+      attrs.match(/\shref\s*=\s*["']([^"']+)["']/i)?.[1]===centre &&
+      /^SinoUnited Health['’]s CAR-T Cell Therapy Center$/i.test(visible(body)))
+}
+export async function readInternationalCourse(get=publicDocument):Promise<Source|null>{
+  const {url,zh,en}=internationalCourse
+  const [hospital,price,journey]=await Promise.all([get(referringPage),get(url),get(centre+'journey').catch(()=>null)])
+  if(!linkedByHospital(hospital.doc))return null
+  const terms=visible(price.doc).replace(/\s/g,'')
+  if(!internationalCourse.verify.every(term=>terms.includes(term)))return null
+  const matches=!!journey && sha(visible(journey.doc).replace(/\s/g,''))===review.itinerary
+  const dates=[hospital.checkedAt,price.checkedAt,...(matches?[journey.checkedAt]:[])]
+  if(dates.some(t=>!Number.isFinite(Date.parse(t)) || Date.parse(t)>Date.now()))return null
+  const checkedAt=dates.sort()[0],fields=courseFields(terms,checkedAt,matches)
+  if(!fields || fields.scope!==review.scope)return null
+  return {id:'shSinoCourse',url,checkedAt,digest:offerDigest(fields.offer),courseOffer:fields.offer,summary:zh,summaryEn:en}
+}

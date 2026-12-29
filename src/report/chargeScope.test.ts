@@ -3,7 +3,6 @@ import { test } from 'node:test'
 import { team } from './aningSchema.js'
 import { total } from './aningBudget.js'
 import { reconcileScenarios } from './priceScenarios.js'
-import { examples, productExample } from './pricing/benchmarks.js'
 import { selectSources } from './pricing/retrieve.js'
 import { visitOption, coreTreatment } from './serviceScope.js'
 import { importArchiveItems } from './archiveInput.js'
@@ -32,7 +31,7 @@ for (const [locale, extra, visit, procedure] of [
       if(reverse)q.medical.reverse()
       reconcileScenarios(q,locale)
       assert.deepEqual(total(q.medical),[120,185])
-      assert.deepEqual(q.alternativeCny,[220,335])
+      assert.deepEqual(q.alternativeCny,null)
       assert(q.extras?.some(i=>i.item===extra))
       const copy=structuredClone(q)
       reconcileScenarios(q,locale)
@@ -52,7 +51,7 @@ for (const [locale, extra, visit, procedure] of [
   })
 }
 
-test('a replacement package is independent and a labelled price difference stays priced',()=>{
+test('an independent replacement survives but a labelled difference requires proof',()=>{
   const q=draft()
   q.alternativeBasis='independent'
   q.alternativeNote='Same plan with robot, independent alternative.'
@@ -60,19 +59,13 @@ test('a replacement package is independent and a labelled price difference stays
   q.extras=[line('Implant or consumable upgrade'),line('Robotic assistance','upgrade')]
   reconcileScenarios(q,'en')
   assert.deepEqual(q.alternativeCny,[1,5])
-  assert.deepEqual(q.extras[0].cny,[100,150])
+  assert.deepEqual(q.extras[0].cny,null)
   assert(!visitOption('Consultation and surgery'))
 })
 
 test('product references are gated by indication and cannot provide a payable dose',()=>{
   const s='Relapsed B-ALL, CAR-T'
-  assert(productExample(s))
-  assert(!productExample('Relapsed lymphoma, CAR-T'))
-  assert(!productExample('Refractory B-ALL in a child, CAR-T'))
-  assert(!productExample(s+' Yescarta'))
   assert(!selectSources(s,false).some(x=>['whAxi','shRelma','smc'].includes(x)))
-  for(const [review,dob,expect] of [[false,'1991-03-10',true],[true,'1991-03-10',false],[false,'2020-01-01',false]] as const)
-    assert.equal(examples(s,review,dob).some(e=>e.unit==='dose'),expect)
   const q=draft()
   q.medical.push(line('Drug','historical',[700,700]))
   reconcileScenarios(q,'en')
@@ -123,25 +116,6 @@ test('a named contingency is not a charge for routine care',()=>{
     q.medical.push(line(reserve,'separate',[5,220]))
     reconcileScenarios(q,lang)
     assert.deepEqual(total(q.medical),[100,150])
-    assert.deepEqual(q.extras?.find(r=>r.item===reserve)?.cny,[5,220])
+    assert.deepEqual(q.extras?.find(r=>r.item===reserve)?.cny,null)
   }
-})
-
-test('eye references retain per-eye units and never match coronary OCT',async()=>{
-  const {eyeReference}=await import('./pricing/benchmarks.js')
-  for (const [lang,unit] of [['zh','单侧'],['en','eye'],['id','mata'],['ms','mata'],['pt','olho']] as const) {
-    assert.ok(eyeReference('OCT',lang)?.endsWith('180/'+unit))
-    assert.equal(eyeReference('Coronary OCT',lang),undefined)
-  }
-  assert.equal(eyeReference('眼底照相','zh'),undefined)
-  assert.equal(eyeReference('眼底检查','zh')?.includes('10/次'),true)
-})
-
-test('a historical comparison cannot turn an unrelated disease into a dose scenario', async()=>{
-  const {lymphomaExample,adultAtGeneration}=await import('./pricing/benchmarks.js')
-  assert(lymphomaExample('Relapsed lymphoma, CAR-T'))
-  for(const input of ['Relapsed B-ALL','Relapsed T-cell lymphoma','Relapsed lymphoma in a child','Relapsed lymphoma axicabtagene','Lymphoma without treatment or relapse'])
-    assert(!lymphomaExample(input+', CAR-T'))
-  assert.equal(adultAtGeneration('2021-01-02'),false)
-  assert.equal(adultAtGeneration(),false)
 })

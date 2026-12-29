@@ -1,0 +1,99 @@
+import { departmental } from './pricing/departmentProfiles.js'
+import type { GeneratedReport } from './types.js'
+import { copyMetadata } from './reportCopy.js'
+
+type Names=[string,string,string,string]
+const locales=['en','id','ms','pt']
+const cities:Record<string,Names|string>={
+  '北京':['Beijing','Beijing','Beijing','Pequim'],
+  '上海':['Shanghai','Shanghai','Shanghai','Xangai'],
+  '广州':['Guangzhou','Guangzhou','Guangzhou','Cantão'],
+  '杭州':'Hangzhou','天津':'Tianjin','成都':'Chengdu','武汉':'Wuhan','深圳':'Shenzhen',
+  '海口':'Haikou','齐齐哈尔':'Qiqihar','南京':'Nanjing','重庆':'Chongqing',
+}
+const countries:Record<string,Names>={
+  '中国':['China','Tiongkok','China','China'],
+  '美国':['United States','Amerika Serikat','Amerika Syarikat','Estados Unidos'],
+  '英国':['United Kingdom','Britania Raya','United Kingdom','Reino Unido'],
+  '日本':['Japan','Jepang','Jepun','Japão'],
+  '新加坡':['Singapore','Singapura','Singapura','Singapura'],
+  '澳大利亚':['Australia','Australia','Australia','Austrália'],
+  '阿联酋':['United Arab Emirates','Uni Emirat Arab','Emiriah Arab Bersatu','Emirados Árabes Unidos'],
+}
+// Licensed institution names and the city are one identity. Use the already
+// matched provider, without letting a translation pick a different hospital.
+const sites:Record<string,[string,string|Names]>={
+  ...Object.fromEntries(Object.values(departmental).map(({org})=>[org[0],[org[1],org[2]]])),
+  '北京协和医院':['北京',['Peking Union Medical College Hospital','Rumah Sakit Peking Union Medical College',
+    'Hospital Kolej Perubatan Kesatuan Peking','Hospital da Faculdade de Medicina da União de Pequim']],
+  '复旦大学附属中山医院':['上海','Zhongshan Hospital, Fudan University'],
+  '中山大学附属第一医院':['广州','The First Affiliated Hospital, Sun Yat-sen University'],
+  '复旦大学附属肿瘤医院':['上海','Fudan University Shanghai Cancer Center'],
+  '中国医学科学院肿瘤医院':['北京','Cancer Hospital, Chinese Academy of Medical Sciences'],
+  '浙江大学医学院附属第二医院':['杭州','The Second Affiliated Hospital, Zhejiang University School of Medicine'],
+  '天津市天津医院':['天津','Tianjin Hospital'],
+  '北京大学人民医院':['北京',"Peking University People's Hospital"],
+  '天津市第一中心医院':['天津','Tianjin First Central Hospital'],
+  '上海市质子重离子医院':['上海','Shanghai Proton and Heavy Ion Center'],
+  '上海曜影医院':['上海',['Shanghai SinoUnited Hospital','Rumah Sakit SinoUnited Shanghai',
+    'Hospital SinoUnited Shanghai','Hospital SinoUnited de Xangai']],
+  '嘉会国际肿瘤中心':['上海',['Jiahui International Cancer Center','Pusat Kanker Internasional Jiahui',
+    'Pusat Kanser Antarabangsa Jiahui','Centro Internacional de Câncer Jiahui']],
+  '深圳鼎植口腔（鼎植医生集团）':['深圳',['Shenzhen Dingzhi Dental (Dingzhi Doctor Group)',
+    'Shenzhen Dingzhi Dental (Grup Dokter Dingzhi)','Shenzhen Dingzhi Dental (Kumpulan Doktor Dingzhi)',
+    'Clínica Odontológica Dingzhi de Shenzhen (Grupo Médico Dingzhi)']],
+}
+const get=(term:string|Names,index:number)=>typeof term==='string'?term:term[index]
+const han=/\p{Script=Han}/u
+const normalize=(s:string)=>s.toLowerCase().normalize('NFKC').replace(/[\p{P}\s]+/gu,'')
+
+export function clinicalNames(report:GeneratedReport,locale:string):GeneratedReport {
+  const i=locales.indexOf(locale)
+  if(i<0 || !report.aning)return report
+  const pairs=new Map<string,string>()
+  for(const {name,city} of report.aning.team.hospitals){
+    const site=sites[name]
+    const location=city.replace(/市$/u,'')
+    if(Object.hasOwn(cities,location))pairs.set(city,get(cities[location],i))
+    if(!Object.hasOwn(sites,name))continue
+    if(site[0]!==location && get(cities[site[0]],i)!==city)
+      throw Error('Hospital and city do not match the directory')
+    pairs.set(name,get(site[1],i))
+  }
+  for(const [key,term] of Object.entries(countries))pairs.set(key,term[i])
+  // Replace standalone terms only. Never guess an unrecognised branch by
+  // matching a substring of its name. A sentence still written in Chinese
+  // is localized as a whole, preserving its grammar.
+  const ordered=[...pairs].sort(([a],[b])=>b.length-a.length)
+  function visit(value:unknown):unknown{
+    if(Array.isArray(value))return value.map(visit)
+    if(value && typeof value==='object')return Object.fromEntries(Object.entries(value)
+      .map(([k,v])=>[k,copyMetadata.has(k)?v:visit(v)]))
+    if(typeof value!=='string' || !han.test(value) || /^https?:/i.test(value))return value
+    const at=value.search(/https?:\/\//)
+    let s=at<0?value:value.slice(0,at)
+    for(const [key,label] of ordered)if(s.includes(key)){
+      const safe=key.replace(/[.*+?^$()|[\]\\]/g,'\\$&')
+      s=s.replace(new RegExp('(?<![\\p{L}])'+safe+'(?![\\p{L}])','gu'),()=>label)
+    }
+    return han.test(s)?value:s+(at<0?'':value.slice(at))
+  }
+  return visit(report) as GeneratedReport
+}
+
+export function confirmClinicalNames(before:GeneratedReport, after:GeneratedReport){
+  if(!before.aning || !after.aning)return
+  const original=before.aning.team.hospitals
+  const output=after.aning.team.hospitals
+  if(output.length!==original.length || new Set(output.map(h=>normalize(h.name))).size!==original.length)
+    throw Error('Distinct hospital identities lost during localization')
+  const sameCities=new Map<string,string>()
+  for(const [idx,site] of original.entries()){
+    const h=output[idx]
+    if((!han.test(site.name) && normalize(site.name)!==normalize(h.name)) ||
+      (!han.test(site.city) && normalize(site.city)!==normalize(h.city)) ||
+      (sameCities.has(site.city) && sameCities.get(site.city)!==normalize(h.city)))
+      throw Error('Changed hospital or city during localization')
+    sameCities.set(site.city,normalize(h.city))
+  }
+}

@@ -1,4 +1,5 @@
 import { visible } from './projects.js'
+import { peripheralVaricosities } from './serviceTopics.js'
 
 // Only catalogued search terms go to the public directory. Never send the intake.
 function listing(category: string, department: RegExp, term = category, required = term, topics?: RegExp) {
@@ -20,7 +21,9 @@ export const internationalVisits = {
   // Aliases identify the department for a consultation only. They do not
   // establish eligibility for a drug, cell therapy or an operation.
   imsBlood: listing('血液肿瘤', /^(血液内科|血液科)$/, '血液肿瘤', '血液肿瘤',
-    /白血病|多发性骨髓瘤|[BT]细胞恶性肿瘤|leuk[ae]+mia|multiple myeloma|[bt][- ]cell malignanc/i),
+    /白血病|多发性骨髓瘤|[BT]细胞恶性肿瘤|leuk[ae]+mia|multiple myeloma|mieloma (?:multipel|múltiplo|berbilang)|[bt][- ]cell malignanc/i),
+  imsLymphoma: listing('淋巴瘤', /^(血液内科|血液科)$/, '淋巴瘤', '淋巴瘤',
+    /\b(?:lymphomas?|li[nm]fomas?|DLBCL)\b/i),
   imsSkullChordoma: listing('颅底脊索瘤', /^神经外科$/, '颅底肿瘤'),
   imsPartialKnee: listing('单髁置换', /^骨科$/, '关节置换'),
   imsBreast: listing('乳腺癌', /^(乳腺外科|肿瘤内科)$/),
@@ -64,7 +67,8 @@ export const internationalVisits = {
   imsReproduction: listing('生殖相关疾病', /^妇产科$/, '生殖医学'),
   imsJaw: listing('颌面整形', /^整形美容外科$/, '颌面', '颅颌面畸形修复'),
   imsRare: listing('罕见病', /^(儿科|罕见病医学科)$/),
-  imsSkull: listing('颅底肿瘤', /^(神经外科|耳鼻喉科)$/),
+  imsSkull: listing('颅底肿瘤', /^(神经外科|耳鼻喉科)$/, '颅底肿瘤','颅底肿瘤',
+    /颅底软骨肉瘤|skull[ -]base (?:tumou?r|chondrosarcoma)|(?:condrossarcoma|tumor) da base do crânio|(?:tumor|kondrosarkoma) (?:pada )?(?:dasar|basis) tengkorak/i),
   imsMelanoma: listing('黑色素瘤', /^皮肤科$/),
   imsPituitary: listing('垂体瘤', /^神经外科$/),
   imsTrigeminal: listing('三叉神经痛', /^神经外科$/),
@@ -94,6 +98,28 @@ function department(url: string, topic: RegExp, verify: string[], zh: string, en
 }
 const pku = 'https://www.bjcancer.org.cn/Html/'
 export const consultationDepartments = {
+  btVeinVisit: department(
+    'https://www.btch.edu.cn/ksdh/wkb/xgwk/ksgk_xgwk/index.htm',
+    peripheralVaricosities,
+    ['北京清华长庚医院血管外科','门诊血管检查治疗室','静脉疾病','下肢静脉曲张'],
+    '北京清华长庚医院血管外科设门诊血管检查治疗室，诊疗范围包括下肢静脉曲张。',
+    'Beijing Tsinghua Changgung Hospital vascular surgery outpatient services include assessment of varicose veins.',
+  ),
+  // Symptom-driven first visits do not establish cataract or arthritis.
+  btVisionVisit: department(
+    'https://www.btch.edu.cn/ksdh/yk/ksgk_yk/index.htm',
+    /视力(?:慢慢|逐渐|明显|开始|持续)?下降|视物模糊|看不清|(?:blurred|blurry|declining|failing) vision|vision (?:is )?(?:getting worse|declining|worsening)|visão (?:embaçada|turva)|perda de visão|penglihatan (?:mulai )?(?:menurun|kabur|merosot)/i,
+    ['北京清华长庚医院眼科中心','眼底病科','医学屈光科'],
+    '北京清华长庚医院眼科中心提供眼科专科诊疗。',
+    'Beijing Tsinghua Changgung Hospital has a specialist eye centre.',
+  ),
+  btKneeVisit: department(
+    'https://www.btch.edu.cn/ksdh/gk/ksgk_gk/index.htm',
+    /膝(?:关节|盖|部)?(?:不舒服|不适|疼|痛|肿|酸|伤)|knee (?:pain|discomfort|hurts?|swelling)|pain (?:in|around) (?:my |the )?(?:left |right )?knee|(?:dor|desconforto) no joelho|(?:sakit|nyeri) (?:pada |di )?lutut/i,
+    ['北京清华长庚医院骨科与运动医学中心','膝关节伤病诊疗'],
+    '北京清华长庚医院骨科与运动医学中心提供膝关节伤病评估。',
+    'Beijing Tsinghua Changgung Hospital provides specialist knee assessment.',
+  ),
   // Only an assessment. The service page does not establish support for
   // cellular therapies, injections, or any particular anti-ageing treatment.
   agingAssessment: department(
@@ -217,15 +243,13 @@ export const isVisitListing = (id: string): id is keyof typeof internationalVisi
 const clean = (value: string) => visible(value).replace(/\s/g, '')
 export const chinaDay = (time: number) => new Date(time + 8 * 3600000).toISOString().slice(0, 10)
 
-// Keep dates and individual fee cells together. Nearby rows may be ordinary
-// clinics or unrelated services (e.g. a nutrition consult matching a cancer).
-export function visitEvidence(id: keyof typeof internationalVisits, doc: string, checkedAt: string) {
+type Listing = keyof typeof internationalVisits
+type Rate = { date: string; cny: number; clinic: string }
+type Page = { doc: string; digest: string; checkedAt: string }
+
+function profiles(id: Listing, doc: string) {
   const meta = internationalVisits[id]
-  const time = Date.parse(checkedAt)
-  const text = clean(doc)
-  if (!Number.isFinite(time) || !meta.verify.every((token) => text.includes(token))) return
-  const rates: { date: string; cny: number }[] = []
-  const physicians = doc
+  return doc
     .split(/<tr\s+class="tr2">/i)
     .slice(1)
     .filter((row) => {
@@ -233,30 +257,119 @@ export function visitEvidence(id: keyof typeof internationalVisits, doc: string,
       const dept = profile.match(/<div class="td">([^<]+)<\/div>/)?.[1].trim()
       return dept && meta.department.test(dept) && clean(profile).includes(meta.required)
     })
+}
+
+// Only count a number in the same individual fee table as the date.
+function tariffCells(row: string, clinic: string, time: number) {
+  const rates: Rate[] = []
+  for (const [, table] of row.matchAll(/<table class="table2">([\s\S]*?)<\/table>/gi)) {
+    const day = table.match(/<th[^>]*>\s*(20\d\d)([-.])(\d\d)\2(\d\d)<br/i)
+    if (!day) continue
+    const date = [day[1], day[3], day[4]].join('-')
+    if (
+      date < chinaDay(time) || date > chinaDay(time + 7 * 86400000) ||
+      !Number.isFinite(Date.parse(date)) || chinaDay(Date.parse(date)) !== date
+    ) continue
+    const cells = [...table.matchAll(/<td>([\s\S]*?)<\/td>/gi)].map((m) => clean(m[1]))
+    if (cells.length !== 4 || cells[0] !== '门诊诊查费') continue
+    for (const value of cells.slice(1)) {
+      if (/^[1-9]\d{0,3}$/.test(value)) rates.push({ date, cny: Number(value), clinic })
+    }
+  }
+  return rates
+}
+
+// Nearby rows may be ordinary clinics or unrelated services.
+// Compare channels only where one qualifying physician's schedule displays
+// both the regular clinic and that exact department's international clinic.
+// This prevents a cross-campus or cross-specialty range. Do not retain names.
+export function pairedVisits(id:Listing,doc:string,checkedAt:string){
+  const time=Date.parse(checkedAt),meta=internationalVisits[id]
+  if(!Number.isFinite(time)||!meta.verify.every(k=>clean(doc).includes(k)))return []
+  const pairs:{department:string;regular:Rate[];international:Rate[]}[]=[]
+  for(const profile of profiles(id,doc)){
+    const specialty=profile.split('<td class="tab-box td2">',1)[0].match(/<div class="td">([^<]+)<\/div>/)?.[1].trim()
+    const sections=profile.split(/<td\s+class="ith1">/i).slice(1)
+    const rates=new Map<string,Rate[]>()
+    for(const row of sections){
+      const title=clean(row.split('</td>',1)[0])
+      rates.set(title,[...(rates.get(title)??[]),...tariffCells(row,title,time)])
+    }
+    for(const [name,international] of rates){
+      const department=name.match(/^国际医疗\(([^()]+)\)$/)?.[1]
+      if(!department||department!==specialty||!meta.department.test(department)||!international.length)continue
+      const regular=rates.get(department+'门诊')
+      if(regular?.length)pairs.push({department,regular,international})
+    }
+  }
+  return pairs
+}
+
+export function visitEvidence(id: Listing, doc: string, checkedAt: string) {
+  const meta = internationalVisits[id]
+  const time = Date.parse(checkedAt)
+  const text = clean(doc)
+  if (!Number.isFinite(time) || !meta.verify.every((token) => text.includes(token))) return
+  const physicians = profiles(id, doc)
   if (!physicians.length) return
+  const rates: Rate[] = []
   for (const physician of physicians) {
     for (const row of physician.split(/<td\s+class="ith1">/i).slice(1)) {
       const title = clean(row.split('</td>', 1)[0])
       const department =
         title.match(/^国际医疗\((.+)\)$/)?.[1] ?? title.match(/^(.+)门诊\(西院国际医疗\)$/)?.[1]
       if (!department || !meta.department.test(department)) continue
-      for (const [, table] of row.matchAll(/<table class="table2">([\s\S]*?)<\/table>/gi)) {
-        const date = table.match(/<th[^>]*>\s*(20\d\d\.\d\d\.\d\d)<br/i)?.[1].replaceAll('.', '-')
-        if (
-          !date ||
-          date < chinaDay(time) ||
-          date > chinaDay(time + 7 * 86400000) ||
-          !Number.isFinite(Date.parse(date)) ||
-          chinaDay(Date.parse(date)) !== date
-        )
-          continue
-        const cells = [...table.matchAll(/<td>([\s\S]*?)<\/td>/gi)].map((m) => clean(m[1]))
-        if (cells.length !== 4 || cells[0] !== '门诊诊查费') continue
-        for (const value of cells.slice(1)) {
-          if (/^[1-9]\d{0,3}$/.test(value)) rates.push({ date, cny: Number(value) })
-        }
-      }
+      rates.push(...tariffCells(row, title, time))
     }
   }
   return rates
+}
+
+// The directory sometimes publishes only the roster, with every fee cell
+// blank. Follow the hospital's own public schedule links in that state only.
+// Never follow a supplied URL, execute script, or use a cached price.
+export async function consultationSheets(id: Listing, page: Page, get: (url: string) => Promise<Page>) {
+  const meta = internationalVisits[id]
+  const time = Date.parse(page.checkedAt)
+  const origin = 'https://www.pumch.cn'
+  const blank = [...page.doc.matchAll(/<td\s+class="ith1">([\s\S]*?)<\/td>/gi)]
+  const cells = [...page.doc.matchAll(/<table class="table2">([\s\S]*?)<\/table>/gi)]
+  if (!Number.isFinite(time) || !blank.length || !cells.length ||
+      blank.some(m => clean(m[1])) ||
+      cells.some(m => clean(m[1].slice(m[1].indexOf('<td>'))) !== '门诊诊查费')) return []
+  const links = new Map<string, string>()
+  for (const row of profiles(id, page.doc)) {
+    const link = row.split('<td class="tab-box td2">', 1)[0]
+      .match(/<a\s+[^>]*?\bhref="\.?\/detail\/(\d{1,8})\.html"[^>]*>([^<]+)<\/a>/i)
+    if (link && clean(link[2])) links.set(link[1], clean(link[2]))
+  }
+  const valid = (p: Page) => /^[a-f0-9]{64}$/i.test(p.digest) &&
+    Math.abs(Date.parse(p.checkedAt) - time) < 2 * 60000 &&
+    chinaDay(Date.parse(p.checkedAt)) === chinaDay(time)
+  const read = async ([key, name]: [string, string]) => {
+    const profile = origin + '/detail/' + key + '.html'
+    const bio = await get(profile)
+    const headline = bio.doc.match(/<div class="dorname">\s*<div class="title1">([^<]+)/)?.[1]
+    const widgets = [...bio.doc.matchAll(/_url\.replace\('__zhigonggh__','(\d{1,9})'\)/g)]
+    if (!valid(bio) || !headline || clean(headline) !== name || widgets.length !== 1 ||
+        !bio.doc.includes("'/dsearchs/dockerinfo_visit/__zhigonggh__.html'") ||
+        !clean(bio.doc).includes(meta.required)) return
+    const url = origin + '/dsearchs/dockerinfo_visit/' + widgets[0][1] + '.html'
+    const sheet = await get(url)
+    if (!valid(sheet) || !clean(sheet.doc).includes('医生科室日期地点')) return
+    const rates: Rate[] = []
+    for (const row of sheet.doc.split(/<tr class="tr1">/i).slice(1)) {
+      const cols = [...row.matchAll(/<div class="td">([^<]*)<\/div>/g)].map(m => clean(m[1]))
+      if (cols.length !== 3 || cols[0] !== name || cols[2] !== '东院') continue
+      const department = cols[1].match(/^国际医疗\(([^)]+)\)$/)?.[1]
+      if (!department || !meta.department.test(department)) continue
+      rates.push(...tariffCells(row, cols[1], time))
+    }
+    if (!rates.length) return
+    return { rates, proof: { profile, profileDigest: bio.digest, url, digest: sheet.digest, checkedAt: sheet.checkedAt } }
+  }
+  // Bound the work to four matching profiles, in parallel. One failed page
+  // cannot establish a fee and does not invalidate a separately verified fee.
+  const sheets = await Promise.all(Array.from(links).slice(0, 4).map(item => read(item).catch(() => undefined)))
+  return sheets.filter(s => s !== undefined)
 }

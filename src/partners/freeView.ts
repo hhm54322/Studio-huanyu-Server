@@ -1,4 +1,29 @@
+import { assessmentRequest } from '../report/archiveAssessment.js'
+import { pairSource } from '../report/pricing/consultationPair.js'
+import {courseLookups} from '../report/pricing/courseBudget.js'
+import {retrieve} from '../report/pricing/retrieve.js'
+import type {Evidence} from '../report/pricing/catalog.js'
+import { needsOfficeSheet } from '../report/pricing/providerSheet.js'
+import { consultationListing } from '../report/pricing/initialConsultation.js'
+import { needsRoutineRate } from '../report/pricing/officeVisit.js'
+import { clinicalService } from '../report/pricing/serviceEvidence.js'
+import { patientScope } from '../report/pricing/patientScope.js'
+import { reportServices } from '../report/reportServices.js'
+import { patientWording } from '../report/patientWording.js'
+import { scoreRequest, type ArchiveIntake } from '../report/archiveReadiness.js'
+import { careDirection } from '../report/careDirection.js'
+import { patientLanguage } from '../report/patientContext.js'
 import { cleanReportCopy } from '../report/reportCopy.js'
+import { needsCentreVolumes } from '../report/centreVolumes.js'
+import { safetyStatus } from '../report/triageAdvice.js'
+import { lookupVolumes } from '../report/pricing/centres.js'
+import { screeningMenu } from '../report/pricing/screeningMenu.js'
+import { comparisonClinic } from '../report/pricing/comparisonVisit.js'
+import { clinicGuides, describeAccess } from '../report/pricing/clinicAccess.js'
+import { syncSiteSummary } from '../report/billingNotes.js'
+import { prepareSiteLookup } from '../report/providerGuidance.js'
+import { shanghaiCentre } from '../report/pricing/centreIdentity.js'
+import { attachProviderNotice, noticeRequests } from '../report/pricing/providerNotice.js'
 import {lockedPortrait} from './preview.js'
 import type { PartnerMatch } from './match.js'
 import { dentalDirectory } from '../report/pricing/departmentProfiles.js'
@@ -53,8 +78,8 @@ const directoryNames = [
   'Zhou Lili',
 ]
 const protectedRef = (id: string) =>
-  isProfile(id) || isConsultationDepartment(id) || isVisitListing(id) || id === 'spineNav' || Object.hasOwn(dentalDirectory, id)
-type Ref = { id: string; url: string }
+  isProfile(id) || isConsultationDepartment(id) || isVisitListing(id) || id === 'spineNav' || !!clinicalService(id) || Object.hasOwn(dentalDirectory, id)
+type Ref = { id: string; url: string; checkedAt?:string; digest?:string; planningDays?:number[]; stagingDays?:number[] }
 export type UnlockedExpert = {
   name: string
   hospital: string
@@ -72,14 +97,18 @@ export function freeView(
   locale: string,
   otherNames: string[] = [],
   visits: Awaited<ReturnType<typeof archivedVisitReferences>> = [],
+  input?: ArchiveIntake,
+  tariffs: Evidence['records'] = [],
+  volumes?: Evidence['volumes'],
 ) {
   if (!raw || typeof raw !== 'object') return raw
   // Resolve exact legacy translations before cleaning individual words.
   const archived = structuredClone(raw) as GeneratedReport
-  normalizeSavedReport(archived, locale, visits)
-  const result = cleanReportCopy(archived, locale) as Record<string, any>
+  const normalized = normalizeSavedReport(archived, locale, visits, input, tariffs, volumes)
+  const result = (normalized ?? cleanReportCopy(archived, locale)) as Record<string, any>
   const [specialist, upgrade, confirm] = locked[locale] ?? locked.en
   const data = result.aning
+  patientScope(data, locale)
   if(data?.budget?.scoreBasis?.version===4){delete data.budget.scoreBasis.audit;delete data.budget.scoreBasis.spans}
   const refs: Ref[] = data?.pricing?.references ?? []
   const privateLinks = refs
@@ -87,38 +116,41 @@ export function freeView(
     .map((r) => r.url)
     .filter(Boolean)
   if (data?.pricing) {
-    data.pricing.references = refs.filter((r) => !protectedRef(r.id))
-    data.pricing.flags = (data.pricing.flags ?? []).filter(
-      (v: string) => !protectedRef(v.replace(/^missing_reference:/, '')),
-    )
+    // The public client uses the itinerary references and the research
+    // samples. A unit tariff or an unapproved source is not a patient quote.
+    data.pricing = {
+      studySamples: data.pricing.studySamples,
+      references: refs.filter(r => !protectedRef(r.id)).map(
+        ({id,url,checkedAt,digest,planningDays,stagingDays}) => ({id,url,checkedAt,digest,planningDays,stagingDays}),
+      ),
+    }
   }
   if (data?.budget?.reminders)
     data.budget.reminders = data.budget.reminders.filter(
       (v: string) => !privateLinks.some((url) => v.includes(url)),
     )
-  for (const h of data?.team?.hospitals ?? []) {
+  const direction=data?.budget && patientLanguage(locale) ? careDirection(data.budget,locale) : undefined
+  const sites=data?.team?.hospitals ?? []
+  for (const h of sites) {
     const subject = String(h.doctors?.[0]?.department || specialist)
     h.doctors = [
       { role: specialist, department: subject, duty: upgrade, why: confirm },
     ]
-    h.contacts = [specialist]
+    h.contacts = [direction||specialist]
+    // In the summary the cards are no longer adjacent to the hospital
+    // names. Tie the writer's reason to a unique site before masking.
+    if(sites.length>1 && h.choiceSummary && h.name && !h.choiceSummary.includes(h.name)){
+      const uniqueCity=h.city && sites.filter((x:{city:string})=>x.city===h.city).length===1
+      if(!uniqueCity || !h.choiceSummary.includes(h.city))
+        h.choiceSummary=[uniqueCity?h.city:h.name,h.choiceSummary].join(' · ')
+    }
   }
-  if (data?.team?.support)
-    data.team.support = data.team.support.map(
-      (d: { role: string; department: string; duty: string; why: string }) => ({
-        role: d.role,
-        department: d.department,
-        duty: d.duty,
-        why: d.why,
-      }),
-    )
+  // Named staffing plans are private. The preview consumes team.roles.
+  if (data?.team?.support) data.team.support=[]
   delete result.previewPeople
   delete result.expertPreviews
-  if(Array.isArray(result.packages)){
-    for(const pack of result.packages){
-      pack.price=''
-      pack.originalPrice=''
-    }
+  if (Array.isArray(result.packages) || data?.budget) {
+    result.packages = safetyStatus(result)==='mismatch' ? [] : reportServices(locale)
   }
   delete result.experts
   delete result.expertMatches
@@ -137,7 +169,7 @@ export function freeView(
     'giu',
   )
   // Also remove names duplicated in summaries, translated cards and legacy projections.
-  return JSON.parse(
+  const patient = JSON.parse(
     JSON.stringify(result, (key, value) => {
       if (
         /^(?:doctorName|doctorId|expertName|expertId|portrait|doctorPhoto|photoUrl|publications|doctorUrl|expertUrl)$/i.test(
@@ -146,6 +178,12 @@ export function freeView(
       )
         return undefined
       if (typeof value !== 'string') return value
+      if (key==='profile') {
+        // Legacy cards sometimes embedded a physician link outside the
+        // source list. Preserve the verified department and remove the link.
+        value=value.replace(/\s*(?:[·•|]\s*)?(?:院方资料|来源|医院官网|医院资料|source|fonte|sumber)?\s*[:：]?\s*(?:https?:\/\/|www\.)[^\s，。；]+/giu,'').trim()
+        if (!value) return specialist
+      }
       if (
         privateLinks.some((url) => value.includes(url)) ||
         /\/dental\/doctors\//i.test(value)
@@ -154,32 +192,87 @@ export function freeView(
       if (/^https?:\/\//.test(value)) return value
       // A romanized name may span two unrelated words (e.g. "ahli yang").
       // Keep masking standalone names, including those next to Chinese text.
-      return value.replace(mask, (match, offset) => {
+      const masked = value.replace(mask, (match:string, offset:number) => {
         const insideWords = /^[a-z]+(?: +[a-z]+)+$/i.test(match)
           && /[a-z]/i.test(value[offset - 1] ?? '')
           && /[a-z]/i.test(value[offset + match.length] ?? '')
         return insideWords ? match : specialist
       })
+      if (key==='profile') {
+        // A redacted name is not a useful statement about the faculty.
+        const overview=masked.replace(/，(?:专家|医生)名录含\s*专科医生[。.]?$/,'')
+          .replace(/\s*·\s*(?:专科医生|specialist|especialista|dokter spesialis|pakar)\s*(?=·)/gi,' ')
+          .replace(/\s*·\s*(?:专科医生|specialist|especialista|dokter spesialis|pakar)\s*[.。]?$/i,'')
+          .replace(/\s+Faculty includes (?:a |the )?specialist\.?$/i,'').trim()
+        if(overview) return overview
+      }
+      return masked
     }),
   )
+  patientWording(patient, locale)
+  if(patientLanguage(locale) && safetyStatus(patient)!=='mismatch'){
+    attachProviderNotice(patient,locale,visits,input)
+    describeAccess(patient,locale,visits,input)
+    syncSiteSummary(patient)
+  }
+  return patient
 }
-export async function publicReport(raw: unknown, locale: string) {
-  const roster = await pool.query(
-    "SELECT data->>'name' AS name,data->>'english' AS english FROM partner_people",
-  )
+type PreviewSite={name:string, city:string}
+export function previewLinks(raw: unknown, visible: PreviewSite[]) {
+  const stored = raw as {
+    previewPeople?: Array<{ person: string; hospitalIndex: number }>
+    aning?: {team?: {hospitals?: PreviewSite[]}}
+  }
+  const people = Array.isArray(stored.previewPeople) ? stored.previewPeople : []
+  const used = new Set<string>()
+  return people.flatMap(link=>{
+    const previous = stored.aning?.team?.hospitals?.[link.hospitalIndex]
+    if(!previous || !Number.isInteger(link.hospitalIndex) || !link.person || used.has(link.person))return []
+    const index=visible.findIndex(h=>(h.name===previous.name && h.city===previous.city) ||
+      (shanghaiCentre(previous) && shanghaiCentre(h)))
+    if(index<0)return []
+    used.add(link.person)
+    return [{person:link.person,hospitalIndex:index}]
+  })
+}
+
+export async function publicReport(raw: unknown, locale: string, input?: ArchiveIntake) {
+  if(safetyStatus(raw,input)==='mismatch'){
+    const roster=await pool.query("SELECT data->>'name' AS name,data->>'english' AS english FROM partner_people")
+    return freeView(raw,locale,roster.rows.flatMap(r=>[r.name,r.english]),[],input)
+  }
+  const intake=assessmentRequest(raw,input)
+  const query = scoreRequest(raw, input)
+  const planning = needsVisitReferences(raw)
+  const office = needsOfficeSheet(raw, input?.chiefComplaint)
+  const submitted=[input?.chiefComplaint || (raw as GeneratedReport | undefined)?.need,input?.careNeedOther].filter(Boolean).join(' ')
+  const consultation = pairSource(raw) ?? intake?.listing ?? consultationListing(raw, submitted)
+  const screening=screeningMenu.match(submitted)
+  const notices=noticeRequests(raw,input)
+  const clinic=comparisonClinic(raw,input)
+  const access=clinicGuides(prepareSiteLookup(raw,locale))
+  const courses = courseLookups(raw,input?.chiefComplaint)
+  const tariffs: ('bj'|'bjVisit')[] = []
+  if(courses.beijing)tariffs.push('bj')
+  if(intake||needsRoutineRate(raw))tariffs.push('bjVisit')
+  const [roster,details,rates,volumes] = await Promise.all([
+    pool.query("SELECT data->>'name' AS name,data->>'english' AS english FROM partner_people"),
+    planning || query || office || courses.refs.length || consultation || screening || notices.length || clinic || access.length
+      ? archivedVisitReferences(query,planning,office,courses.refs,consultation,screening,notices,clinic,access) : [],
+    tariffs.length ? retrieve(tariffs) : {records:[]},
+    needsCentreVolumes(raw) ? lookupVolumes() : [],
+  ])
   const view = freeView(
     raw,
     locale,
     roster.rows.flatMap((r) => [r.name, r.english]),
-    needsVisitReferences(raw) ? await archivedVisitReferences() : [],
+    details,
+    input,
+    rates.records,
+    volumes,
   )
   if (view?.aning?.team?.hospitals) {
-    const ids =
-      (
-        raw as {
-          previewPeople?: Array<{ person: string; hospitalIndex: number }>
-        }
-      ).previewPeople ?? []
+    const ids = previewLinks(raw,view.aning.team.hospitals)
     const [role, upgrade] = locked[locale] ?? locked.en
     // Preview directions are anonymous, never drawn from unfiltered biographies.
     const departments = view.aning.team.hospitals.map(

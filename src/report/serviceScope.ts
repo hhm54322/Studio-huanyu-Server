@@ -1,3 +1,4 @@
+import { conditionalCharge } from './pricing/visitItems.js'
 import type { z } from 'zod'
 import type { estimate } from './aningBudget.js'
 import type { Evidence } from './pricing/catalog.js'
@@ -233,7 +234,12 @@ export function draftScopeIssues(plan: Pick<Estimate, 'standardNote' | 'alternat
 
 // Recognize delivery and the product itself even when its price is unknown.
 // Planning or checking eligibility for an intervention is not delivery.
+export function includesTreatment(item:string) {
+  const included = item.replace(/(?:不含|不包括|排除|没有|不做|无须|不涉及|without|not including|exclud(?:e|es|ing)|sem |não inclui|tanpa |tidak termasuk)[^。.;；]*/gi,'')
+  return /(?:评估|会诊|检查)(?:通过)?后(?:再|可|即|并|继续)?(?:实施|治疗|做手术|回输|输注|住院)|(?:评估|检查|会诊)(?:和|与|加|及)(?:照射|住院|回输|手术|治疗|完整疗程)|(?:assessment|consultation|evaluation|review) (?:then|followed by|and) (?:a |the )?(?:procedure|surgery|treatment|infusion|admission|irradiation)|(?:avaliação|consulta) (?:e|seguida de) (?:tratamento|cirurgia|infusão|internação)|(?:evaluasi|penilaian|konsultasi) (?:dan|kemudian|diikuti) (?:rawatan|pengobatan|perawatan|pembedahan|operasi|infus[iã]?)\b/i.test(included)
+}
 export function coreTreatment(item: string) {
+  if(includesTreatment(item))return true
   if (/评估|咨询|适配|复核|检查|术前|术后|监测|随访|筛查|eligibility|evaluation|consult|screening|review|assessment|planning|monitoring|follow.up|work.up|pre.op|post.op|avaliação|triagem|penilaian|evaluasi|konsultasi|pemantauan|perancangan/i.test(item))
     return /(?:含|合并|加做|包括|plus |including |includes? |and |e |dan )(?:手术|治疗|回输|surgery|infusion|treatment|cirurgia|tratamento|pembedahan|operasi|pengobatan|rawatan)(?!前|后| planning| review| assessment| evaluation)/i.test(item)
   return interventionCharge(item) ||
@@ -354,9 +360,12 @@ export function includedInVisit<T extends Pick<Estimate['medical'][number],'item
 }
 
 export function assessmentFeeConflict(plan: Pick<Estimate,'medical'|'standard'>) {
+  // The draft partition has already moved the eligible rows. If a trigger
+  // remains (e.g. the entire draft was conditional), do not total it.
+  if (plan.medical.some(r=>r.billing==='conditional' || conditionalCharge(r.item,r.note||'')))
+    return '本次费用只列确定包含的基础项目，必须保留至少一项实际服务。按需收费项目移至extras，合并重复条件，不能为了补总价计入。'
   if(!/初诊|门诊评估|咨询|初步检查|首次就诊|(?:initial|first) (?:specialist )?(?:visit|consultation|assessment)/i.test(plan.standard)) return
-  const conflict=plan.medical.some(({note,cny},i)=>
-    /是否(?:加做|做|需要).{0,9}(?:决定|判断|确定)|按需加做|仅在.{1,15}时加做|optional test|only if (?:needed|required)/i.test(note)
-    || (!cny && !includedInVisit(plan.medical[i],plan.medical) && /不单独收费|已含在|已包含在|不另收|no separate charge|already included/i.test(note)))
+  const conflict=plan.medical.some(({note,cny},i)=>!cny && !includedInVisit(plan.medical[i],plan.medical) &&
+    /不单独收费|已含在|已包含在|不另收|no separate charge|already included/i.test(note))
   if(conflict) return '初诊费用中混入可选检查或已含的条目。可选检查只放extras，不单独收费的内容合并到对应收费项说明。保留无法估价的必需项目为null。'
 }

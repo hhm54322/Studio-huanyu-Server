@@ -1,6 +1,5 @@
 import type { GeneratedReport } from './types.js'
-import { chargeCopy } from './chargeScope.js'
-import { bAll, eyeReference } from './pricing/benchmarks.js'
+import { bAll } from './pricing/benchmarks.js'
 
 type Report = GeneratedReport['aning']
 const text = {
@@ -20,26 +19,21 @@ const admission = /安排住院|plan admission|admission if|internação|rencana
 export function alignAnswers(a:Report, lang:keyof typeof text, faq?:string[]) {
   const {budget:b, team, world:w} = a
   const [home,mismatch,contact,main,excludes,compare,apart] = text[lang]
-  const labels = chargeCopy[lang]
   // Old comparison cells often concatenate an empty label and an actual
   // finding. Keep the finding and preserve uncertainty for all estimates.
   if (lang === 'zh') for (const route of w.routes) {
     if (route.outcome) route.outcome = route.outcome
       .replace(/^疗效(?:证据)?待核实[：:，](?=.)/,'')
       .replace(/，疗效(?:条件)?待核实(?=。?$)/,'')
-    if (!route.wait || !route.wait.includes('待核实')) continue
+    if (!route.wait) continue
+    route.wait=route.wait.replace(/^排期待确认。(?=预审约[\d数])/,'')
+      .replace(/首诊(?:与|及)开治待排期[。]?$/,'首诊和治疗日期由接诊中心安排。')
+    if (!route.wait.includes('待核实')) continue
     const review = route.wait.match(/预审(?:约)?(?:[\d\-–]+|数)(?:天|周|个月)/)?.[0]
     if (review && /，首诊/.test(route.wait)) route.wait = review + '（非院方排期）'
     else if (/^排期待确认。预审/.test(route.wait)) {
       const steps = route.wait.slice('排期待确认。'.length).replace(/(?:均需|均)?待核实$/,'').replace(/与开期$/,'与开治')
       route.wait = '预约时询问' + steps + (steps.endsWith('时间')?'':'时间')
-    }
-  }
-  for (const row of b.medical) {
-    if (!row.cny && /^(药品覆盖范围核对|Drug coverage check)$/.test(row.item)) {
-      row.item = {zh:'CAR-T制剂（如另计）',en:'CAR-T cell product (if separate)',id:'Produk sel CAR-T (jika terpisah)',ms:'Produk sel CAR-T (jika berasingan)',pt:'Produto celular CAR-T (se cobrado à parte)'}[lang]
-      row.billing = 'historical'
-      row.note = labels.product
     }
   }
   const scope = [b.disease,b.standard,b.standardNote].join(' ')
@@ -50,51 +44,9 @@ export function alignAnswers(a:Report, lang:keyof typeof text, faq?:string[]) {
     a.pricing.missing = (a.pricing.missing ?? []).filter(f=>!unrelated.has(f))
     b.reminders = (b.reminders ?? []).filter(t=>!/阿基仑赛|瑞基奥仑赛|axicabtagene|relmacabtagene/i.test(t))
   }
-  if (/眼科|眼视|视力|青光眼|白内障|ophthal|eye (?:exam|visit)|glaucoma|cataract|oftalm|mata|katarak/i.test(scope) &&
-      !/国际部|特需|国际门诊|private|international (?:clinic|department)|internasional|antarabangsa|internacional/i.test(scope)) {
-    for (const r of [...b.medical,...(b.extras ?? [])]) {
-      if (r.cny || r.billing==='included') continue
-      const unit=eyeReference(r.item,lang)
-      if (unit && !r.note.includes(unit)) r.note=unit
-    }
-  }
   const missing = b.medical.filter(r=>!r.cny).map(r=>r.item)
   const dominant = b.medical.filter(r=>r.cny).sort((a,b)=>b.cny![0]+b.cny![1]-a.cny![0]-a.cny![1])[0]
   const end = lang==='zh' ? '。' : '.'
-  if (!missing.length && dominant && a.pricing?.scenarios?.length) {
-    const principal = main+' · '+(dominant.chartLabel || dominant.item)
-    const basis=b.medical.find(r=>r.item===dominant.item)?.note
-    const answers = {
-      zh:'这份预算包含哪些费用？',en:'What does the estimate include?',
-      ms:'Apakah yang termasuk dalam anggaran ini?',id:'Apa yang termasuk dalam estimasi ini?',
-      pt:'O que está incluído na estimativa?',
-    }
-    const stale=/未计价|暂缺价|费用?未定|核心照射项|其他检查要现场核实|照射按次数|只有分项|金额未定|未定价|总价.{0,5}定不了|no full price|(?:product|drug) (?:line|price|prices?).{0,32}(?:unconfirmed|unknown|not yet known|not confirmed|unavailable)|(?:unresolved|unknown) product|total.{0,12}(?:withheld|stays open)|excludes · (?:CAR|cell)|belum (?:dihitung|dikira)|sem preço|total indisponível/i
-    if (b.guide?.captions && principal.length<=100) b.guide.captions[0]=principal
-    if (b.costAdvice?.startsWith(main+' · ') || stale.test(b.costAdvice))
-      b.costAdvice=principal+end
-    const list=b.medical.map(r=>r.chartLabel||r.item).join(lang==='zh'?'、':' · ')
-    for (const pair of b.guide?.faq ?? []) {
-      if (stale.test(pair.join(' ')) && !/eligibility|适应证|eligible for|when should/i.test(pair[0])) {
-        pair[0]=answers[lang]
-        pair[1]=list.length<378 ? list+end : b.standardNote.slice(0,380)
-      } else if (/largest listed component|biggest expense|drives the cost most|主要开支为/i.test(pair.join(' ')))
-        pair[1]=principal+end
-    }
-    if (w.interpretation) w.interpretation=w.interpretation.map(s=>stale.test(s)?principal+end:s)
-    if (w.warning) w.warning=w.warning.split(/(?<=[。.!?])\s*/).filter(s=>!stale.test(s)).join(lang==='zh'?'':' ')
-    // A price reminder is derived from the same dose as its row. Never
-    // retain a second, model-authored product identity in a pricing claim.
-    const dose = a.pricing.scenarios.find(r=>r.unit==='dose')
-    const productNote = dose && b.medical.find(row=>row.item===dose.item)?.note
-    if (basis && b.patientReminders) b.patientReminders=b.patientReminders.map(s=>{
-      if (productNote && /[a-z]+cabtagene|[一-龥]{2,5}仑赛/i.test(s) &&
-          /价|price|cost|tarif|harga|biaya|custo|preço/i.test(s)) return productNote
-      return stale.test(s)?basis:s
-    })
-    b.reminders=(b.reminders ?? []).filter(line=>!stale.test(line) &&
-      !/(?:含此项的医疗合计|医疗与生活合计|合计 CNY|medical and living costs|total medical|medical total with this item|total médico|total biaya medis|jumlah kos perubatan|treatment and stay)/i.test(line))
-  }
   if (missing.length && dominant) {
     const principal = main + ' · ' + (dominant.chartLabel || dominant.item)
     b.costAdvice = principal + end
@@ -103,21 +55,6 @@ export function alignAnswers(a:Report, lang:keyof typeof text, faq?:string[]) {
     if (faq && scope.length <= 380 && /unknown.{0,65}total|total.{0,30}planning range|estimate covers.{0,40}product|计入总额|已含全部/i.test(faq[1])) {
       const items = b.medical.filter(i=>i.cny).map(i=>i.chartLabel || i.item).join(' · ') + end
       faq[1] = items.length + scope.length < 380 ? items + ' ' + scope : scope
-    }
-  }
-  if (b.alternativeNote?.startsWith(labels.robot)) {
-    if (faq) {
-      const other = b.medical.filter(i=>i.note !== labels.included && i.cny).map(i=>i.chartLabel || i.item).join(' · ')
-      const services = b.medical.find(i=>i.note === labels.included)?.item
-      const answer = other && services ? [services,other].join(' · ') : labels.included
-      faq[1] = answer.length <= 380 ? answer : labels.included
-    }
-    const robot = /机器人|rob[oóô]t/i
-    w.warning = w.warning.replace(/[,;，；]\s*[^,;，；.。]{0,18}(?:机器人|rob[oóô]t)[^,;，；.。]{0,72}(?:separately|另收|另计|berasingan|terpisah|à parte)/gi,'')
-    for (const pair of b.guide?.faq ?? []) {
-      if (!robot.test(pair[1]) || !/extra|另计|加收|tambahan|adiciona/i.test(pair[1])) continue
-      const items=(b.extras ?? []).filter(r=>!robot.test(r.item)).map(r=>r.item).join(' · ')
-      if(items && items.length<380) pair[1]=items+end
     }
   }
   if (formats.test(w.interpretation?.join(' ')) && !formats.test([b.standard,b.alternative,...w.routes.map(r=>r.method)].join(' '))) {

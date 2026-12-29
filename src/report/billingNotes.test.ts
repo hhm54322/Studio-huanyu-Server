@@ -21,6 +21,34 @@ function fixture() {
   } as unknown as GeneratedReport['aning']
 }
 
+test('narrative prices cannot reintroduce a second total or an unproven guarantee',()=>{
+  for(const [lang,excluded,urgent] of [
+    ['zh','不含化疗。','如突然气短，请立即就近急诊。'],
+    ['en','Excludes chemotherapy.','If breathing worsens, seek care now.'],
+    ['id','Tanpa kemoterapi.','Jika sesak napas, segera cari pertolongan.'],
+    ['ms','Tidak termasuk kemoterapi.','Jika sesak nafas, segera dapatkan bantuan.'],
+    ['pt','Sem quimioterapia.','Se houver falta de ar, procure atendimento.'],
+  ] as const){
+    const a=fixture(), b=a.budget
+    b.costAdvice='Conditional extra · CNY 89,000'
+    b.standardNote='CNY 100,200.50, '+excluded
+    b.next='±10%'
+    a.world.warning='CNY 2,000, '+urgent
+    a.world.interpretation=['CNY 2,000. '+excluded]
+    a.team.quoteNote='±10%'
+    a.team.costFactors='±10%'
+    reconcileBillingNotes(a,lang)
+    assert.equal(a.world.warning,urgent,lang)
+    assert.equal(a.world.interpretation[0],excluded,lang)
+    assert.ok(b.standardNote.endsWith(excluded),lang)
+    assert.doesNotMatch(JSON.stringify(a),/89,000|100,200\.50|2,000|±10|Conditional extra/)
+    assert.deepEqual(total(b.medical),[100,200])
+    const once=structuredClone(a)
+    reconcileBillingNotes(a,lang)
+    assert.deepEqual(a,once)
+  }
+})
+
 test('a negated price and historical treatment are not a second budget in any locale', () => {
   for (const text of [
     '只想咨询评估费用，检查费用分开，不要治疗报价。',
@@ -70,7 +98,7 @@ test('conditional and waived items stay out of the base, mandatory unpriced item
   }
 })
 
-test('unchanged base plus an explicit add-on is summed once, exclusions and replacements are not charged', () => {
+test('an unverified add-on cannot be summed, exclusions and replacements are not charged', () => {
   for (const [locale,alt,note,item] of [
     ['zh','机器人辅助手术','在常规手术基础上增加机器人使用费','机器人系统使用费'],
     ['en','Robot-assisted hip replacement','Same scenario but adds robotic assistance. Excludes implant upgrades.','Robotic assistance'],
@@ -83,7 +111,7 @@ test('unchanged base plus an explicit add-on is summed once, exclusions and repl
       medical:[row('A','',[39000,55000]),row('B','',[20000,45000])],
       extras:[row(item,'',[25000,40000]),row('Implant upgrade','',null)]})
     reconcileScenarios(b,locale)
-    assert.deepEqual(b.alternativeCny,[84000,140000],locale)
+    assert.deepEqual(b.alternativeCny,null,locale)
     const once=structuredClone(b)
     reconcileScenarios(b,locale)
     assert.deepEqual(b,once)
@@ -108,8 +136,9 @@ test('charge notes, chart order and cost FAQ follow the ledger, without changing
   reconcileBillingNotes(a,'en')
   assert.deepEqual(total(b.medical),[3100,8000])
   assert.match(b.costAdvice,/Consultation\. Ask about the visit/)
-  assert.match(b.standardNote,/Interpreter.*2,300–6,000/)
-  assert.match(b.guide!.faq[1][1],/Interpreter.*2,300–6,000/)
+  assert.ok(b.standardNote.includes(billing.en.separate))
+  assert.doesNotMatch(b.standardNote,/2,300–6,000/)
+  assert.equal(b.guide!.faq[1][1],'The visit.')
   assert.equal(b.guide!.faq[0][1],'After review.')
   assert.match(a.world.warning,/Keep the plans separate.*self-pay estimates/)
   assert.doesNotMatch(a.world.warning,/not filled/)
@@ -127,7 +156,7 @@ test('planning cannot use an ordinary consultation fee or inherit a treatment ca
   reconcileScenarios(b,'en')
   assert.equal(b.alternativeCny,null)
   assert.doesNotMatch(b.alternativeNote,/170,000/)
-  assert.deepEqual(b.extras.map(r=>r.cny),[[100,200],null])
+  assert.deepEqual(b.extras.map(r=>r.cny),[null,null])
   assert.match(b.extras[1].item,/planning/)
   assert.doesNotMatch(b.extras[1].note,/expert visit|CNY/)
   reconcileScenarios(b,'en')
@@ -160,13 +189,19 @@ test('a domestic estimate cannot fill a missing foreign quote or an unpriced alt
   assert.equal(a.world.warning,'Japan prices are blank. Alternative prices are not filled.')
 })
 
-test('multiple independent fee reductions stay on their rows without replacing the original FAQ',()=>{
+test('archived bundling examples cannot become multiple unsupported treatment totals',()=>{
   const a=fixture()
-  a.budget.medical=[row('Consultation'),row('Initial review',billing.en.bundleDetail),row('Imaging review',billing.en.bundleDetail)]
+  const line='This estimate assumes separate billing. If this item is already included, do not add it again. Estimated medical cost when bundled CNY 200–400.'
+  const old='The total includes a separate charge for Imaging review. If already included, the estimated total is CNY 200–400.'
+  a.budget.medical=[row('Consultation'),row('Initial review','Records. '+line),row('Imaging review','Images. '+line)]
+  a.budget.standardNote='One visit. '+old+' '+old
   const faq=structuredClone(a.budget.guide!.faq)
+  a.budget.guide!.faq[1][1]+=' '+old
   for(let i=0;i<3;i++) {
     reconcileBillingNotes(a,'en')
     assert.deepEqual(a.budget.guide!.faq,faq)
+    assert.equal(a.budget.standardNote,'One visit. '+billing.en.separate)
+    assert.deepEqual(a.budget.medical.slice(1).map(r=>r.note),['Records.','Images.'])
   }
 })
 
@@ -210,8 +245,26 @@ test('arch restoration and conditional treatment are not part of the assessment 
   assert.deepEqual(a.world.routes[0].local,[1100,2800])
   assert.deepEqual(a.world.routes[0].usd,[153,389])
   assert.equal(a.budget.extras?.[0].item,'牙周基础治疗')
+  assert.equal(a.budget.extras?.[0].cny,null)
   assert.equal(a.budget.alternativeCny,null)
   const one=structuredClone(a)
   reconcileBillingNotes(a,'zh')
   assert.deepEqual(a,one)
+})
+
+test('a separate eligibility assessment remains visible alongside the course even when another technique is compared',()=>{
+  for(const lang of ['zh','en','id','ms','pt']){
+    const a=fixture(),b=a.budget
+    b.standard='质子放疗评估与疗程情景'
+    b.standardNote='自费情景，定位、计划、照射与疗程复查。'
+    b.alternative='重离子放疗完整疗程'
+    b.medical=[row('第二诊疗意见与可行性评估','仅评估，不含治疗。',[6500,12000]),row('质子放疗疗程情景','定位、计划和照射。',[240000,400000])]
+    reconcileBillingNotes(a,lang)
+    assert.match(b.planComparison!,/6,500–12,000/)
+    assert.match(b.planComparison!,/246,500–412,000/)
+    b.medical[1].note='已含评估和放疗。'
+    b.planComparison='alternatives'
+    reconcileBillingNotes(a,lang)
+    assert.doesNotMatch(b.planComparison!,/6,500/)
+  }
 })

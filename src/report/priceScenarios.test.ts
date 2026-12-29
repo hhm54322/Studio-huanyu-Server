@@ -33,11 +33,11 @@ test('original request separates consultation from a conditional intervention in
     assert.equal(separateVisitAndTreatment(text),false)
 })
 
-test('conditional assessment is not a treatment quote and is counted exactly once', () => {
+test('conditional assessment is not a treatment quote and needs its own evidence', () => {
   const b = quote()
   assert(reconcileScenarios(b,'pt'))
   assert.deepEqual(total(b.medical),[300,800])
-  assert.deepEqual(b.alternativeCny,[600,1600])
+  assert.deepEqual(b.alternativeCny,null)
   assert.equal(b.extras.length,2)
   assert.match(b.alternativeNote,/sem tratamento/)
   const once = structuredClone(b)
@@ -54,7 +54,7 @@ test('keep unpriced core services and do not total a variable menu of additional
   assert.equal(b.alternativeCny,null)
 })
 
-test('supplies and optional bundled fees have explicit separate and combined assumptions', () => {
+test('one itemised estimate never assumes a discount for possible bundling', () => {
   const b = {...quote(),medical:[line('手术费','含手术操作，不另计耗材。'),line('内固定耗材费')]}
   reconcileScenarios(b,'zh')
   assert.match(b.medical[0].note,/分开收取/)
@@ -62,7 +62,8 @@ test('supplies and optional bundled fees have explicit separate and combined ass
   assert.deepEqual(total(b.medical),[600,1600])
   b.medical = [line('Konsultasi','',[500,1500]),line('Berkas','bisa digabung ke biaya konsultasi atau dikenakan terpisah.')]
   reconcileScenarios(b,'id')
-  assert.match(b.medical[1].note,/CNY 500–1,500/)
+  assert.doesNotMatch(b.medical[1].note,/CNY/)
+  assert.match(b.standardNote,/ditagih terpisah/)
   assert.deepEqual(total(b.medical),[800,2300])
 })
 

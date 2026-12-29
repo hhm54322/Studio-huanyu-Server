@@ -1,4 +1,5 @@
 import { timeScope } from './pricing/references.js'
+import { knowledgeUnit } from './reportKnowledge.js'
 import { z } from 'zod'
 import { requestMedicalChatCompletion } from './medicalLlmProvider.js'
 import type { Evidence } from './pricing/catalog.js'
@@ -71,7 +72,8 @@ export async function courseEvidence(
   if (!standard) return []
   if (!candidates.length) return verified
   try {
-    const answer = await chat({
+    const unit=await knowledgeUnit('interval',{disease,standard,candidates})
+    const answer = unit?.prior ? JSON.stringify(unit.prior) : await chat({
       expertKnowledgeModules: [],
       temperature: 0,
       timeoutMs: 12000,
@@ -97,8 +99,7 @@ export async function courseEvidence(
       ],
     })
     const picked = spans.parse(JSON.parse(answer || '{}'))
-    return verified.concat(
-      picked.items.flatMap(({ index, kind, quote }) => {
+    const valid=picked.items.flatMap(({ index, kind, quote }) => {
         const row = candidates[index]
         if (
           !row?.parts.some((part) => part.includes(quote)) ||
@@ -111,8 +112,9 @@ export async function courseEvidence(
         )
           return []
         return [{ id: row.id, digest: row.digest, kind, quote }]
-      }),
-    )
+      })
+    if(valid.length===picked.items.length)unit?.accept(picked)
+    return verified.concat(valid)
   } catch {
     console.warn('No validated treatment time spans available')
     return verified

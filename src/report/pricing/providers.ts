@@ -1,4 +1,5 @@
 import { departmental } from './departmentProfiles.js'
+import { shanghaiHospital } from './centreIdentity.js'
 import type { Evidence } from './catalog.js'
 
 // Match only evidence in this request. Never infer availability, a price or a
@@ -8,7 +9,7 @@ const providers: [string, string, string[]][] = [
   ['天津市天津医院', '天津', ['tjuJoint', 'tjuSpine']],
   ['北京大学人民医院', '北京', ['pkuSpine']],
   ['齐齐哈尔医学院附属第二医院', '齐齐哈尔', ['qmuEndoscopy']],
-  ['上海 SinoUnited 国际 CAR-T 中心', '上海', ['shInternational']],
+  [shanghaiHospital, '上海', ['shInternational']],
   ['嘉会国际肿瘤中心', '上海', ['shJiahui']],
   ['天津市第一中心医院', '天津', ['nkHeme']],
   ['海南医科大学第二附属医院', '海口', ['hnHeme']],

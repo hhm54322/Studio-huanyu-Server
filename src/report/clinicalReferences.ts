@@ -1,8 +1,10 @@
 import { evaluationOnly } from './comparisonScope.js'
 import { teamEvidence } from './pricing/teamEvidence.js'
+import { preservationVisit } from './dentalVisit.js'
 import { dentalPartner } from './dentalKnowledge.js'
 import { evidencedProviders } from './pricing/providers.js'
-import { volumes } from './pricing/centres.js'
+import { setCentreVolume } from './centreVolumes.js'
+import { careDirection } from './careDirection.js'
 import type { z } from 'zod'
 import type { aningSchema } from './aningSchema.js'
 type Report = z.infer<typeof aningSchema>
@@ -43,18 +45,33 @@ const centres = [
     name: '中山大学肿瘤防治中心',
     city: '广州',
     service: '鼻咽科 · 鼻咽癌综合评估与放射治疗',
+    guidance: {
+      goal: '鼻咽专科综合评估',
+      fit: '希望把诊断、分期和下一步治疗放在一起讨论。',
+      question: '可向鼻咽科了解，现有结果是否足以判断分期，哪些发现会改变治疗选择。',
+    },
     url: 'https://www.sysucc.org.cn/bhk',
   },
   {
     name: '复旦大学附属肿瘤医院',
     city: '上海',
     service: '头颈肿瘤放射治疗 · 可咨询鼻咽癌放疗评估',
+    guidance: {
+      goal: '比较放疗选择',
+      fit: '正在考虑放疗，想了解选择不同技术会带来哪些差别。',
+      question: '可请头颈肿瘤放疗医生结合病灶位置，比较照射范围、预期获益和对周围组织的影响。',
+    },
     url: 'https://www.shca.org.cn/Expert?code=6751',
   },
   {
     name: '中国医学科学院肿瘤医院',
     city: '北京',
     service: '放射治疗科 · 头颈肿瘤专业组',
+    guidance: {
+      goal: '讨论放疗适用条件',
+      fit: '想了解放疗是否适用，或已经有方案、希望听取另一份意见。',
+      question: '可请头颈肿瘤专业组说明哪些因素会影响放疗选择。如有既往治疗记录，可询问如何用于本次评估。',
+    },
     url: 'https://www.cicams.ac.cn/dzb/navigation/fangshe/detail/4024.html?_isa=1',
   },
 ]
@@ -64,7 +81,7 @@ export function knowledgeFor(disease: string) {
     summary: reference?.summary,
     centres:
       disease === '鼻咽癌'
-        ? centres.map(({ name, city, service }) => ({ name, city, service }))
+        ? centres.map(({ name, city, service, guidance }) => ({ name, city, service, guidance: { ...guidance } }))
         : undefined,
   }
 }
@@ -85,33 +102,14 @@ export function verifyClinical(report: Report, disease: string, locale: string) 
   for (const h of t.hospitals) {
     if (h.contacts)
       h.contacts = h.contacts.filter((c) => !/(?:https?:|www\.|@|\d[\s().+\d-]{5,}\d)/i.test(c))
-    h.wait = zh ? '尚未取得该专科的可预约日期' : check
+    h.wait = zh ? '请门诊确认初诊和取结果的日期。' : 'Ask the clinic for a visit date and when to expect the results.'
     // A reviewed service price is not a signed offer from this institution.
     h.fee = zh ? '向院方索取分项报价' : 'Request an itemised hospital quote'
     h.feeLabel = zh ? '费用确认' : 'Price confirmation'
-    h.volumeLabel = zh ? '年接诊量' : 'Annual volume'
-    h.volume = zh ? '暂无可核实的公开数值' : 'No verified public figure'
-    for (const record of checkedVolumes) {
-      const source = volumes[record.id]
-      if (
-        h.name !== source.name ||
-        h.city.replace(/市$/, '') !== source.city ||
-        !source.specialty.test([disease, b.standard, h.tech].join(' '))
-      )
-        continue
-      h.volumeLabel = source.scope
-      h.volume = source.format(record.count.toLocaleString('en-US'))
+    const record = setCentreVolume(h, [disease, b.disease, b.standard].join(' '),checkedVolumes,zh?'zh':'en')
+    if (record) {
       report.pricing?.volumes?.push(record)
-      b.reminders.push(
-        [
-          h.name,
-          h.volumeLabel,
-          h.volume,
-          '资料核对 ' + record.checkedAt.slice(0, 10),
-          source.url,
-        ].join(' · '),
-      )
-      break
+      b.reminders.push([h.name, h.volumeLabel, h.volume, '资料核对 '+record.checkedAt.slice(0,10), record.url].join(' · '))
     }
     const verified =
       zh &&
@@ -121,16 +119,13 @@ export function verifyClinical(report: Report, disease: string, locale: string) 
     if (verified) {
       h.city = verified.city
       h.profile = verified.service
-
-      h.international = '请先确认外籍自费接诊、翻译与材料要求。'
-      h.mdt = '向医院确认会诊所需科室、资料和预约流程。'
     } else if (zh && h.name === dentalPartner.name && h.city === dentalPartner.city) {
-      h.profile =
+      h.profile = preservationVisit(b.disease+' '+b.standard) ? '可咨询牙体牙髓科，了解保留患牙的可能性和复诊安排。' :
         '合作机构资料 · ' +
         dentalPartner.department +
         '。请按所选植体数量、修复材料和附加治疗分别核价。'
-    } else if (zh) h.profile = '候选机构，科室与接诊条件需向院方核实。' + h.profile
-    if (report.pricing) teamEvidence(h, report.pricing, zh)
+    }
+    if (report.pricing) teamEvidence(h, report.pricing, zh, !!careDirection(b,'zh'))
   }
   if (zh) {
     w.warning =
@@ -203,16 +198,6 @@ export function protectNarrative(text: string, complaint: string) {
 
 export function qualifyComparisons(report: Report, locale: string) {
   const { budget: b, world: w } = report
-  const detail = locale==='zh'
-    ? '缺少统一评价依据，技术和疗效不评分。研究样本、医院病例和全国治疗量不可混用。'
-    : 'Technology and outcomes lack a shared scoring basis. Study samples, hospital caseloads and national totals are distinct.'
-  const visit = evaluationOnly(b.standard)
-  const reviewNote = locale === 'zh'
-    ? '先看报价里有没有算上资料复核和补充检查。各地费用是自费估算，不能据此判断疗效。'
-    : 'Check whether records review and extra tests are included. These self-pay estimates cannot predict treatment outcomes.'
-  w.warning = (visit ? reviewNote : detail) + ' ' + w.warning
-  w.interpretation = w.interpretation.map(line =>
-    /(?:技术|疗效|生存率|治愈率).{0,12}(?:领先|标杆|第一|最高|最好|优于|高于)|(?:技术|疗效).{0,6}\d+(?:\.\d+)?分|(?:best|superior|highest|leading).{0,15}(?:outcomes?|efficacy|technology)/i.test(line) ? detail : line)
   // A model scenario and a unit tariff never establish a comparable pair of
   // current international quotes. Keep the estimates visible without ranking.
   if (
@@ -224,19 +209,7 @@ export function qualifyComparisons(report: Report, locale: string) {
     for (const row of w.routes) row.scores[0] = null
     if (!report.pricing.flags.includes('no_matched_episode_quotes'))
       report.pricing.flags.push('no_matched_episode_quotes')
-    if (!visit) w.warning =
-      (locale === 'zh'
-        ? '缺少同一术式、支付渠道和服务范围的全程报价，费用不参与评分。'
-        : 'Cost is unscored without comparable full-course quotes for the same procedure, payer and services. ') +
-      w.warning
   }
-  const fx = locale==='zh' && !w.warning.includes('美元换算') ? ' 美元换算只供预算参考，非实时汇率。' : ''
-  if (w.warning.length + fx.length > 1200) {
-    const clipped = w.warning.slice(0,1199-fx.length)
-    const boundary = Math.max(clipped.lastIndexOf('。'),clipped.lastIndexOf('. '))
-    w.warning = boundary >= 0 ? clipped.slice(0,boundary+1) : clipped.replace(/[\uD800-\uDBFF]$/, '') + '…'
-  }
-  w.warning += fx
   if (locale !== 'zh') return
   if (/普通部\s*(?:[、和与或／/]|及)\s*(?:国际(?!患者|病人|人士)|特需|VIP)/i.test(b.standardNote)) {
     const caution = '费用描述涉及不同收费渠道，未取得同一渠道报价，请分别向普通部和国际门诊询价。'

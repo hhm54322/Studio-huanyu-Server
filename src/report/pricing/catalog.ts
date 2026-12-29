@@ -1,6 +1,7 @@
 import {population} from './cohorts.js'
 import { projects, methods, parseProject, type ProjectId, type ProjectMethod } from './projects.js'
 import { z } from 'zod'
+import { exchangeSchema } from './exchange.js'
 
 // Only reviewed, versioned sources may supply a number. Never follow a URL from the patient or model.
 export const sources = {
@@ -85,7 +86,7 @@ export const sources = {
 } as const
 export type SourceId = keyof typeof sources
 // Preserve identifiers in old reports. Superseded endpoints are probed separately.
-export const retiredPrices: SourceId[] = ['la', 'qd', 'nice', 'spire']
+export const retiredPrices: SourceId[] = ['la', 'qd', 'nice', 'spire', 'hustExam']
 const allIds = Object.keys(sources) as SourceId[]
 export const sourceIds = allIds.filter((id) => !retiredPrices.includes(id))
 export const tariff = z.object({
@@ -96,6 +97,7 @@ export const tariff = z.object({
     'carbon',
     'archPlacement',
     'fixedReconstruction',
+    'basicScreen', // decode only, the historical university tariff was withdrawn from selection
     ...(Object.keys(methods) as ProjectMethod[]),
   ]),
   code: z.string(),
@@ -108,6 +110,15 @@ export const tariff = z.object({
 })
 export type Tariff = z.infer<typeof tariff>
 export const evidence = z.object({
+  exchange: exchangeSchema.optional(),
+  // Re-resolve both channels against the same department on each read.
+  consultationPair:z.object({
+    listing:z.string().min(1),department:z.string().min(1).max(60),
+  }).optional(),
+  budgetBasis: z.object({
+    kind:z.enum(['posted','self-pay','partial','partner']),
+    source:z.string().optional(), checkedAt:z.string().optional(), digest:z.string().optional(),
+  }).optional(),
   studySamples: z.array(population).optional(),
   optionalPrices: z.array(z.object({
     original:z.object({
@@ -115,6 +126,7 @@ export const evidence = z.object({
       billing:z.enum(['separate','conditional','upgrade']).optional(),
     }).optional(),
     source:z.string(), url:z.string().url(), date:z.string().optional(), checkedAt:z.string().optional(),
+    digest:z.string().optional(),
     item:z.string(), unit:z.string(), cny:z.tuple([z.number(),z.number()]),
   })).max(16).optional(),
   scenarios: z.array(z.object({
@@ -155,7 +167,31 @@ export const evidence = z.object({
         digest: z.string(),
         summary: z.string(),
         summaryEn: z.string(),
-        visitRates: z.array(z.object({ date: z.string().date(), cny: z.number().int().positive() })).optional(),
+        courseOffer: z.object({
+          published: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+          total: z.tuple([z.number().int().positive(), z.number().int().positive()]),
+          product: z.tuple([z.number().int().positive(), z.number().int().positive()]),
+          admissions: z.number().int().positive(),
+          deposit: z.number().int().positive(),
+          journey: z.boolean(),
+        }).strict().optional(),
+        visitRates: z.array(z.object({
+          date: z.string().date(), cny: z.number().int().positive(),
+          // Historical scheduling evidence may not identify the precise clinic.
+          clinic: z.string().min(1).max(100).optional(),
+        })).optional(),
+        visitPairs:z.array(z.object({
+          department:z.string().min(1).max(60),
+          regular:z.array(z.object({date:z.string().date(),cny:z.number().int().positive(),clinic:z.string()})).min(1),
+          international:z.array(z.object({date:z.string().date(),cny:z.number().int().positive(),clinic:z.string()})).min(1),
+        })).optional(),
+        visitSheets: z.array(z.object({
+          profile: z.string().url(),
+          profileDigest: z.string().regex(/^[a-f\d]{64}$/i),
+          url: z.string().url(),
+          digest: z.string().regex(/^[a-f\d]{64}$/i),
+          checkedAt: z.string(),
+        })).max(4).optional(),
         stagingDays: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
         planningDays: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
       }),

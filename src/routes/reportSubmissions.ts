@@ -148,7 +148,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
         selectedRegions: input.selectedRegions,
         uploadedFiles: input.uploadedFiles,
         parsedFiles: input.parsedFiles,
-        report: await publicReport(report,input.locale),
+        report: await publicReport(report, input.locale, input.basicInfo),
       })
     } catch (error) {
       if (error instanceof ChannelError && !createdSubmissionNo) {
@@ -217,7 +217,12 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
       selectedRegions: row.selected_regions,
       uploadedFiles: row.uploaded_files,
       parsedFiles: row.parsed_files,
-      report: await publicReport(row.report_result,row.locale),
+      report: await publicReport(row.report_result, row.locale, {
+        dateOfBirth: row.date_of_birth,
+        visitPurpose: row.visit_purpose,
+        chiefComplaint: row.chief_complaint,
+        careNeedOther: row.care_need_other,
+      }),
     })
   })
 }

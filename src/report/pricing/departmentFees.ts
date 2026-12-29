@@ -6,11 +6,6 @@ export const serviceMethods = {
     'Beijing tertiary general outpatient visit',
     /门诊|初诊|面诊|专科评估|复诊|outpatient|consultation|clinic visit|specialist visit|konsultasi|rawat jalan|pesakit luar|consulta(?:s)?\b|ambulatorial/i,
   ],
-  basicScreen: [
-    '基础体检历史套餐',
-    'Historical basic checkup',
-    /体检|健康筛查|check[ -]?up|health screening|pemeriksaan (?:kesehatan|kesihatan)|saringan kesihatan/i,
-  ],
   heartMass: [
     '心脏肿瘤切除/次',
     'Cardiac tumour removal per procedure',
@@ -166,7 +161,6 @@ export const serviceGroups = {
   nkOps: Object.keys(surgery) as Method[],
   linshu: Object.keys(linshu) as Method[],
   bjVisit: ['visit'] as Method[],
-  hustExam: ['basicScreen'] as Method[],
 }
 export type Group = keyof typeof serviceGroups
 export function eligible(method: Method, text: string) {
@@ -206,24 +200,15 @@ export function parseServices(id: Group, s: string) {
     const amount = Number(raw)
     if (amount > 0 && Math.abs(amount / base - 1) <= 0.15) result.push({ method, code, amount })
   }
-  if (
-    id === 'bjVisit' &&
-    s.includes('北京市人民政府门户网站') &&
-    s.includes('医事服务费收费和报销标准单位：元项目名称三级医院二级医院')
-  ) {
-    const row = [...s.matchAll(/普通门诊(\d{2})40103028220191副主任医师/g)]
-    if (row.length === 1 && Number(row[0][1]) === 50) add('visit', 'OPD', row[0][1], 50)
+  if (id === 'bjVisit') {
+    const text = s.normalize('NFKC')
+    const rows = text.split('AAAA0005门诊诊查费(普通门诊)')
+    if (rows.length !== 2 ||
+        !rows[0].includes('项目价格(三级医院') || !rows[0].includes('项目价格(二级医院)')) return []
+    const row = rows[1].split('AAAA')[0]
+    const rate = row.match(/^指主治及以下医师[^0-9]{1,145}首诊建档[^0-9]{1,65}查体、一般物理检查、阅读分析检查检验结果[^0-9]{1,100}病历书写[^0-9]{1,60}次(50)3020基本医疗保险基金定额支付/)
+    if (rate) add('visit', 'AAAA0005', rate[1], 50)
   }
-  if (
-    id === 'hustExam' &&
-    s.includes('体检服务：体检基础套餐') &&
-    s.includes('时间：2023-08-01') &&
-    s.includes('血常规十六项分析24尿常规十一项分析7') &&
-    s.includes('彩色超声肝脏、胆囊、脾脏、双肾240') &&
-    s.split('小计').length === 2 &&
-    s.includes('健康体检结果10小计460友情链接')
-  )
-    add('basicScreen', '2023', s.match(/小计(460)友情链接/)?.[1], 460)
   if (
     id === 'linshu' &&
     s.includes('临沭县人民医院医疗服务项目价格收费公示') &&

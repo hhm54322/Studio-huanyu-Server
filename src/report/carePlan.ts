@@ -1,0 +1,355 @@
+import { interventionAtVisit } from './visitStageCheck.js'
+import { consultationFollowUp } from './consultationFollowUp.js'
+import { withoutInstructions } from './editorial.js'
+import { visitOpening } from './visitOpening.js'
+import { dentalDecision, preservationVisit } from './dentalVisit.js'
+import { recoverPurpose } from './clinicalPurpose.js'
+import { careDirection } from './careDirection.js'
+import {
+  conditional, copiedDraft, emptyCopy, forcesTests, keyItem, precondition, quotedTime, unsuitableAdvice,
+} from './guideReview.js'
+import { patientCopy, phaseCopy, triageOnly, visitStage, type PatientLanguage, type ReportContent } from './patientContext.js'
+import type { GeneratedReport } from './types.js'
+
+type Team=ReportContent['team']
+type Material=Team['preparation'][number]
+
+const missing = (value?:string) => !value?.trim() || emptyCopy.test(value.trim())
+const datesOrPromises = /固定(?:会诊|治疗)|一周内|现成号源|全程陪同|全程负责|可直接安排|快速通道|签证邀请|无需等待|协助预约成功|我们(?:将|会)为你安排|一定能|肯定能|会在多学科|同时为你|全体参与|第一时间安排|免排队|签证保证|签证担保|挂号成功|免(?:重做|复查)|[0-9]+\s*(?:个月|次照射|次放疗|次化疗|次治疗|次手术|次注射|次回输|次复诊|次来华|次赴华)|(?:will be (?:scheduled|accepted|admitted)|within (?:the first|one|two)|a guaranteed|appointment guaranteed|guaranteed admission|visa invitation|same-day surgery|sem espera|agendamento garantido|pasti bisa|dijamin|pasti diterima)/i
+const alternatives = /基准情景|主路径|高配方案|费用口径|当前口径|该口径|本口径|计价口径|本次口径|需求口径|模型估计|模型情景|模型给出|历史样例|默认推荐|按模型|默认方案|技术锁定|技术实力|不诊断不承诺|默认选择|按需触发|清空价|填补|真实流程|本轮|本例为测试|本病例|患者诉求|这位患者|个案请|技术最|你必须|请患者|本例采用|待院方核对|待院方确认|请核实|to be verified|baseline scenario|model scenario|pricing basis|default (?:scenario|plan)|the user |this patient |as an AI|paciente deverá|pasien ini |pesakit ini /i
+const unsupported = /[¥￥$£]|(?:CNY|USD|JPY|RMB)\s*\d|[0-9.,]+\s*(?:万美元|万[元美]|人民币|美元|元|%|％)|\d{4}\s*年[0-9]{1,2}月|省[下去]?\d|(?:[0-9,]{4,})[多+ ]*(?:人次|人|例)|[0-9]\s*(?:-|至|~|‒|–)\s*\d(?:天|周|个?月|次)/i
+const workupOnly = /治疗后回国|治疗期间|治疗后按|术后护理|负责手术|安排手术|执行照射|疗程期间|术前准备|入院治疗|pós[- ]operatóri|internação e tratamento|after your treatment|during your stay for treatment|recovery after surgery|setelah perawatan selesai|selepas rawatan selesai|切除术后|手术当天|术后拆线|术后换药|手术住院|入院手术|实施手术|接受手术|住院手术|放疗期间|疗程结束|完成治疗|完成手术|接受放疗|术后出院|重建术后|需要住院|手术后回国|手术后首次|术后伤口|手术安排妥|需先安排治疗|完成回输|discharge after surgery|after (?:your |the )?(?:surgery|infusion|operation)|postoperative wound|during (?:your )?radiotherapy|during chemotherapy|após a cirurgia|durante o tratamento|setelah operasi|selepas pembedahan/i
+const directOrder = /(?:把|将).{0,32}(?:带齐|发给我们|寄来)|带齐资料|先做(?:口腔|口内|CBCT|CT|MRI|影像|核磁|验血|病理|抽血|活检|检查|全套|血常规)|先(?:在当地|自行)(?:查|做|补)|(?:术后|治疗后)回国|先提交(?:全部|完整|病历|报告)|请先(?:上传|发给|寄送)|出发前必须|今天就(?:去做|提交)|(?:have|obtain) .{0,32} (?:first|before (?:booking|travelling))|precisamos primeiro|deve primeiro fazer/i
+const unsafeAction = /先(?:做|行|备|带全|拍|检查|完成|提交|上传|补|取得|送检|寄送)|再安排(?:来华|行程|就诊)|才能(?:来华|初诊|预约)|需(?:先|提前|全部)(?:做|完成|补齐|提交|提供|明确|备齐|拍)|(?:病理|化验|资料|检查|分期).{0,13}(?:齐备|齐全|补齐|备好)|出发前.{0,18}(?:送|上传|须|完成|必须|要做好)|预约前务必|没有.{1,12}(?:就不能|不能来华)|到院前确诊|门诊前完成|需带齐|影像齐全|只有.{0,20}才能初诊|必备|需做齐|必须携带|提交后再|须有|必须有|把.{0,12}(?:交给我们|提交|传给我们)|准备齐|upload .{0,38}before|first obtain|before travel.{0,24}(?:complete|submit|obtain)|mandatory before|must be (?:completed|sent|done)|send (?:in|your) (?:the |all )?(?:slides|MRI|reports|original|scan)|obrigatóri|envie todos|harus dilakukan|wajib dibawa|hantar semua/i
+const obviousDraft=/^值得(?:先做)?进一步(?:来华)?评估|只有.{1,24}的主诉|优势是|限制是|技术成熟|路径成熟|国内可|^It is worth further|^Worth further|全跟着错|错一步|一次把两|确保都|带过来|把关人|会有专人|安排翻译|Arranges? (?:appointments?|interpreters?)|always ensures?|^(?:Awab\b|Vier para|Worth\b|你好，?QA)|⚠|错误命名|来华治疗完全可行|性价比|最要紧的|刚确诊.{1,9}绝大多数|⻢|⻜|⻅|⽅|⾏|⻬|⼀|⼿|⼤|⽬|⾝|⼼|⼝|病理上写|五道关|要过.{1,3}关|这是我们|在国内可获得|提前准备签证|Peringkat\s*belum\s*disahkan/i
+const notReady=(value:string|undefined,review:boolean)=> unsuitableAdvice(value) || !!value && (datesOrPromises.test(value) ||
+    directOrder.test(value) || unsupported.test(value) || obviousDraft.test(value) || quotedTime.test(value) || alternatives.test(value) ||
+    (review && workupOnly.test(value)) || (unsafeAction.test(value)&&!conditional.test(value)))
+
+function basicMaterials(ln: PatientLanguage): Material[] {
+  const tx=patientCopy(ln)
+  return [
+    [tx('已有检查结果','Existing results','Resultados disponíveis','Hasil pemeriksaan yang ada','Keputusan ujian sedia ada'),
+      tx('如有，带上日期和原报告，便于比较变化。','Bring any reports with dates so the clinician can compare changes.','Se tiver exames, leve os laudos com as datas para comparar a evolução.','Bawa hasil bertanggal jika ada agar dokter dapat menilai perubahan.','Bawa laporan bertarikh jika ada untuk membandingkan perubahan.')],
+    [tx('症状变化','Symptom history','Evolução dos sintomas','Perubahan gejala','Perubahan gejala'),
+      tx('记下什么时候开始、最近有什么不同。','Note when symptoms started and what has changed.','Anote quando os sintomas começaram e o que mudou.','Catat kapan gejala mulai dan perubahannya.','Catat bila gejala bermula dan apa yang berubah.')],
+    [tx('以往就诊记录','Previous care','Atendimentos anteriores','Riwayat perawatan','Rawatan terdahulu'),
+      tx('如有，带上之前的诊断、治疗和复诊意见。','Bring any previous diagnoses, treatment summaries or follow-up notes.','Leve os diagnósticos, resumos de tratamento ou recomendações que tiver.','Bawa diagnosis, ringkasan pengobatan, atau catatan kontrol jika ada.','Bawa diagnosis, ringkasan rawatan atau nota susulan jika ada.')],
+    [tx('用药和过敏情况','Medicines and allergies','Medicamentos e alergias','Obat dan alergi','Ubat dan alahan'),
+      tx('可拍下药盒，并说明有过哪些过敏反应。','You can take photos of the packaging and list previous allergic reactions.','Fotografe as embalagens e anote as reações alérgicas que já teve.','Foto kemasan obat dan catat reaksi alergi yang pernah dialami.','Ambil gambar bungkusan ubat dan catat reaksi alahan terdahulu.')],
+    [tx('想问的问题','Your questions','Suas perguntas','Pertanyaan Anda','Soalan anda'),
+      tx('先写下最希望医生帮你解决的一件事。','Write down the one issue you most want the visit to resolve.','Anote a dúvida mais importante que gostaria de esclarecer.','Tuliskan hal utama yang ingin Anda tanyakan kepada dokter.','Catat perkara utama yang ingin ditanya kepada doktor.')],
+  ].map(([title,description])=>({title,description}))
+}
+
+function optionalMaterial(raw:string,lang:PatientLanguage) {
+  const text=raw?.trim() || ''
+  if(conditional.test(text))return text
+  switch(lang){
+    case 'en':return text.replace(/^(?:you (?:can )?)?bring (?!what |any |available |existing |if )/i,'If available, bring ')
+    case 'zh':return text.replace(/^(?:请|你)?(?:提供|带上|携带|带来)(?!已有|现有)/,'如有，可带上')
+    case 'pt':return text.replace(/^(?:traga|leve) (?!se |os que |o que )/i,'Se tiver, leve ')
+    case 'id':return text.replace(/^(?:membawa|bawa) /i,'Jika ada, bawa ')
+    case 'ms':return text.replace(/^(?:sediakan|bawa) /i,'Jika ada, bawa ')
+  }
+}
+
+function reviewMaterials(t:Team,lang:PatientLanguage,review:boolean) {
+  const tx=patientCopy(lang)
+  const generic=basicMaterials(lang)
+  const seen=new Set<string>()
+  const rows=t.preparation??[]
+  const selected:Material[]=[]
+  for(const row of rows){
+    let title=row.title?.trim()
+    if(missing(title)||copiedDraft.test(title)||quotedTime.test(title)||/^(?:必交|必须|必带|必做|资料[一二三四五1-5])|过关|全身检查清单|材料齐备/.test(title))continue
+    title=title.replace(/^(?:请提供|请提交|必须提供|建议补做|出发前必备)[：: ]*/,'')
+    if(!title||seen.has(title))continue
+    seen.add(title)
+    // Keep the purpose of each record without requiring a new test before a visit.
+    const text=optionalMaterial(row.description,lang)
+    let description=text
+    const document=/CT|MRI|病理|检查|影像|检验|报告|化验|切片|片子|牙片|牙模|超声|彩超|磁共振|血常规|眼底|血压|测量|分期|血糖|活检|X线|心电|^病历|胶片|[^a-z]DNA|image|scan|report|film|biops|result|pathology|slides?|medical records|laboratory|exames?|imagens?|laudos?|resultado|relatório|ujian|imej|hasil|laporan|pemeriksaan|keputusan|pencitraan|pengimejan|radiograf/i.test(title)
+    const cost=/签证|保险|支付|付款|护照|身份证|\bvisa\b|passport|passaporte|paspor|pasport|pagamento|payment|bayaran|pembayaran/i.test(title)
+    if(cost || notReady(text,review) || /必交|必做|必备|唯一|原件一定|医院要复核|近期内做|上次检查过期|^你提交|^病人|一份不漏|^you bring|^must|^required|^provide |^bring (?:your|the)|^membawa |^sediakan |^traga |^leve o /i.test(text)){
+      description=cost ? tx('先问接诊方登记和自费结算需要哪些证件。','Ask which documents are needed for registration and self-payment.','Pergunte quais documentos são necessários para cadastro e pagamento particular.','Tanyakan dokumen untuk pendaftaran dan pembayaran mandiri.','Tanya dokumen untuk pendaftaran dan bayaran sendiri.') :
+        document ? tx('如已有，带上原报告和日期，便于医生判断是否需要补查。','If available, bring the dated original. The clinician can assess whether more tests would help.',
+          'Se tiver o documento, leve o original com data. O médico avaliará se precisa de outros exames.',
+          'Bawa laporan asli bertanggal jika ada. Dokter akan menilai apakah tes tambahan diperlukan.',
+          'Bawa laporan asal bertarikh jika ada. Doktor akan menilai keperluan ujian tambahan.') :
+        tx('简单记录你记得的情况，不清楚的部分可在面诊时说明。','Note what you know and tell the clinician if anything is unclear.',
+          'Anote o que souber e indique na consulta o que falta esclarecer.','Catat yang Anda ketahui dan jelaskan hal yang belum pasti saat konsultasi.',
+          'Catat apa yang anda ketahui dan nyatakan perkara yang belum jelas semasa konsultasi.')
+    }
+    if(document && !cost && !conditional.test(title+' '+description) && !/^(?:如有|已有|既往|现有|Existing|Previous|If available|Se tiver|Se disponíveis|Jika ada|Bila ada)/i.test(title)){
+      const prefix=tx('如有','If available','Se tiver','Jika ada','Jika ada')
+      title=prefix+' · '+title
+    }
+    selected.push({title,description})
+  }
+  for(const row of generic){
+    if(selected.length>=5)break
+    if(!selected.some(m=>m.title.endsWith(row.title)))selected.push(row)
+  }
+  t.preparation=selected.slice(0,5)
+  const documents=t.preparation.filter(r=>!/(?:签证|支付|报销|身份|护照|语言|食宿|预约|保险|症状|病程|问题|诉求|期望|目标|疑问|用药|过敏|药物|时间线|history|questions?|goals?|medicine|medication|allerg|symptom|concern|visa|passport|pergunt|objetivos?|sintomas?|medicament|gejala|ubat|obat|soalan|pertanyaan|alih bahasa)/i.test(r.title))
+    .map(r=>r.title.replace(/^(?:如有|If available|Se tiver|Jika ada)\s*·\s*/i,''))
+  const existing=documents.slice(0,2).join(tx('、',', ',', ',', ',', '))
+  const evidence=documents.find(d=>d.length<=80 && !notReady(d,review) && !/^(?:已有检查结果|Existing results|Resultados disponíveis|Hasil pemeriksaan yang ada|Keputusan ujian sedia ada)$/i.test(d) &&
+      !/(?:^如|^若|^已提交|^请|必|带齐|既往[和及]现在|个人|原件|身份|预约|[，；。:：;!?？]|^if |^bring |^se |^leve |^jika |^bawa )/i.test(d) &&
+      /片|影像|报告|检查|镜检|病理|化验|病历|超声|记录|清单|分期|肿瘤|磁共振|MRI|CT|PET|ECG|X[- ]?ray|ultras|scan|image|report|record|slide|imaging|biop|pathol|patolog|laborat|hasil|laporan|ujian|imej|citra|sinar|pemeriksaan|gambar|rekod|catatan|laudo|exame|imagens|relató|radiograf|panorâm|ressonância/i.test(d))
+  if(!t.requiredRecords || !conditional.test(t.requiredRecords) || notReady(t.requiredRecords,review) ||
+      precondition.test(t.requiredRecords) || unsafeAction.test(t.requiredRecords) || t.requiredRecords.length>275 ||
+      /申请收费评估|缺项|缺少.{0,18}受理|请先确认可提供|^(?:Before (?:requesting|applying|a paid)|Tell us what records|请先说明手头有哪些资料)/i.test(t.requiredRecords)) {
+    // A record already discussed in the preparation section is a useful
+    // starting point. Never turn a work-up into a pre-visit requirement.
+    const start=evidence ? tx('如果有“'+evidence+'”，可先问它能否帮助解答你的问题。','If you have “'+evidence+'”, ask whether it can help answer your question. ',
+      'Se já tiver “'+evidence+'”, pergunte se isso ajuda a esclarecer sua dúvida. ',
+      'Jika Anda memiliki “'+evidence+'”, tanyakan apakah informasi ini dapat membantu menjawab pertanyaan Anda. ',
+      'Jika anda mempunyai “'+evidence+'”, tanya sama ada maklumat ini boleh membantu menjawab soalan anda. ') :
+      tx('告诉我们你最想弄清什么、手头有哪些资料。','Tell us your main question and what records you have. ',
+        'Diga qual é a sua dúvida e que documentos possui. ','Sampaikan pertanyaan utama dan dokumen yang Anda miliki. ',
+        'Beritahu kami soalan utama dan rekod yang anda ada. ')
+    t.requiredRecords=start+tx('付款前确认能否受理、你会收到什么和费用。','Confirm acceptance, what you will receive and the fee before paying.',
+      'Antes de pagar, confirme se o caso pode ser aceito, o que vai receber e o preço.',
+      'Sebelum membayar, pastikan kasus Anda dapat diterima, apa yang akan Anda peroleh, dan biayanya.',
+      'Sebelum membayar, sahkan penerimaan kes, perkara yang akan diterima dan cajnya.')
+  }
+  // The intake never includes a written order requiring new tests for the trip.
+  delete t.requiredTests
+  t.optional=withoutInstructions(t.optional)
+  t.background=withoutInstructions(t.background)
+  if(notReady(t.optional,review) || precondition.test(t.optional) || t.optional.length>200)t.optional=existing
+  if(notReady(t.background,review) || t.background.length>240)t.background=tx('症状变化、既往治疗和这次最想解决的问题。','Changes in symptoms, past care and your main question.',
+    'Evolução dos sintomas, tratamentos anteriores e sua principal dúvida.','Perubahan gejala, riwayat perawatan, dan pertanyaan utama Anda.','Perubahan gejala, rawatan dahulu dan soalan utama anda.')
+  return {existing,evidence}
+}
+
+
+function teamRoles(focus:string,lang:PatientLanguage):Material[]{
+  const tx=patientCopy(lang)
+  return [
+    [focus, tx('先听你描述情况，看已有结果，确定初诊最需要解决的问题。','Review symptoms and available results to identify the priority for the visit.',
+      'Avaliar sintomas e resultados disponíveis para definir a prioridade da consulta.','Tinjau gejala dan hasil yang ada untuk menentukan prioritas konsultasi.','Semak gejala dan keputusan sedia ada untuk menentukan keutamaan lawatan.')],
+    [tx('检查结果复核','Review of test results','Revisão de exames','Tinjauan hasil tes','Semakan keputusan ujian'),
+      tx('需要时由相应专科复核结果，说明哪些发现会影响选择。','If needed, a relevant specialist can review findings that may change the choice.',
+        'Se necessário, um especialista pode rever os achados que mudariam a decisão.',
+        'Bila perlu, spesialis terkait dapat meninjau temuan yang memengaruhi pilihan.',
+        'Jika perlu, pakar berkaitan boleh menyemak penemuan yang mempengaruhi pilihan.')],
+    [tx('方案讨论','Review of options','Discussão das opções','Pembahasan pilihan','Perbincangan pilihan'),
+      tx('如果存在几种选择，请医生比较适用条件、风险和后续安排。','If there is more than one option, ask about suitability, risks and the next steps for each.',
+        'Se houver várias opções, pergunte sobre a indicação, os riscos e os próximos passos de cada uma.',
+        'Jika ada beberapa pilihan, tanyakan kesesuaian, risiko, dan langkah berikutnya untuk masing-masing.',
+        'Jika ada beberapa pilihan, tanya tentang kesesuaian, risiko dan langkah seterusnya bagi setiap pilihan.')],
+    [tx('随访医生','Follow-up clinician','Médico de acompanhamento','Dokter tindak lanjut','Doktor susulan'),
+      tx('和你商量复查项目与时间，以及哪些可以回到当地完成。','Discuss when and where to follow up and which tests can be done locally.',
+        'Planejar o retorno e definir quais exames podem ser feitos no local de residência.',
+        'Bahas waktu dan tempat kontrol serta tes yang bisa dilakukan di tempat tinggal Anda.',
+        'Bincangkan masa dan tempat susulan serta ujian yang boleh dibuat di tempat anda.')],
+    [tx('就诊协调','Care coordination','Coordenação do atendimento','Koordinasi layanan','Penyelarasan penjagaan'),
+      tx('预约前问清接诊科室、口译需求和自费结算方式。','Before booking, check the receiving department, interpreting needs and self-pay arrangements.',
+        'Antes de agendar, confirme o setor, a interpretação e a forma de pagamento.',
+        'Sebelum membuat janji, pastikan bagian penerima, kebutuhan juru bahasa, dan cara pembayaran.',
+        'Sebelum membuat temu janji, semak jabatan, keperluan jurubahasa dan kaedah bayaran.')],
+  ].map(([title,description])=>({title,description}))
+}
+
+function completeTeam(t:Team,focus:string,lang:PatientLanguage,review:boolean){
+  const tx=patientCopy(lang)
+  const roles=teamRoles(focus,lang)
+  const titles=new Set<string>()
+  const source=t.roles??[]
+  const titleOnly=/^.{0,1}$|^职责|^岗位|^医生[12345一二三四五]|^角色|^人员|^资料|^专科医生$|^团队成员$|^负责医生|^doctor$|^specialist$|^team$|^pakar$/i
+  for(const [i,slot]of source.entries()){
+    if(i>=roles.length || missing(slot.title) || titleOnly.test(slot.title) && !/肿瘤|血液|骨科|全科|眼科|内科|外科|病理|放疗|康复/.test(slot.title) ||
+      (review && interventionAtVisit(slot.description)) || notReady(slot.description,review) || copiedDraft.test(slot.title) || /(?:[0-9,]{3,}\+?\s*(?:例|人)|已安排|均会参与|已经为你|五道关|固定由|必须由|保证)/.test(slot.description) ||
+      titles.has(slot.title) || (review && /负责(?:手术|麻醉)|执行(?:放疗|手术)|每日照射|执行照射|放疗计划设计|全程治疗|术后|护理伤口|performs? surgery|delivers? radiation/i.test(slot.description)))continue
+    roles[i]=slot
+    titles.add(slot.title)
+  }
+  t.roles=roles
+  if(notReady(t.teamOverview,review) || /保证|保障|必备|都要看|一同会诊|同步教|负责.{0,6}(?:翻译|陪同)|给过渡期建议|快速|全程|承诺|每位|一定|强强|[一二三四五]人团队/.test(t.teamOverview||'')){
+    t.teamOverview=tx('先咨询'+focus+'，再按需要请相关专科参与。',
+      'Start with '+focus+'. Ask which other specialists would help with your decision.',
+      'Comece por '+focus+'. Pergunte quais outras especialidades podem ajudar na decisão.',
+      'Mulai dari '+focus+'. Tanyakan spesialis lain yang dapat membantu keputusan Anda.',
+      'Mulakan dengan '+focus+'. Tanya pakar lain yang boleh membantu anda membuat keputusan.')
+  }
+  if(notReady(t.teamCaption,review) || t.teamCaption===t.teamOverview)delete t.teamCaption
+  if(notReady(t.rolesHeading,review))t.rolesHeading=tx('就诊时，哪些问题可以问谁','Who can help with each question','Com quem falar sobre cada dúvida','Kepada siapa Anda dapat bertanya','Siapa yang boleh menjawab soalan anda')
+  if(notReady(t.coordination,review))t.coordination=tx('一位专科医生能回答主要问题时，可先预约单科门诊。不同意见会改变选择时，再讨论是否需要多学科会诊。',
+    'Start with one specialist if they can address your main question. Ask about a joint review if other opinions could change the choice.',
+    'Comece com um especialista se ele puder responder à dúvida principal. Considere uma discussão em equipe se outras opiniões puderem mudar a decisão.',
+    'Mulailah dengan satu spesialis bila pertanyaan utama bisa dijawab. Bahas tinjauan bersama jika pendapat lain dapat mengubah pilihan.',
+    'Mulakan dengan seorang pakar jika soalan utama boleh dijawab. Bincangkan penilaian bersama jika pandangan lain boleh mengubah pilihan.')
+}
+
+function visitSteps(a:ReportContent,lang:PatientLanguage,focus:string,records:string) {
+  const {team:t,budget:b}=a
+  const tx=patientCopy(lang)
+  const phase=phaseCopy(visitStage(b),lang)
+  const review=!!(b.schedule?.reviewOnly||b.schedule?.planningOnly)
+  const priority=records && records.length<100 ? records:tx('已有报告','existing reports','laudos disponíveis','hasil yang tersedia','laporan sedia ada')
+  const titles=[
+    tx('联系门诊','Contact the clinic','Fale com o ambulatório','Hubungi klinik','Hubungi klinik'),
+    tx('面诊与评估','See the specialist','Consulta e avaliação','Konsultasi dan evaluasi','Konsultasi dan penilaian'),
+    tx('明确下一步','Decide on next steps','Defina os próximos passos','Tentukan langkah berikutnya','Tentukan langkah seterusnya'),
+    tx('衔接复查','Arrange follow-up','Organize a revisão','Atur jadwal kontrol','Atur susulan'),
+  ]
+  const steps=[
+    tx('可以先联系'+focus+'，说明主要困扰。如有“'+priority+'”，问清如何提交。确认预约和语言服务后再安排出发。',
+      'Ask about '+focus+' and explain your main concern. If you have '+priority+', ask how to share them. Confirm the appointment and language support before travelling.',
+      'Procure '+focus+' e explique sua dúvida. Se tiver '+priority+', pergunte como enviar. Confirme a consulta e o apoio de idioma antes de viajar.',
+      'Hubungi bagian '+focus+' dan jelaskan keluhan Anda. Jika ada '+priority+', tanyakan cara mengirimnya. Pastikan janji dan dukungan bahasa sebelum berangkat.',
+      'Hubungi bahagian '+focus+' dan jelaskan masalah anda. Jika ada '+priority+', tanya cara menghantarnya. Sahkan temu janji dan bantuan bahasa sebelum bertolak.'),
+    tx('和医生核对症状、既往诊疗和现有结果。若建议补查，先问清这项检查会改变什么决定、何时出结果。','Discuss your symptoms, previous care and any results. If more tests are proposed, ask what decision each test could change and when results will be ready.',
+      'Converse sobre sintomas, atendimentos e resultados. Se pedirem outros exames, pergunte como cada um pode mudar a decisão e quando sairá o resultado.',
+      'Bahas gejala, riwayat perawatan, dan hasil yang ada. Bila perlu tes tambahan, tanyakan pengaruhnya pada keputusan dan kapan hasil tersedia.',
+      'Bincangkan gejala, rawatan dahulu dan keputusan yang ada. Jika ujian tambahan dicadangkan, tanya bagaimana ia mempengaruhi keputusan dan bila keputusannya siap.'),
+    phase.decision+(lang==='zh'?'':' ')+tx('接受新增项目前先确认书面费用。','Get any extra costs in writing before agreeing.',
+      'Peça o valor adicional por escrito antes de decidir.','Minta biaya tambahan secara tertulis sebelum menyetujui.','Minta kos tambahan secara bertulis sebelum bersetuju.'),
+    tx('请医生确认何时适合返程，带好书面意见和检查结果，和当地医生约定复查时间与异常时的联系方式。',
+      'Ask when you can travel. Take the written plan and results home, arrange follow-up locally and agree whom to contact if symptoms change.',
+      'Confirme com o médico quando pode viajar. Leve o plano e os resultados por escrito e combine a revisão local e quem contatar se os sintomas mudarem.',
+      'Tanyakan kapan Anda aman untuk pulang. Bawa rencana dan hasil tertulis, atur kontrol di daerah Anda, dan pastikan siapa yang bisa dihubungi bila gejala berubah.',
+      'Tanya bila anda sesuai untuk pulang. Bawa pelan dan keputusan bertulis, atur susulan tempatan dan pastikan siapa yang boleh dihubungi jika gejala berubah.'),
+  ]
+  const seen=new Set<string>()
+  const decided=/签证或机票|手术日期已定|治疗方案已定|按既定|离院即可|回国等待|治疗方案确定|安排住院|开始治疗|返程机票|前往中国开始|开治后|治疗结束后直接|proceed (?:to|with) (?:treatment|surgery)|book flights|book travel|start treatment|ready to fly|return home to wait|receive your treatment|complete your course|iniciar tratamento|comenzar tratamento|jalani operasi|mulakan rawatan/i
+  for (const [i,row] of t.timeline.entries()){
+    const desc=row.description||''
+    if((review && interventionAtVisit(row.title))||notReady(row.title,review)||/^第.+步|^(?:治疗与回国|准备期|领报告|开始治疗|去医院)$|^[0-4] *[.、·-]/.test(row.title)||row.title===row.time || (review && /手术|化疗|放疗|治疗|疗程|treatment|surgery|tratamento|rawatan|terapi/i.test(row.title)))row.title=titles[i]
+    if((review && interventionAtVisit(desc))||notReady(desc,review)||(review && /治疗后|术后|住院后|出院后|住院治疗|internação|inpatient treatment|after (?:treatment|discharge)/i.test(desc))||seen.has(desc)||decided.test(desc)||desc.length<(lang==='zh'?10:20)||
+      (i===0 && !conditional.test(desc) && /提交|准备|血液|影像|带|检查|资料|MRI|CT|病理|拍片|治疗记录|consent|arrange|report|medical records|scans?|bring|prepare|submit|send|levar|资料|siapkan|lengkap|hantar|bawa|sediakan|kumpul|reúna|prepare|envie/i.test(desc)) ||
+      (i===3 && !/回国|返程|当地|回家|带回|return|home|local|pulang|balik|negara|para casa|país|regress|viagem/i.test(desc))) row.description=steps[i]
+    seen.add(row.description)
+  }
+}
+
+
+function decisionPoint(a:ReportContent,lang:PatientLanguage) {
+  const b=a.budget,stage=visitStage(b)
+  const tx=patientCopy(lang)
+  const topic=[b.disease,b.standard].join(' ')
+  if(stage==='cell')return tx('既往治疗和当前检查结果是否符合所考虑产品的使用条件，需要血液科逐项判断。','A haematologist needs to check whether your previous treatment and current findings meet the criteria for the product being considered.',
+    'Um hematologista precisa avaliar se os tratamentos anteriores e os resultados atuais atendem aos critérios do produto considerado.',
+    'Dokter hematologi perlu menilai apakah riwayat pengobatan dan hasil saat ini memenuhi kriteria produk yang dipertimbangkan.',
+    'Pakar hematologi perlu menilai sama ada rawatan terdahulu dan keputusan semasa memenuhi syarat produk yang dipertimbangkan.')
+  if(stage==='implant')return tx('现有的骨量和口腔情况能否支持你考虑的修复方式，要由种植医生结合检查判断。',
+    'Can the proposed restoration be supported by your bone and oral health? Your implant clinician can assess this at the visit.',
+    'O dentista precisa avaliar se a quantidade de osso e a saúde bucal permitem a reabilitação proposta.',
+    'Dokter gigi perlu menilai apakah kondisi tulang dan mulut mendukung jenis restorasi yang dipertimbangkan.',
+    'Doktor gigi perlu menilai sama ada keadaan tulang dan mulut menyokong jenis pemulihan yang dipertimbangkan.')
+  if(stage==='consultation' && /肺癌|肺腺癌|肺恶性|lung (?:cancer|carcinoma)|NSCLC|kan[ks]er paru|câncer de pulmão/i.test(topic))
+    return tx('需要先弄清病理类型和分期。专科医生会据此判断是否适合手术、放疗或药物治疗。',
+      'The key question is whether the type and stage are clear enough to discuss surgery, radiation or medicines with the specialist.',
+      'O tipo e o estágio precisam ser esclarecidos para discutir cirurgia, radioterapia ou medicamentos com o especialista.',
+      'Dokter perlu memastikan jenis dan stadium sebelum membahas operasi, radioterapi, atau pengobatan dengan obat.',
+      'Pakar perlu menilai jenis dan peringkat sebelum membincangkan pembedahan, radioterapi atau ubat.')
+  if(/椎间盘|腰椎|椎间孔镜|spinal|lumbar|lombar|tulang belakang|coluna vertebral/i.test(topic))
+    return tx('症状和查体结果能否与影像上的变化对应，会影响医生对下一步的判断。',
+      'The clinician will need to check whether the imaging findings explain your symptoms and examination results.',
+      'O médico avaliará se as imagens explicam os sintomas e os achados do exame físico.',
+      'Dokter perlu menilai apakah temuan pada gambar sesuai dengan gejala dan pemeriksaan fisik.',
+      'Doktor perlu menilai sama ada imej sepadan dengan gejala dan pemeriksaan fizikal.')
+  if(stage==='radiation')return tx('放疗是否适用、照射范围如何确定，取决于专科团队对诊断和影像的复核。',
+    'The team needs to review your diagnosis and imaging to decide whether radiation is suitable and what area to treat.',
+    'A equipe deve rever o diagnóstico e as imagens para avaliar se há indicação de radioterapia e qual área tratar.',
+    'Tim perlu meninjau diagnosis dan pencitraan untuk menilai apakah radioterapi sesuai dan area mana yang ditangani.',
+    'Pasukan perlu menyemak diagnosis dan pengimejan untuk menilai kesesuaian radioterapi serta kawasan rawatan.')
+  if(stage==='surgery')return tx('需要请外科医生把预期改善和手术风险放在一起权衡，再判断你是否适合手术。','A surgeon needs to weigh the likely benefit against the risks before deciding whether surgery is appropriate.',
+    'O cirurgião precisa pesar os benefícios previstos e os riscos antes de indicar a operação.',
+    'Dokter bedah perlu mempertimbangkan manfaat dan risiko untuk menilai apakah operasi sesuai bagi Anda.',
+    'Pakar bedah perlu menimbang manfaat dan risiko untuk menentukan sama ada pembedahan sesuai untuk anda.')
+  return tx('初诊要弄清的是，哪些现有信息足以支持下一步决定，哪些检查有必要补做。','At the first visit, find out whether the available information is enough to decide what to do next and which tests could change that decision.',
+    'Na consulta, procure saber se as informações atuais bastam para decidir o próximo passo e quais exames mudariam essa decisão.',
+    'Saat konsultasi, cari tahu apakah informasi yang ada cukup untuk memutuskan langkah berikutnya dan tes apa yang dapat mengubah keputusan.',
+    'Semasa konsultasi, tanya sama ada maklumat sedia ada mencukupi dan ujian yang mungkin mengubah keputusan.')
+}
+
+const nextStepBenefit = /专业(?:版|报告|评估)|收费评估|付费|(?:professional|paid) (?:(?:medical|records?|specialist|clinical) )?(?:review|report|assessment|evaluation|second opinion)|avaliação profissional|relatório profissional|parecer profissional|laporan profesional|penilaian profesional|evaluasi profesional/i
+const sold = /精确报价|准确报价|保证|锁定|精准费用|精准报价|专属通道|直接支付|升级后再确认|准确(?:率|到)|[±%％]|快速出具|无须等待|当天出|优先预约|guarantee|exact (?:cost|quote|fee)|fixed quote|precise cost|preço exato|valor exato|biaya pasti|kos tepat/i
+const tiedToTreatment = /住院天数|住院安排|手术费|手术耗材|治疗费用取决|手术和麻醉|麻醉方式|住院时间|治疗次数|放疗次数|放疗计划|手术入路|手术方式|住院与|质子放疗费|implants?|anaesthesia|surgical fees?|length of (?:your )?(?:hospital|inpatient) stay|radiation sessions|tempo de internação|internação|rawat inap|tempoh kemasukan/i
+
+export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,request=report.need) {
+  const a=report.aning
+  const {budget:b,team:t}=a
+  if(!b?.standard||triageOnly(b)||t?.timeline?.length!==4||!b.medical?.length)return
+  const tx=patientCopy(lang)
+  const stage=visitStage(b)
+  const review=stage==='consultation'||stage==='planning'
+  const {existing:records,evidence}=reviewMaterials(t,lang,review)
+  const heading=careDirection(b,lang)
+  const focus=heading || tx('相关专科','the relevant specialty','a especialidade indicada','spesialis terkait','pakar yang berkaitan')
+  const concern=decisionPoint(a,lang)
+  const item=keyItem(b,lang)
+  const available=tx('有检查结果可以先提供，没有做过检查也可以先咨询。医生会根据你的情况判断下一步。',
+    'Share any results you have. You can ask for a first appointment even without tests. The clinician can then advise on the next step.',
+    'Mostre os resultados que tiver. Mesmo sem exames, pode pedir uma primeira consulta para definir o próximo passo.',
+    'Sampaikan hasil yang ada. Anda dapat berkonsultasi meski belum menjalani tes. Dokter akan membantu menentukan langkah berikutnya.',
+    'Kongsi keputusan yang ada. Anda boleh bertanya tentang lawatan pertama walaupun belum menjalani ujian. Doktor akan menasihati anda tentang langkah seterusnya.')
+  const score=b.score
+  const value=score!=null ? tx('来华就医可行性评分'+score+'分。','Your score for arranging care in China is '+score+'/100.',
+    'A pontuação de viabilidade de atendimento na China é '+score+'/100.',
+    'Skor kelayakan berobat di Tiongkok adalah '+score+'/100.',
+    'Skor kebolehlaksanaan mendapatkan rawatan di China ialah '+score+'/100.'):''
+  const sep=lang==='zh'?'':' '
+  const oral=preservationVisit([request,b.standard,b.disease].join(' ')) ?
+    dentalDecision(lang,[request,b.standard,b.disease].join(' ')):undefined
+  if(notReady(b.message,review)||b.message.length<(lang==='zh'?29:68)||/^(?:Worth |Vier |Awab[, ]|这位患者|Ainda não dá para|暂(?:时)?无法|现在还无法|无法确定)|^不能确定|收费口径|唯一的前提|初诊可完成|确认能否接诊并获取|your eligibility (?:is|has been) confirmed|十分可行|我建议您先|唯一前提|前提是先|先做完|一律|诊断已经明确|唯一可行|无法判断是否适合来华|没有资料就|需先补|优先补齐|先拿到|你已带|你已经上传|资料显示你已|必须先|患者主诉|先完成.+再|cannot assess whether|cannot travel|cannot come to China|needs a diagnosis first|ke China hanya selepas/i.test(b.message) ||
+    (b.score===null && /评分|feasibility score/i.test(b.message)) ||
+    (oral && !/牙[髓根]|根管|保(?:住|留|牙)|龋|拔牙|充填|endodont|root canal|pulp|restor|salur(?:an)? akar|restaur|canal|mempertahankan|diselamatkan/i.test(b.message))){
+    const decision = recoverPurpose(b,lang,text=>notReady(text,review))
+    if(oral){
+      b.message=[oral.intro,value].filter(Boolean).join(sep)+'\n'+oral.priority
+    } else if(decision) {
+      b.message=[decision,value].filter(Boolean).join(sep)
+    } else {
+      const {intro,priority}=visitOpening(b,stage,focus,lang,request)
+      b.message=[intro,value].filter(Boolean).join(sep)+'\n'+priority
+    }
+  }
+  b.next=b.next?.replace(/^The next step is a paid professional (records? )?review, which can /i,'If useful, a paid professional $1review can help you ')
+  const urgent=b.scoreBasis?.version===4 && b.scoreBasis.status==='urgent'
+  const practical=/费用|花费|复诊|多少钱|问清|咨询|visit|fees?|cost|expenses?|consult|preço|custos?|caj|lawatan|kunjungan|biaya|kos\b|rundingan/i
+  const purchase=/升级|付费|购买|下单|付款|\b(?:paid|purchase|buy|upgrade|pay for|payment|checkout|pago|paga|pagar|pagamento|berbayar|bayaran|membeli)\b/i
+  if(notReady(b.next,review)||(urgent ? purchase.test(b.next)||!practical.test(b.next) : !nextStepBenefit.test(b.next))||/^先确认手头材料能否用于付费|^先让我们核对已有资料能否|^先确认已有.{0,20}能否用于付费/.test(b.next)||sold.test(b.next)||b.next.length>310||
+    review && tiedToTreatment.test(b.next)) {
+    b.next=oral?.next ?? (urgent && b.medical.every(m=>m.cny) ?
+      tx('现在就可以问我们，国内哪家医院适合这次就诊。我们可以帮你核对“'+item+'”包含哪些费用，哪些步骤需要本人到院，方便你和家人估算开支与行程。',
+        'You or a family member can ask us about hospitals in China now. We can help check what “'+item+'” covers and which visits would need to be in person.',
+        'Você ou um familiar já pode nos consultar sobre hospitais na China. Podemos verificar o que inclui “'+item+'” e quais visitas exigem sua presença.',
+        'Anda atau keluarga bisa bertanya sekarang tentang rumah sakit di Tiongkok. Kami dapat membantu memeriksa cakupan biaya “'+item+'” dan kunjungan yang perlu dilakukan langsung.',
+        'Anda atau keluarga boleh bertanya tentang hospital di China sekarang. Kami boleh membantu menyemak caj yang termasuk dalam “'+item+'” dan lawatan yang memerlukan kehadiran anda.')
+      : consultationFollowUp(b,lang,request,item,evidence))
+  }
+  if(notReady(b.uncertainty,review)||b.uncertainty.length<(lang==='zh'?10:21)||b.uncertainty.length>(lang==='zh'?115:325)||
+    /待核实|待确认|未提供|^(?:无法|暂时|我们手上|不确定|有待)|还无法给|唯一的不确定|其他均|唯一还不确定|需先确认|必须先|不能确定费用|we can't say|not yet clear whether/i.test(b.uncertainty))b.uncertainty=oral?.uncertainty??concern
+  const upgrade=tx('初诊可以先从你的描述开始。若你希望在出发前比较方案，专业评估可以结合已有资料梳理可选医院、专科方向、收费项目和需要面诊确认的问题。',
+    'You can request a visit based on what you tell us. A professional review uses the records you have to compare options, suitable centres, fees and questions for the consultation.',
+    'Você pode pedir uma consulta com base no seu relato. A avaliação profissional usa os documentos disponíveis para comparar opções, hospitais, especialistas e custos, além de listar as dúvidas para a consulta.',
+    'Anda dapat meminta konsultasi berdasarkan keluhan Anda. Penilaian profesional memakai rekam medis yang ada untuk membandingkan pilihan, rumah sakit, spesialis, biaya, dan pertanyaan untuk dokter.',
+    'Anda boleh meminta konsultasi berdasarkan penerangan anda. Penilaian profesional menggunakan rekod sedia ada untuk membandingkan pilihan, hospital, pakar dan caj serta menyenaraikan soalan untuk doktor.')
+  const singleReview=review && (!b.alternativeCny || visitStage({...b,standard:b.alternative,standardNote:b.alternativeNote,medical:[],schedule:undefined})==='consultation')
+  const unsound=(s?:string)=> (singleReview && interventionAtVisit(s)) || notReady(s,review) || !!s && (sold.test(s) || (review && tiedToTreatment.test(s)) ||
+    /(?:报告依据|付费后.*确定材料|只能提供|免费版.*无法|付费后才能获得|根据[“"]刚确诊|无法给出准确|本平台|客户必须|会为你.*订好|必须先|向指定医院|全面核实|第一手报价)/i.test(s))
+  if(unsound(t.upgradeIntro) || (t.upgradeIntro||'').length>360)t.upgradeIntro=upgrade
+  if(unsound(t.upgrade)||/无法判断|不能判断|无法确定|不能给出|尚不明确|不能确定|^尚需|^暂不|cannot (?:determine|guarantee|assess)/i.test(t.upgrade)||t.upgrade===t.upgradeIntro||t.upgrade.length>380||t.upgrade.length<(lang==='zh'?9:18))t.upgrade=
+    tx('如果你想核对“'+item+'”的费用，或比较不同医生的建议，先告诉我们最想确认的问题，再决定专业报告能否帮到你。',
+      'If you want to check the cost of “'+item+'” or compare recommendations, tell us what you need to decide. We can clarify whether a professional review would help.',
+      'Se quiser conferir o custo de “'+item+'” ou comparar orientações, diga qual decisão precisa tomar. Podemos esclarecer se uma análise profissional ajudaria.',
+      'Jika ingin memeriksa biaya “'+item+'” atau membandingkan saran dokter, jelaskan keputusan yang perlu Anda ambil agar manfaat penilaian profesional dapat dinilai.',
+      'Jika anda mahu menyemak kos “'+item+'” atau membandingkan nasihat doktor, nyatakan keputusan yang perlu dibuat untuk menilai manfaat laporan profesional.')
+  if(unsound(t.costFactors))delete t.costFactors
+  if(unsound(t.quoteNote)||t.quoteNote===t.costFactors)t.quoteNote=tx('确认方案后，可请医院在书面报价中分别写清包含项目、另收条件和自付金额。',
+    'Once you agree on a plan, ask for a written quote listing what is included, when extra charges apply and what you would pay.',
+    'Depois de definir o plano, peça um orçamento escrito com os itens incluídos, os possíveis acréscimos e quanto você pagará.',
+    'Setelah rencana disepakati, minta rincian tertulis mengenai cakupan, syarat biaya tambahan, dan jumlah yang Anda bayar.',
+    'Selepas pelan dipersetujui, minta sebut harga bertulis dengan perkara yang disertakan, syarat caj tambahan dan jumlah bayaran anda.')
+  completeTeam(t,focus,lang,review)
+  visitSteps(a,lang,focus,records)
+  if(t.family && (notReady(t.family,review)||t.family.length>310))t.family=b.guide?.family[1][1]||available
+  if(report.disclaimer)report.disclaimer=b.uncertainty
+  if(Array.isArray(report.advantages))report.advantages=[{label:b.standard,value:b.standardNote}]
+  if(Array.isArray(report.concerns) && t.advancedQuestion && t.advancedAnswer)report.concerns=[{concern:t.advancedQuestion,solution:t.advancedAnswer}]
+}

@@ -33,7 +33,10 @@
     "channel:admin": "tsx src/cli/channelAdmin.ts",
     "channel:import": "tsx src/cli/importChannel.ts",
     "channel:sync": "tsx src/cli/syncChannel.ts",
-    "test:channel": "tsx --test --test-concurrency=1 tests/channel/*.test.ts"
+    "test:channel": "tsx --test --test-concurrency=1 tests/channel/*.test.ts",
+    "reports:verify-whole": "tsx src/report/pricing/verifyWholeSources.ts",
+    "reports:audit-whole": "tsx src/scripts/auditWholeQuotes.ts",
+    "reports:audit-visit": "tsx src/scripts/auditVisitScope.ts"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.2",

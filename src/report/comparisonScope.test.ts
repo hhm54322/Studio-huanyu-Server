@@ -88,10 +88,10 @@ test('the cover, timeline and domestic visit share the same verified intervals w
   const r=input()
   describeItinerary(r,'zh')
   const a=r.aning!
-  assert.equal(a.budget.firstVisit,'抵达后约2-4天')
+  assert.equal(a.budget.firstVisit,'抵达后约2–4天')
   assert.equal(r.plan.timeline?.[1].time,a.budget.firstVisit)
-  assert.match(r.plan.duration,/4-8天/)
-  assert.match(a.budget.course,/1-2天/)
+  assert.match(r.plan.duration,/4–8天/)
+  assert.match(a.budget.course,/1–2天/)
   assert.equal(a.world.routes[0].wait,r.countries[0].wait)
   assert.equal(a.world.routes[1].wait,'other')
   assert.equal(a.world.routes[0].days,null)
@@ -99,7 +99,7 @@ test('the cover, timeline and domestic visit share the same verified intervals w
   const treatment=input()
   delete treatment.aning!.budget.schedule!.reviewOnly
   describeItinerary(treatment,'en')
-  assert.match(treatment.aning!.budget.firstVisit,/2-4 days/)
+  assert.match(treatment.aning!.budget.firstVisit,/2–4 days/)
   assert.equal(treatment.plan.duration,undefined)
   const wrong=input()
   wrong.aning!.pricing!.references![0]={...wrong.aning!.pricing!.references![0],url:stay.url}

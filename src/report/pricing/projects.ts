@@ -16,7 +16,7 @@ export const spine =
 export const cart =
   /CAR[\s‐‑–-]?T(?:细胞|\b)|嵌合抗原受体|阿基仑赛|瑞基奥仑赛|axicabtagene|relmacabtagene/i
 export const dental =
-  /牙科|口腔|牙弓|种植牙|种植体|单颌|implantes? (?:dent[áa]rios?|convencionais)|implan gigi|gigi implan|植体固定|种植修复|牙列|全口缺牙|半口缺牙|dental|full[ -]arch|edentulous|all[ -]?on[ -]?[46]/i
+  /牙科|口腔|牙弓|种植牙|种植体|单颌|(?:dentes?|dentári[ao]s?).{0,90}\bimplantes?\b|\bimplantes?\b.{0,70}(?:dentes?|dentári[ao]s?)|implantes? (?:dent[áa]rios?|convencionais)|implan gigi|gigi implan|植体固定|种植修复|牙列|全口缺牙|半口缺牙|dental|full[ -]arch|edentulous|all[ -]?on[ -]?[46]/i
 export const radiation =
   /鼻咽|头颈|前列腺癌|胰腺癌|肺癌|肝癌|乳腺癌|nasopharyngeal|head.{0,8}neck|(?:prostate|pancrea\w*|breast|lung|liver)[ _-](?:cancer|carcinoma)|放疗|放射治疗|质子|重离子|IMRT|radiotherapy|proton (?:beam|therapy)|(?:carbon|heavy)[ -]?ion/i
 const lumbar =
@@ -114,12 +114,12 @@ const sg = (code: string, method: ProjectMethod, zh: string, en: string) =>
   )
 export const projects = {
   bjVisit: source(
-    'https://www.beijing.gov.cn/fwcj/jiage/ylfw1/65dd69d311a82834a863974d.html',
-    '北京市政府',
-    'Beijing municipal government',
-    '',
-    '三级医院普通门诊医事服务费，不适用于国际部或特需',
-    'Routine tertiary outpatient visit, excludes international and premium clinics',
+    'https://www.beijing.gov.cn/zhengce/zhengcefagui/202606/W020260625406676685807.pdf',
+    '北京市医保局',
+    'Beijing Municipal Medical Insurance Bureau',
+    '2026-07-11',
+    '北京公立三级医院普通门诊诊查费上限，含首诊建档、问诊查体、阅读已有检查结果和病历书写。另开的检查另计，不适用于国际部或特需。',
+    'Beijing public tertiary hospital, general visit ceiling. Intake, exam, review of existing results and record entry included. New tests, international and premium clinics excluded.',
     serviceGroups.bjVisit,
   ),
   hustExam: source(
@@ -129,7 +129,7 @@ export const projects = {
     '2023-08-01',
     '校医院基础体检历史套餐，非高端体检报价',
     'Historical university hospital basic package, not premium screening',
-    serviceGroups.hustExam,
+    [],
   ),
   linshu: source(
     'https://www.linshu.gov.cn/info/4791/236904.htm',

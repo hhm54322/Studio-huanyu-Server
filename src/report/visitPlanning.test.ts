@@ -75,7 +75,9 @@ test('check the role of upgrade, safety, family rest and appointment captions', 
   const review = (v: object, urgent = false) =>
     reviewCopy(v as Record<string, unknown>, 80, 'zh', '', [], urgent)
   assert.ok(review({ next: '先完成所有检查再来华' }).includes('next'))
-  assert.ok(!review({ next: '先在当地急诊就医。' }, true).includes('next'))
+  assert.ok(review({ next: '先在当地急诊就医。' }, true).includes('next'))
+  assert.ok(!review({ next: '现在可以咨询国内口腔专科，了解保牙的费用和复诊次数。' },true).includes('next'))
+  assert.ok(review({ next: '先把检查做完才能来华咨询专科医生。' },true).includes('next'))
   assert.ok(
     !review({
       next: '先确认现有资料能否受理，再升级付费专业版，核对各项费用及合适的专家。',

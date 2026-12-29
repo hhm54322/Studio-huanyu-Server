@@ -20,15 +20,12 @@ const pt: Record<string, string> = {
   'Higher cost; coordinated follow-up': 'Custo maior e acompanhamento coordenado.',
   'Self-pay route needs confirmation': 'Confirme o atendimento particular.',
   'Limited robotic centers; verify access': 'Poucos centros oferecem cirurgia robótica. Confirme o acesso.',
-  'Lung cancer medical oncology': 'Oncologia clínica do pulmão',
   'Basic panel with CBC and ECG': 'Exames básicos com hemograma e ECG',
   'Basic health screening with CBC and ECG': 'Rastreio básico com hemograma e ECG',
   'Basic private health check with ECG': 'Exame de saúde particular básico com ECG',
   'Advanced screening with imaging': 'Rastreio avançado com exames de imagem',
   'Expanded screening with imaging': 'Rastreio alargado com exames de imagem',
   'Enhanced screening with imaging': 'Rastreio ampliado com exames de imagem',
-  'Dingzhi Shenzhen branch profiles. Confirm availability, treatment and materials directly with the clinic.':
-    'Unidade Dingzhi de Shenzhen. Confirme a disponibilidade, o tratamento e os materiais diretamente com a clínica.',
 }
 const labels: Record<string, [string, string, string]> = {
   'Confirm with the receiving hospital': ['Konfirmasikan dengan rumah sakit tujuan', 'Sahkan dengan hospital penerima', 'Confirme com o hospital de destino'],

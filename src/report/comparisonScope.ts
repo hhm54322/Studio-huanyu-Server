@@ -1,9 +1,9 @@
 import { consultationTopic } from './consultationTopics.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
-import { separateVisitAndTreatment, treatmentBudgetRequested } from './serviceScope.js'
+import { includesTreatment, separateVisitAndTreatment, treatmentBudgetRequested } from './serviceScope.js'
 
-const intervention = /细胞回输|药物干预|化学治疗|输注|输液|用药|根治术|矫治|激光治疗|拔牙|洗牙|牙齿美白|洁牙|穿刺|dental cleaning|root canal|whitening|dental crown|infusion|支架|搭桥|移植|置换|植入|种植|正畸|牙冠|贴面|根管治疗|修复术|切开|融合术|介入治疗|细胞治疗|\b(?:PCI|CABG|CAR[- ]?T)\b|stent|bypass|implant|orthodont|replacement|transplant|手术|切除|放疗|放射治疗|化疗|质子治疗|重离子治疗|消融|肺段切|药物治疗|药物疗程|抗癌药|靶向药|奥希替尼|osimertinib|ablation|pneumonectomy|靶向|免疫治疗|放化疗|照射|\b(?:IMRT|SBRT|SABR|VATS)\b|resection|lobectomy|lobectom|surgery|surgical|radiother|radioter|radiation|chemother|quimioter|kemoter|immunotherap|imunoter|targeted|terapi (?:target|sasaran)|cirurgia|pembedahan|operasi|операци|химиотерап|лучев|мэс засал/i
-const workup = /初次就诊|初次看诊|初评|问诊|门诊|体检|体查|筛检|第二诊疗意见|second opinion|check[ -]?up|screening|triage|tinjauan|avaliação|triagem|осмотр|скрининг|зөвлөгөө|үнэлгээ|评估|初诊|会诊|复核|检查|分期|诊断|复诊|复查|咨询|筛查|检测|assessment|(?:first|initial|specialist) (?:outpatient )?visit|review|consult|work.?up|staging|diagnos|evaluation|avalia|penilaian|pemeriksaan|konsultasi|обследован|консультац|онош|үзлэг/i
+const intervention = /fakoemulsifikasi|phacoemulsification|facoemulsifica|extracção|penggantian (?:lutut|pinggul|sendi)|penukaran sendi|pemasangan implan|implan gigi|maste[ck]tomi|lobektomi|dekompresi|penyahmampatan|fus[iã]o? (?:lumb|vertebr)|descompressão|remoção (?:de |da )?lesão|pembuangan lesi|reseksi|ressecção|infus[iã]o?|细胞回输|药物干预|化学治疗|输注|输液|用药|根治术|矫治|激光治疗|拔牙|洗牙|牙齿美白|洁牙|穿刺|dental cleaning|root canal|whitening|dental crown|infusion|支架|搭桥|移植|置换|植入|种植|正畸|牙冠|贴面|根管治疗|修复术|切开|融合术|介入治疗|细胞治疗|\b(?:PCI|CABG|CAR[- ]?T)\b|stent|bypass|implant|orthodont|replacement|transplant|手术|切除|放疗|放射治疗|化疗|质子治疗|重离子治疗|消融|肺段切|药物治疗|药物疗程|抗癌药|靶向药|奥希替尼|osimertinib|ablation|pneumonectomy|靶向|免疫治疗|放化疗|照射|\b(?:IMRT|SBRT|SABR|VATS)\b|resection|lobectomy|lobectom|surgery|surgical|radiother|radioter|radiation|chemother|quimioter|kemoter|immunotherap|imunoter|targeted|terapi (?:target|sasaran)|cirurgia|pembedahan|operasi|операци|химиотерап|лучев|мэс засал/i
+const workup = /第二意见|再次咨询|再次评估|(?:pendapat|opini) (?:medis |perubatan )?kedua|segunda opini[ãa]o|evaluasi|ujian semula|semakan (?:keputusan|imej|rekod)|saringan|paket dasar (?:CBC|EKG)|pakej (?:asas|saringan)|hemograma|初次就诊|初次看诊|初评|问诊|门诊|体检|体查|筛检|第二诊疗意见|second opinion|check[ -]?up|screening|triage|tinjauan|avaliação|triagem|осмотр|скрининг|зөвлөгөө|үнэлгээ|评估|初诊|会诊|复核|检查|分期|诊断|复诊|复查|咨询|筛查|检测|assessment|(?:first|initial|specialist) (?:general )?(?:outpatient )?visit|review|consult|work.?up|staging|diagnos|evaluation|avalia|penilaian|pemeriksaan|konsultasi|обследован|консультац|онош|үзлэг/i
 
 export function lungScope(disease: string, request: string) {
   if (!/肺癌|肺腺癌|肺恶性|lung (?:cancer|carcinoma)|NSCLC|kan[ks]er paru|câncer de pulmão/i.test(disease)) return
@@ -23,10 +23,16 @@ export function lungScope(disease: string, request: string) {
 }
 
 // Specialty names such as "neurosurgery" are not operations.
-const withoutDepartment = (text: string) => text.replace(
+const withoutDepartment = (text: string) => text
+  .replace(/\b(?:implantodontia|implantologia|implantology|neurocirúrgic[ao]|pakar bedah saraf)\b/gi,' ')
+  .replace(
   /\b(?:neurosurgery|neurocirurgia|(?:spine|spinal|cardiothoracic) surgery (?=clinic|consultation|assessment)|cirurgia (?:da coluna|cardiotorácica) (?=consulta|avaliação))\b/gi, ' ')
 export function evaluationOnly(standard: string) {
-  return workup.test(standard) && !intervention.test(withoutDepartment(standard))
+  if (!workup.test(standard) || includesTreatment(standard)) return false
+  const opinion = withoutDepartment(standard)
+    .replace(/(?:搭桥|支架|手术|植入|切除|种植|介入治疗)(?:的)?(?:可行性|适应证|适用性)(?=复核|评估|会诊)/g,'')
+    .replace(/\b(?:CABG|surgery|resection|implant|bypass) (?:eligibility|feasibility|candidacy)(?= review| assessment)/gi,'')
+  return !intervention.test(opinion)
 }
 
 export function intakeScope(disease: string, input: ReportSubmissionInput) {
@@ -101,6 +107,7 @@ export function budgetScope(b: EstimateScope): 'planning'|'consultation'|'treatm
         (delivered.test(r.item) || /照射|irradiation|beam delivery|irradiação|penyinaran/i.test(r.item)) &&
         !/评估|计划|咨询|适用|可行性|assessment|evaluation|planning|consultation|avaliação|penilaian|evaluasi/i.test(r.item))) return 'treatment'
   const assessment = evaluationOnly(b.standard) || limitedAssessment.test(note) ||
+    /体检|健康筛查|check[- ]?up|health screen|pemeriksaan (?:kesehatan|kesihatan|asas)|saringan kesihatan/i.test(b.standard) ||
     (workup.test(b.standard) && /不含手术|不含治疗|excludes surgery|without treatment|sem cirurgia|tidak termasuk (?:operasi|pembedahan)/i.test(note))
   if (planningNote.test(note) || (assessment && charged.some(r => planningLine.test(r.item)))) return 'planning'
   return assessment ? 'consultation' : 'treatment'

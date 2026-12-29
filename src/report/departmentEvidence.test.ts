@@ -91,10 +91,11 @@ test('an unrelated recommendation on a dental detail page cannot verify a doctor
     const e = evidence(p, id)
     assert.deepEqual(evidencedProviders(e), [])
     const h = hospital(dentalPartner.name, dentalPartner.city)
+    const ownProfile = h.profile
     teamEvidence(h, e, true)
     assert.equal(h.doctors.length, 1)
-    assert.match(h.profile, /未确认/)
-    assert.ok(h.profile.includes(p.zh.split(' · ')[1]))
+    assert.equal(h.profile, ownProfile)
+    assert.ok(!h.profile?.includes(p.zh.split(' · ')[1]))
   }
 })
 test('explicit indications, terminology and excluded services', () => {
@@ -108,7 +109,7 @@ test('explicit indications, terminology and excluded services', () => {
   assert.equal(eligible('gastro', '无痛电子胃镜'), false)
   assert.equal(eligible('breastOp', '改良根治术'), false)
   assert.equal(eligible('cranialComplex', '常规颅内病变切除'), false)
-  assert.equal(eligible('basicScreen', 'routine health checkup'), true)
+  assert.ok(!selectSources('华中科技大学医院 routine health checkup', false).includes('hustExam'))
   assert.equal(eligible('visit', 'outpatient consultation'), true)
   assert.deepEqual(selectSources('HbA1c and TSH', false), ['linshu'])
   assert.deepEqual(selectSources('冠状动脉旁路移植', false), ['nkOps'])
@@ -123,19 +124,23 @@ test('zero ranges do not become free care or a partial sum', () => {
   assert.equal(total([row]), null)
 })
 test('standard visit amount is read from price not reimbursement or copay', () => {
-  const fee =
-    '北京市人民政府门户网站医事服务费收费和报销标准单位：元项目名称三级医院二级医院普通门诊5040103028220191副主任医师'
-  assert.equal(readTariffs('bjVisit', fee)[0].amount, 50)
+  const fee = '项目价格（三级医院）项目价格（二级医院）项目价格（一级医院及基层医疗卫生机构）' +
+    'AAAA0005门诊诊查费（普通门诊）指主治及以下医师提供服务。涵盖首诊建档、询问病情、查体、一般物理检查、阅读分析检查检验结果、病历书写等。次503020基本医疗保险基金定额支付40元/次'
+  const [visit] = readTariffs('bjVisit', fee)
+  assert.equal(visit.amount, 50)
+  assert.equal(visit.code, 'AAAA0005')
   for (const s of [
     fee + fee,
     fee.replace('50', '60'),
     fee.replace('三级', '一级'),
-    fee.replace('40', '20'),
+    fee.replace('病历书写', '单独收费'),
+    fee.replace('门诊诊查费', '互联网诊查费'),
+    '北京市人民政府门户网站医事服务费收费和报销标准单位：元项目名称三级医院二级医院普通门诊5040103028220191副主任医师',
   ])
     assert.deepEqual(readTariffs('bjVisit', s), [])
 })
 test('a screening price can never be derived from an isolated subtotal', () => {
-  assert.deepEqual(parseServices('hustExam', '小计460友情链接'), [])
+  assert.deepEqual(readTariffs('hustExam', '体检服务：体检基础套餐时间：2023-08-01血常规十六项分析24尿常规十一项分析7彩色超声肝脏、胆囊、脾脏、双肾240健康体检结果10小计460友情链接'), [])
   assert.deepEqual(
     parseServices('nkOps', '手术费013302000250001颅内病变切除费（常规）-儿童（加收）次1050'),
     [],

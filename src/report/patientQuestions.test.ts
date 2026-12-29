@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { patientQuestions, answerIssue, faqIssue, englishFaqIssue } from './patientQuestions.js'
 import { impliesPrerequisite, visitConfirmedByProvider, conciseTimingLabel } from './guideCards.js'
-import { catalogueExample, bindPackage, scopedFees } from './quoteContext.js'
+import { catalogueExample, bindPackage } from './quoteContext.js'
 import { reviewCopy } from './writePatientGuide.js'
 import { auditGuide } from './auditGuide.js'
 
@@ -11,7 +11,7 @@ test('priorities cover both requests, not the repeated question or an invented d
   assert.match(answerIssue('你最关心分次和费用。', '建议先预约', d)!, /再来.*花费/)
   assert.ok(answerIssue('初诊能确认费用。', '建议预约门诊。', d))
   assert.equal(answerIssue('费用主要看耗材。', '看复查安排再定要不要再来。', d), undefined)
-  assert.equal(answerIssue('', '当地紧急就诊', { ...d, urgent: true }), undefined)
+  assert.ok(answerIssue('', '当地紧急就诊', { ...d, urgent: true }))
   assert.equal(answerIssue('', '请先分诊', { ...d, mismatch: true }), undefined)
   assert.equal(answerIssue('', '', { desiredCare: '住多久？' })?.includes('在华'), true)
   assert.deepEqual(
@@ -117,26 +117,10 @@ test('catalogue amounts do not leak to competing or unrequested procedures', () 
   b.standard = '双颌即刻负重'
   assert.throws(() => bindPackage(b, offer, 'zh'), /SCOPE_MISMATCH/)
 })
-test('tariff excerpts do not bring along unrelated costs, dates or percentages', () => {
-  const data = {
-    records: [
-      {
-        issuer: 'Test',
-        scope: 'X',
-        items: [
-          { method: '甲项目', amount: 32 },
-          { method: '乙项目', amount: 500 },
-        ],
-        summary: '2020 80%',
-      },
-    ],
-  } as unknown as Parameters<typeof scopedFees>[0]
-  const rows = scopedFees(data, '甲项目')
-  assert.deepEqual(
-    rows.map((x) => x.amount),
-    [32],
-  )
-  assert.doesNotMatch(JSON.stringify(rows), /2020|80%|500/)
+test('unrelated fee excerpts and reference values cannot be injected as prices', async () => {
+  const context = await import('./quoteContext.js')
+  assert.equal('scopedFees' in context,false)
+  assert.equal(catalogueExample('other', 'international outpatient visit, no implants'),undefined)
 })
 
 test('shorten only a duplicate heading and keep duration restrictions intact', () => {
@@ -206,6 +190,11 @@ test('an actual charge name can replace the general cost noun; the upgrade price
     )
   }
   assert.ok(reviewCopy({ next: '付费专业版可匹配相关专家。' }, null, 'zh', '').includes('next'))
+  for (const next of [
+    '如果考虑两种术式，付费专业评估可以核对假体费，并帮你找适合的关节专科。',
+    '付费专家复核可以比较两家医院的门诊费。',
+  ]) assert.ok(!reviewCopy({ next }, null, 'zh', '').includes('next'))
+  assert.ok(reviewCopy({ next: '收费专业评估可匹配相关专家。' }, null, 'zh', '').includes('next'))
 })
 
 test('unknown items prevent cost ranking and a first visit does not require nonexistent scans', async () => {
@@ -300,4 +289,10 @@ test('suitability includes candidacy, with confirmed medical identifiers but nev
   assert(englishFaqIssue(4,'Am I eligible?', 'Your CD20 result is needed.', 'CD19'))
   assert(englishFaqIssue(4,'Am I eligible?', 'In 7 days.', '7 days'))
   assert(englishFaqIssue(4,'Am I eligible?', 'It costs USD500.', 'USD500'))
+})
+test('answer a fee question with a concrete charge, not the cost of upgrading',()=>{
+  const ask={complaint:'白内障初诊费用和流程？'}
+  assert.equal(answerIssue('初诊先看视力情况。','主要支出是问诊费，如需另查眼底才会加收检查费。',ask),undefined)
+  assert.equal(answerIssue('初诊先听取专科意见。','主要花在诊查费。',{complaint:'初诊预算主要花在哪里？'}),undefined)
+  assert.ok(answerIssue('可以先来初诊。','付费升级专业版。',ask))
 })

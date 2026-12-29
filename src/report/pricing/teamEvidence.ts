@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import type { aningSchema } from '../aningSchema.js'
 import type { Evidence } from './catalog.js'
-import { departmental, dentalDirectory } from './departmentProfiles.js'
+import { departmental } from './departmentProfiles.js'
 import { approvedReference, monitorIds } from './references.js'
 import { dentalPartner } from '../dentalKnowledge.js'
 type Hospital = z.infer<typeof aningSchema>['team']['hospitals'][number]
@@ -76,7 +76,7 @@ const names: Record<string, Person> = {
 for (const [key, p] of Object.entries(departmental)) {
   names[key] = [p.org[0], p.org[1], p.name, p.enName, p.subject, p.enSubject]
 }
-export function teamEvidence(h: Hospital, e: Evidence, zh: boolean) {
+export function teamEvidence(h: Hospital, e: Evidence, zh: boolean, specific = false) {
   const city = h.city.replace(/市$/, '')
   const people: Hospital['doctors'] = []
   const refs =
@@ -85,6 +85,7 @@ export function teamEvidence(h: Hospital, e: Evidence, zh: boolean) {
       return id && approvedReference(id, ref.url) && !e.flags.includes('missing_reference:' + id)
     }) ?? []
   for (const r of refs) {
+    if (r.id === 'btGeneral' && specific) continue
     const person = names[r.id]
     if (!person) continue
     const [org, location, cn, en, subject, subjectEn] = person
@@ -107,48 +108,19 @@ export function teamEvidence(h: Hospital, e: Evidence, zh: boolean) {
     h.contacts = visible.map((d) => d.role)
   }
   if (h.name === dentalPartner.name && city === dentalPartner.city) {
-    const directory = refs.filter((r) => Object.hasOwn(dentalDirectory, r.id))
     if (people.length) {
       h.profile = zh
         ? '鼎植深圳门店公开资料 · 由门店确认当前出诊、具体治疗项目和材料费用。'
         : 'Dingzhi Shenzhen branch profiles. Confirm availability, treatment and materials directly with the clinic.'
-    } else if (directory.length) {
-      const people = directory
-        .map((r) => (zh ? r.summary : r.summaryEn).split(' · ')[1])
-        .filter(Boolean)
-      h.profile = zh
-        ? '平台另列深圳牙科医生 ' + people.join('、') + '。未确认在该合作机构执业，详见资料附页。'
-        : 'Separate Shenzhen directory: ' +
-          people.join(', ') +
-          '. Practice at this partner clinic is unconfirmed.'
     }
   }
-  // A checked rate is always labelled by the source, never inferred as the candidate hospital's own price.
-  const first = (source: string, method: string) =>
-    e.records.find((r) => r.id === source)?.items.find((i) => i.method === method)
-  const hip = first('zjuHip', 'hip'),
-    knee = first('zjuKnee', 'knee')
-  const visit = first('bjVisit', 'visit')
-  const screen = first('hustExam', 'basicScreen')
-  if (h.name === '浙江大学医学院附属第二医院' && city === '杭州' && !!hip !== !!knee) {
-    h.feeLabel = zh ? '常规单侧套餐参考' : 'Standard unilateral package'
-    h.fee =
-      'CNY ' +
-      (hip ?? knee)!.amount.toLocaleString('en-US') +
-      (zh ? '，不含假体' : ' excl. implant')
-  } else if (
-    screen &&
-    refs.some((r) => r.id === 'btHealth') &&
-    h.name === departmental.btHealth.org[0]
-  ) {
-    h.feeLabel = zh ? '外院基础体检历史参考' : 'Other hospital, historical'
-    h.fee = zh ? '华中科大医院 ' + screen.amount + ' 元' : 'HUST Hospital CNY ' + screen.amount
-  } else if (city === '北京' && visit) {
-    h.feeLabel = zh ? '北京三级普通门诊参考' : 'Beijing standard outpatient'
-    h.fee = zh ? visit.amount + ' 元，国际部另询' : 'CNY ' + visit.amount + ', not international'
-  }
+  // A department profile establishes specialty fit, never a hospital quote.
 }
 
 export function profileNames() {
   return Object.values(names).flatMap(([, , cn, en]) => [cn, en])
 }
+// The suffix has a deterministic translation and the proper noun must
+// remain exactly as published. Do not send a directory name to a writer.
+const directoryNames=new Set(Object.values(names).map(([, , ,en])=>en+' (public profile)'))
+export const isDirectoryName=(s:string)=>directoryNames.has(s)

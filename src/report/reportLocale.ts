@@ -1,5 +1,8 @@
 import { cleanReportCopy, copyMetadata } from './reportCopy.js'
-import { reportTerms } from './reportTerms.js'
+import { knowledgeUnit } from './reportKnowledge.js'
+import { reportTerms, coveredByTerms } from './reportTerms.js'
+import { clinicalNames, confirmClinicalNames } from './clinicalNames.js'
+import { isDirectoryName } from './pricing/teamEvidence.js'
 import { requestMedicalChatCompletion } from './medicalLlmProvider.js'
 import { sources } from './pricing/catalog.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
@@ -79,7 +82,8 @@ export async function localizeStrings<T>(
   function visit(item: unknown): unknown {
     if (Array.isArray(item)) return item.map(visit)
     if (item && typeof item === 'object')
-      return Object.fromEntries(Object.entries(item).map(([k, v]) => [k, k==='billing'||k==='alternativeBasis'||k==='scoreBasis'||(chinese && copyMetadata.has(k))?v:visit(v)]))
+      return Object.fromEntries(Object.entries(item).map(([k, v]) =>
+        [k, k==='billing'||k==='alternativeBasis'||copyMetadata.has(k)?v:visit(v)]))
     if (typeof item !== 'string' || ((chinese || !han.test(item)) && !added?.has(item))) return item
     // Preserve the boundary between the feasibility answer and the next decision.
     if (item.includes('\n')) return item.split('\n').map(line=>{
@@ -111,6 +115,8 @@ export async function localizeStrings<T>(
   async function worker() {
     while (batches.length) {
       let lines = batches.shift()!
+      const batch=lines.slice()
+      const unit=await knowledgeUnit('translation',{locale,batch})
       let transientRetries = 0
       for (let attempt = 0; attempt < 4 && lines.length; attempt++) {
         // When a translation reformats a number, retry with immutable slots.
@@ -126,7 +132,7 @@ export async function localizeStrings<T>(
         })
         let out: unknown
         try {
-          out = await run(inputs, languages[locale], attempt >= 2)
+          out = !attempt && unit?.prior ? unit.prior : await run(inputs, languages[locale], attempt >= 2)
         } catch (error) {
           if (error instanceof Error && /429|503|timeout/i.test(error.message)) {
             if (transientRetries >= 4) throw error
@@ -165,6 +171,7 @@ export async function localizeStrings<T>(
           )
         throw Error('Incomplete report localization')
       }
+      unit?.accept(Object.fromEntries(batch.map((source,i)=>[i,translations.get(source)])))
     }
   }
   await Promise.all(Array.from({ length: Math.min(batches.length, 2) }, worker))
@@ -198,18 +205,25 @@ export async function localizeAdditions(
     }
     for (const row of pricing.references ?? []) row.summary = row.summaryEn
   }
-  if (locale === 'en') return report
-  const added = new Set(
-    [...displayStrings(visible)].filter(
-      (s) => !original.has(s) && /[a-z]{3}/.test(s) && !/^https?:/.test(s),
-    ),
-  )
+  if (locale === 'en') return clinicalNames(report,locale)
+  // Translate reviewed vocabulary directly, leaving the language service
+  // only additions which the terminology library does not cover.
+  const localized=reportTerms(visible,locale)
+  const added=new Set([...displayStrings(visible)]
+    .filter(s=>!original.has(s) && /[a-z]{3}/.test(s) && !/^https?:/.test(s) &&
+      !isDirectoryName(s) && !coveredByTerms(s,locale))
+    .map(s=>reportTerms(s,locale)))
   const { aning, ...projection } = report
-  const translated = await localizeStrings({ visible, projection }, locale, run, added)
-  return generatedReportSchema.parse({
+  const fixed=clinicalNames({...reportTerms(projection,locale),aning:{...localized,pricing}},locale)
+  const {aning:fixedAning,...output}=fixed
+  const {pricing:_pricing,...visibleAning}=fixedAning
+  const translated = await localizeStrings({ visible:visibleAning, projection:output }, locale, run, added)
+  const result=generatedReportSchema.parse({
     ...translated.projection,
     aning: { ...translated.visible, pricing },
   })
+  confirmClinicalNames(fixed,result)
+  return result
 }
 
 // Foreign-language prose can be returned even without any Chinese script.
@@ -261,6 +275,9 @@ export async function finishReport(report: GeneratedReport, locale: Locale) {
   if (locale === 'zh') return repairChineseCopy(report)
   // Format machine dates here. Month names and word order vary by language.
   if (report.generatedAt) report.date = report.generatedAt.slice(0, 10)
-  const localized = await localizeStrings(report, locale)
-  return generatedReportSchema.parse(await repairForeignCopy(localized, locale))
+  const fixed=clinicalNames(report,locale)
+  const localized = await localizeStrings(fixed, locale)
+  const result=generatedReportSchema.parse(await repairForeignCopy(localized, locale))
+  confirmClinicalNames(fixed,result)
+  return result
 }

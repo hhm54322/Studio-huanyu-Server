@@ -8,7 +8,6 @@ import {
 } from './pricing/catalog.js'
 import { retrieve, selectSources } from './pricing/retrieve.js'
 import {
-  applyLocalExample,
   attachEvidence,
   charge,
   checkLine,
@@ -131,7 +130,7 @@ test('only compare standalone beam charges and do not overwrite estimates', () =
   assert.equal(reviewTariffs([row], 30, e).length, 1)
   const result = attachEvidence(r, e, 'zh')
   assert.deepEqual(row.cny, [90000, 110000])
-  assert.match(row.note, /45,600/)
+  assert.equal(row.note, 'test')
   assert.equal(result.pricing?.flags[0], 'imrt_difference:bj')
   assert.ok(result.budget.reminders.some((n) => n.includes(sources.bj.url)))
 })
@@ -166,49 +165,27 @@ test('do not promote a component cap or two foreign single-item prices to treatm
   assert.equal(e.flags.length, 2)
 })
 
-test('a missing beam fee gets a labelled public example only with matching city and explicit count', () => {
-  const r = report(),
-    e = sample()
-  const row = r.budget.medical[0]
-  row.cny = null
-  r.budget.standardNote = 'test'
-  const hospitals = [
-    { city: '上海', fee: '15万' },
-  ] as Report['team']['hospitals']
-  applyLocalExample(r.budget, { hospitals }, e, 'zh')
-  assert.equal(row.cny, null)
-  assert.doesNotMatch(hospitals[0].fee, /15万/)
-  r.budget.imrtSessions = 30
-  applyLocalExample(r.budget, { hospitals }, e, 'zh')
-  assert.equal(row.cny, null)
-  hospitals[0].city = '北京市'
-  applyLocalExample(r.budget, { hospitals }, e, 'zh')
-  assert.deepEqual(row.cny, [45600, 45600])
-  assert.match(row.note, /计费 24 次/)
-  assert.match(r.budget.standard, /北京照射计价示例/)
-  assert.deepEqual(e.flags, ['illustration:bj'])
-})
-
-test('only a single unambiguous budget count in the stated scope can supply a missing count', () => {
-  for (const [note, expected] of [
-    ['含33次IMRT照射', 45600],
-    ['约30-33次IMRT', null],
-    ['含30次IMRT、33次IMRT', null],
-    ['含33次IMRT大分割', null],
-  ] as const) {
-    const r = report(),
-      row = r.budget.medical[0]
-    row.cny = null
-    r.budget.standardNote = note
-    applyLocalExample(
-      r.budget,
-      { hospitals: [{ city: '北京', fee: '' }] as Report['team']['hospitals'] },
-      sample(),
-      'zh',
-    )
-    assert.equal(row.cny?.[0] ?? null, expected)
-  }
-})
+for (const lang of ['zh','en','id','ms','pt']) {
+  test(lang + ' billing caps remain internal even with a count and a recommended city', () => {
+    for (const count of [undefined, 12, 24, 35]) {
+      for (const name of ['IMRT照射', '质子照射', 'IMRT course including planning']) {
+        const r = report()
+        r.budget.imrtSessions = count
+        r.budget.standardNote = '北京普通部，按 30 次估算'
+        r.team = {hospitals:[{city:'北京',fee:''}]} as Report['team']
+        r.budget.medical[0]={item:name,note:'No estimate',cny:null}
+        r.budget.alternativeCny = null
+        const e = sample()
+        attachEvidence(r,e,lang)
+        guardTotals(r.budget,r.world,e,lang)
+        assert.equal(r.budget.medical[0].cny,null)
+        assert.equal(r.budget.alternativeCny,null)
+        assert.doesNotMatch(r.budget.medical[0].note,/45,?600|170,?000|19,?00/)
+        assert.doesNotMatch(r.budget.alternativeNote ?? '',/170,?000/)
+      }
+    }
+  })
+}
 
 test('arch service rows are unit checked, not multiplied per implant or added to a package', () => {
   const fixture = '深圳市中西医结合医院信息提供日期：2023-03-15' +
@@ -251,37 +228,6 @@ test('Shanghai published ceilings need both the expected table and the right cod
   assert.equal(readTariffs('sh', header + body.replace('330609015', '330609014')).length, 1)
 })
 
-test('an applicable unit cap is named separately and never counted as a full course quote',()=>{
- const r=report()
- r.budget.alternativeCny=null
- guardTotals(r.budget,r.world,sample(),'zh')
- assert.equal(r.budget.alternativeCny,null)
- assert.match(r.budget.alternativeNote,/单项疗程上限.*170,000/)
- const other=report()
- other.budget.alternativeCny=null
- other.budget.alternative='other service'
- guardTotals(other.budget,other.world,sample(),'zh')
- assert.doesNotMatch(other.budget.alternativeNote??'',/170,000/)
-})
-
-test('isolated treatment charge in a note needs explicit scope and separate planning',()=>{
-  for (const [note, separate, applies] of [
-    ['基础照射预算单列。请医院确认定位、计划是否另收。', true,true],
-    ['基础照射预算单列。',false,false],
-    ['全疗程费用，含计划与定位。',true,false],
-    ['单列基础照射，费用还包括定位。',true,false],
-    ['按全疗程预估。',true,false],
-  ] as const) {
-    const r=report(),e=sample()
-    const row={item:'调强放疗全疗程', note, cny:null}
-    Object.assign(r.budget,{standard:'常规IMRT',disease:'鼻咽癌',standardNote:'按预算假设',imrtSessions:33,
-      medical:separate?[row,{item:'放疗定位与计划',note:'按次核算',cny:[500,1500]}]:[row]})
-    const hospitals=[{city:'北京',fee:'待确认'}] as Report['team']['hospitals']
-    applyLocalExample(r.budget,{hospitals},e,'zh')
-    assert.deepEqual(row.cny,applies?[45600,45600]:null)
-  }
-})
-
 test('keep itinerary evidence for the selected specialty across generated languages', () => {
   const e = sample()
   e.references = [{
@@ -298,51 +244,6 @@ test('keep itinerary evidence for the selected specialty across generated langua
   assert.deepEqual(attachEvidence(r, e, 'en', '', '牙科').pricing?.references, [])
 })
 
-test('a public tariff never overrides a quoted range or an incompatible service',()=>{
-  const hospitals = [{city:'北京',fee:''}] as Report['team']['hospitals']
-  for (const label of ['普通部','国际部','SBRT']) {
-    const r=report(),e=sample(),row=r.budget.medical[0]
-    Object.assign(r.budget,{standardNote:label,disease:'鼻咽癌',imrtSessions:33})
-    applyLocalExample(r.budget,{hospitals},e,'zh')
-    assert.deepEqual(row.cny,[90000,110000])
-    row.cny=null
-    if(label==='普通部') r.budget.imrtSessions=null
-    applyLocalExample(r.budget,{hospitals},e,'zh')
-    assert.equal(row.cny,null)
-  }
-})
-
-test('a conventional course illustration requires matching scope, place and stable charges',()=>{
-  for (const [diagnosis,course,expected] of [
-    ['鼻咽癌','IMRT约6至7周',45600],['鼻咽癌','IMRT约3-4周',null],
-    ['鼻咽癌复发','IMRT约6至7周',null],['肺癌','IMRT约6至7周',null],
-    ['鼻咽癌','IMRT约20–30次',null],['鼻咽癌','总在华6至7周',null],
-  ] as const) {
-    const r=report(),e=sample(),row=r.budget.medical[0]
-    row.cny=null
-    Object.assign(r.budget,{standard:'完整IMRT疗程',disease:diagnosis,standardNote:'普通部全额自费',course})
-    applyLocalExample(r.budget,{hospitals:[{city:'北京',fee:''}] as Report['team']['hospitals']},e,'zh')
-    assert.equal(row.cny?.[0]??null,expected)
-    assert.ok(!r.budget.imrtSessions)
-    if (expected) assert.match(row.note,/30–35 次，计费 24 次/)
-  }
-})
-
-test('localized beam examples use the same unit calculation. Proton caps stay separate',()=>{
-  for (const [lang,item] of [['zh','照射'],['en','irradiation'],['ms','penyinaran'],['id','penyinaran'],['pt','irradiação']]) {
-    for (const method of ['IMRT','Proton']){
-      const r=report(),e=sample(),row=r.budget.medical[0]
-      Object.assign(r.budget,{standard:method,imrtSessions:30,standardNote:''})
-      Object.assign(row,{item:method+' '+item,cny:null})
-      const team={hospitals:[{city:'Beijing',fee:''}] as Report['team']['hospitals']}
-      applyLocalExample(r.budget,team,e,lang)
-      assert.deepEqual(row.cny,method==='IMRT'?[45600,45600]:null)
-      if (method==='Proton') assert.match(row.note,/35,000.*15,000.*170,000/)
-      if (lang!=='zh') assert.doesNotMatch(row.note,/\p{Script=Han}/u)
-    }
-  }
-})
-
 test('one local outpatient tariff cannot price a second opinion, a package or another city',async()=>{
   const {auditComponents}=await import('./pricing/check.js')
   for (const [plan,name,compared] of [
@@ -356,31 +257,10 @@ test('one local outpatient tariff cannot price a second opinion, a package or an
     ['Beijing consulta geral','Consulta e segunda opinião',false],
   ] as const) {
     const e=sample()
-    e.records=[{...record,id:'bjVisit',items:[{source:'bjVisit',code:'OPD',currency:'CNY',unit:'case',method:'visit',amount:50}]}]
+    e.records=[{...record,id:'bjVisit',items:[{source:'bjVisit',code:'AAAA0005',currency:'CNY',unit:'case',method:'visit',amount:50}]}]
     const row={item:name,note:'',cny:[50,50] as [number,number]}
     auditComponents({medical:[row],standard:plan},e,'zh')
     assert.equal(e.flags.some(x=>x.startsWith('public_component_compared:')),compared)
     assert.deepEqual(row.cny,[50,50])
-  }
-})
-
-test('city-specific proton tariffs cannot stand in for the total or override bundled charges',()=>{
-  for (const [channel,item,note,price,allowed] of [
-    ['普通部','质子照射','按一疗程计',[120000,260000],false],
-    ['普通部','质子照射','按一疗程计',[120000,170000],true],
-    ['普通部','质子照射','含定位、计划、住院与复查',[260000,310000],true],
-    ['普通部','质子照射','分多个疗程',[260000,310000],true],
-    ['国际部','质子照射','按一疗程计',[260000,310000],true],
-  ] as const) {
-    const r=report(), e=sample()
-    const row={item,note,cny:[...price] as [number,number]}
-    Object.assign(r.budget,{standard:'质子放疗',standardNote:channel,medical:[row,{item:'放疗定位与计划',note:'分项',cny:[4000,5000]}]})
-    const hospitals=[{city:'上海',fee:''},{city:'北京',fee:''}] as Report['team']['hospitals']
-    applyLocalExample(r.budget,{hospitals},e,'zh')
-    assert.deepEqual(row.cny,allowed?price:null)
-    if (!allowed) {
-      assert.match(row.note,/北京普通部.*35,000.*15,000.*170,000/)
-      assert.match(row.note,/上海普通部.*40,000.*15,000.*170,000/)
-    }
   }
 })

@@ -181,6 +181,31 @@ test('five-hour clock runs at boot, skips overlap and stops cleanly', async (t) 
   t.mock.timers.tick(refreshInterval)
   assert.equal(calls, 2)
 })
+test('a dated fee needs two matching reads and cannot be rolled back by an older publication',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'huanyu-dated-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  type Price={checkedAt:string;digest:string;month:string}
+  const create=()=>new SourceStore<Price>(()=>dir,Date.now,x=>x.month)
+  let current=create()
+  const refresh=(...list:string[])=>current.get('fee',async()=>{
+    const value=list.shift()
+    return value ? {checkedAt:new Date().toISOString(),digest:value,month:value.slice(0,7)} : null
+  },true,r=>r.digest)
+  const first='2026-08-a',next='2026-09-b',revision='2026-09-c'
+  assert.equal(await refresh(first),null)
+  assert.equal((await refresh(first,first))?.digest,first)
+  assert.equal(await refresh(next,first),null)
+  assert.equal(current.current('fee'),null)
+  assert.equal((await refresh(next,next))?.digest,next)
+  assert.equal(await refresh(revision,next),null)
+  assert.equal((await refresh(revision,revision))?.digest,revision)
+  current=create()
+  assert.equal(await refresh(first,first),null)
+  assert.equal(current.current('fee'),null)
+  assert.equal(JSON.parse(await readFile(join(dir,'fee.json'),'utf8')).reason,'older_publication')
+  assert.equal(await refresh(revision),null)
+  assert.equal((await refresh(revision,revision))?.digest,revision)
+})
 test('single flight, expiry, failed verification, recovery, change confirmation and audit retention', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'huanyu-pricing-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -504,13 +529,16 @@ test('international drug notice preserves product, infusion cutoff and scope', a
   assert.equal(matchesReference(id, 'CAR-T for myeloma'), false)
   assert.equal(matchesReference(id, 'CAR-T lymphoma axi-cel only'), false)
   const article = '2026-11-18 Carteyva® (relmacabtagene autoleucel, relma-cel) the medication cost is expected to decrease to approximately RMB 300,000, the adjusted price will apply to infusions administered on or after January 1, 2027, and is also available to international patients.'
+  const indications=' three indications in adult patients: relapsed or refractory large B-cell lymphoma (r/r LBCL), relapsed or refractory follicular lymphoma (r/r FL), and relapsed or refractory mantle cell lymphoma (r/r MCL).'
   const read = (doc: string) => readReference(id, async () => ({
     doc, digest: 'test', checkedAt: '2026-12-21',
   }))
-  const ref = await read(article)
+  const ref = await read(article+indications)
   assert.match(ref!.summary, /2027 年 1 月 1 日起回输/)
   assert.match(ref!.summaryEn, /Drug only/)
-  for (const key of ['300,000', '2027', 'relma-cel', 'international patients']) {
-    assert.equal(await read(article.replace(key, 'changed')), null)
+  assert.equal(await read(article),null)
+  assert.equal(await read(article+indications+' Notice withdrawn.'),null)
+  for (const key of ['300,000', '2027', 'relma-cel', 'international patients','adult patients','r/r LBCL','r/r FL','r/r MCL']) {
+    assert.equal(await read((article+indications).replace(key, 'changed')), null)
   }
 })

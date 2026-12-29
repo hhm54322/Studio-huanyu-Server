@@ -1,3 +1,8 @@
+import { alignVisitGuidance } from './visitGuidance.js'
+import {budgetScope} from './comparisonScope.js'
+import {alignStageCopy} from './pricing/stageBudget.js'
+import {alignEpisodeCopy} from './pricing/episode.js'
+import {reconcileFeeText} from './pricing/feeText.js'
 import { reconcileArchScope } from './pricing/archScope.js'
 import { alignAnswers } from './priceAnswers.js'
 import type { GeneratedReport } from './types.js'
@@ -7,7 +12,6 @@ type Report = GeneratedReport['aning']
 
 export const billing = {
   zh: {
-    bundleDetail: '表中按分开收费估算。若该项已含在其他收费中，不再加收，合并计费时医疗费预计为',
     change: '改变治疗方案需单独询价，以下仅列原方案可能另收的费用。',
     overlap: '如与其他项目包含同一次服务，只计一次。请核对明细后再加收。',
     variable: '仅按实际需要的项目另计，未确定项目和数量前不能合计。',
@@ -15,14 +19,13 @@ export const billing = {
     additive: '按基准方案加下列附加费估算，基准费用只计一次。未列明的服务需另询。',
     uncertain: '请核实附加服务与原方案的重叠范围，确认前不列合计。',
     priced: '表中已有金额为自费估算，正式报价需向医院确认。',
-    largest: '按区间中点计算，主要开支为', bundle: '总额已单列计入', merged: '如已包含此项，合计约为',
+    largest: '主要开支预计是',
     tariff: '公示基本项目与自费估算的收费范围可能不同。差额未核实，两者不可相加。',
-    quantity: '包含次数待医院确认，暂按情景估算。', threshold: '先核实已含次数，再按超出次数加收。',
+    quantity: '请确认这笔费用包含几次。', threshold: '先核实已含次数，再按超出次数加收。',
     separate: '以上按明细分开收费估算，已包含的服务不应重复收费。',
     reason: '可咨询该科室能否提供本次所需的评估和服务，具体范围需院方确认。',
   },
   en: {
-    bundleDetail: 'This estimate assumes separate billing. If this item is already included, do not add it again. Estimated medical cost when bundled',
     change: 'A change of procedure needs a separate quote. Possible extras for the current plan include',
     overlap: 'Count the same service only once. Check for overlap with other items before adding this fee.',
     variable: 'Only the additional services needed are billed. A total depends on the items and quantities confirmed.',
@@ -30,14 +33,13 @@ export const billing = {
     additive: 'The estimate includes the base once plus the listed surcharge. Confirm the cost of any unlisted services.',
     uncertain: 'Confirm which services overlap with the base before estimating a combined cost.',
     priced: 'Amounts shown are self-pay estimates. Confirm the formal quote with the hospital.',
-    largest: 'By the midpoint of each range, a leading expense is', bundle: 'The total includes a separate charge for', merged: 'If already included, the estimated total is',
+    largest: 'One of the main costs is',
     tariff: 'Public base tariffs may cover different services from the self-pay estimate. The difference is unverified. Do not add these figures.',
     quantity: 'The included count is unconfirmed. This estimate is provisional.', threshold: 'Confirm the included count before applying this fee to extra sessions.',
     separate: 'The estimate assumes separate billing for the listed items. Do not pay again for included services.',
     reason: 'Ask this department whether it can provide the assessment and services you requested. Confirm the exact scope directly.',
   },
   pt: {
-    bundleDetail: 'A tabela considera cobranças separadas. Se o item já estiver incluído, não o some novamente. Estimativa médica com cobrança conjunta',
     change: 'Uma mudança de procedimento exige outro orçamento. Possíveis adicionais do plano atual incluem',
     overlap: 'Conte o mesmo serviço uma só vez. Verifique se já está incluído antes de somar este valor.',
     variable: 'Só se cobram os serviços adicionais necessários. O total depende dos itens e das quantidades confirmadas.',
@@ -45,14 +47,13 @@ export const billing = {
     additive: 'O valor inclui a opção de base uma única vez e o adicional indicado. Confirme o preço dos serviços não listados.',
     uncertain: 'Confirme os serviços comuns às opções antes de calcular o total.',
     priced: 'Os valores indicados são estimativas para pagamento particular. Confirme o orçamento com o hospital.',
-    largest: 'Pelo ponto médio dos intervalos, uma das maiores despesas é', bundle: 'O total inclui a cobrança separada de', merged: 'Se já estiver incluída, o total estimado é',
+    largest: 'Uma das maiores despesas previstas é',
     tariff: 'As tarifas públicas de base e a estimativa particular podem cobrir serviços distintos. A diferença não foi verificada. Não some os valores.',
     quantity: 'O número de sessões incluídas requer confirmação. Estimativa provisória.', threshold: 'Confirme quantas sessões estão incluídas antes de cobrar as adicionais.',
     separate: 'A estimativa considera os itens em separado. Não pague novamente por serviços já incluídos.',
     reason: 'Consulte o departamento sobre a avaliação e os serviços solicitados e confirme a cobertura com o hospital.',
   },
   id: {
-    bundleDetail: 'Tabel ini mengasumsikan tagihan terpisah. Jika sudah termasuk, jangan tambahkan biaya ini lagi. Estimasi biaya medis jika digabung',
     change: 'Perubahan tindakan memerlukan penawaran terpisah. Biaya tambahan yang mungkin timbul mencakup',
     overlap: 'Hitung layanan yang sama satu kali saja. Pastikan biaya belum termasuk dalam pos lain.',
     variable: 'Hanya layanan tambahan yang diperlukan yang ditagih. Total bergantung pada jenis dan jumlah yang dikonfirmasi.',
@@ -60,14 +61,13 @@ export const billing = {
     additive: 'Perkiraan mencakup biaya dasar satu kali dan biaya tambahan yang tercantum. Konfirmasikan biaya layanan lain.',
     uncertain: 'Konfirmasikan layanan yang sama dengan pilihan dasar sebelum menghitung total.',
     priced: 'Angka yang tercantum adalah perkiraan biaya mandiri. Konfirmasikan penawaran resmi dengan rumah sakit.',
-    largest: 'Berdasarkan titik tengah kisaran, salah satu biaya terbesar adalah', bundle: 'Total mencakup tagihan terpisah untuk', merged: 'Jika sudah termasuk, perkiraan total menjadi',
+    largest: 'Salah satu pengeluaran utama adalah',
     tariff: 'Tarif dasar publik dan perkiraan biaya mandiri mungkin mencakup layanan berbeda. Selisih belum terverifikasi. Jangan jumlahkan keduanya.',
     quantity: 'Jumlah sesi yang ditanggung belum dikonfirmasi. Biaya masih berupa perkiraan sementara.', threshold: 'Konfirmasikan jumlah sesi yang termasuk sebelum menghitung biaya sesi tambahan.',
     separate: 'Perkiraan mengasumsikan setiap layanan ditagih terpisah. Jangan bayar lagi layanan yang sudah termasuk.',
     reason: 'Tanyakan kepada bagian ini apakah evaluasi dan layanan yang diminta tersedia. Konfirmasikan cakupannya dengan rumah sakit.',
   },
   ms: {
-    bundleDetail: 'Jadual ini mengandaikan caj berasingan. Jika sudah termasuk, jangan tambah caj ini lagi. Anggaran kos perubatan jika digabungkan',
     change: 'Perubahan prosedur memerlukan sebut harga berasingan. Caj tambahan yang mungkin dikenakan termasuk',
     overlap: 'Kira perkhidmatan yang sama sekali sahaja. Semak sama ada caj sudah termasuk dalam item lain.',
     variable: 'Hanya perkhidmatan tambahan yang diperlukan akan dicaj. Jumlah bergantung pada item dan kuantiti yang disahkan.',
@@ -75,7 +75,7 @@ export const billing = {
     additive: 'Anggaran merangkumi kos asas sekali sahaja serta caj tambahan yang disenaraikan. Sahkan kos perkhidmatan lain.',
     uncertain: 'Sahkan perkhidmatan yang bertindih dengan pilihan asas sebelum mengira jumlah.',
     priced: 'Angka yang dipaparkan ialah anggaran bayaran sendiri. Sahkan sebut harga rasmi dengan hospital.',
-    largest: 'Berdasarkan titik tengah julat, antara kos terbesar ialah', bundle: 'Jumlah termasuk caj berasingan untuk', merged: 'Jika sudah termasuk, anggaran jumlah ialah',
+    largest: 'Antara kos utama ialah',
     tariff: 'Tarif asas awam dan anggaran bayaran sendiri mungkin meliputi perkhidmatan berlainan. Perbezaan belum disahkan. Jangan jumlahkan kedua-duanya.',
     quantity: 'Bilangan sesi yang disertakan belum disahkan. Anggaran ini sementara.', threshold: 'Sahkan bilangan sesi yang disertakan sebelum mengira caj sesi tambahan.',
     separate: 'Anggaran mengandaikan setiap item dicaj berasingan. Jangan bayar lagi untuk perkhidmatan yang sudah termasuk.',
@@ -103,12 +103,44 @@ const count = /\d+\s*(?:个?周期|次|[a-zÀ-ÿ]+\b)|\b(?:one|two|three|four|fi
 const sentences = (s: string) => s.split(/(?<=[。！？]|[.!?](?=\s|$))\s*/u).filter(Boolean)
 const reference = /Illustrative billing only|按预算假设.{1,5}次核算基本项|tarif.{0,30}(?:ilustrasi|contoh)|exemplo de (?:cobrança|faturamento)/i
 
+const bundled = /有(?:些|的)医院(?:已|会|可能)?(?:打包|包含|合并)|部分医院.{0,9}(?:打包|包含|合并)|(?:some (?:hospitals|cent(?:er|re)s) (?:may )?(?:bundle|include) (?:it|this)|(?:may|can) be bundled\b)|(?:sebagian|beberapa|sesetengah) (?:rumah sakit|hospital).{0,32}(?:termasuk|menggabungkan|merangkumi|digabung|disertakan)|alguns hospitais.{0,28}(?:incluem|incluir|agrupam)|(?:listed|billed|charged) separately.{0,40}(?:bundles|if included|included only)|(?:可|可能)(?:合并|并入|计入|包含).{0,32}(?:单收|单独|另收|分开|另计)|(?:may|can) be (?:bundled|included).{0,50}(?:separately|separate charge)|(?:bisa|boleh|dapat) (?:digabung|disatukan|termasuk).{0,55}(?:terpisah|berasingan)|pode (?:ser incluíd[oa]|estar incluíd[oa]).{0,60}(?:separad[oa]|à parte)/i
+
+// One billing scenario per estimate. A possibility that an item could be
+// included in another charge is not evidence of an exact discount. Remove
+// only the old generated adjustments, including those saved inside a FAQ.
+const priorTotal = /(?:总额已单列计入|The total includes a separate charge for|O total inclui a cobrança separada de|Total mencakup tagihan terpisah untuk|Jumlah termasuk caj berasingan untuk)\s.{1,1200}?[.。]\s*(?:如已包含此项，合计约为|If already included, the estimated total is|Se já estiver incluída, o total estimado é|Jika sudah termasuk, perkiraan total menjadi|Jika sudah termasuk, anggaran jumlah ialah)\s+CNY\s*[\d,.]+\s*[–-]\s*[\d,.]+[.。]/gi
+const priorLine = /(?:表中按分开收费估算。若该项已含在其他收费中|This estimate assumes separate billing\. If this item is already included|A tabela considera cobranças separadas\. Se o item já estiver incluído|Tabel ini mengasumsikan tagihan terpisah\. Jika sudah termasuk|Jadual ini mengandaikan caj berasingan\. Jika sudah termasuk).{0,180}?CNY\s*[\d,.]+\s*[–-]\s*[\d,.]+[.。]/gi
+type ScopeBudget = Pick<Report['budget'],'standardNote'|'medical'|'costAdvice'|'guide'>
+export function alignBundleScope(b:ScopeBudget, locale:keyof typeof billing){
+  const label=billing[locale].separate
+  const clear=(s:string)=>(s??'').replace(priorTotal,'').trim()
+  let separate=false
+  for (const row of b.medical) {
+    const old=row.note??''
+    const clean=old.replace(priorLine,'').trim()
+    if(clean!==old){
+      row.note=clean || label
+      if(!row.billing)row.billing='bundlable'
+    }
+    if(row.cny && (row.billing==='bundlable' || bundled.test(row.note)))separate=true
+  }
+  if(b.standardNote)b.standardNote=clear(b.standardNote)
+  if(b.costAdvice)b.costAdvice=clear(b.costAdvice)
+  if((separate || separateBilling.test(b.costAdvice)) && b.medical.length>1 && total(b.medical))
+    b.standardNote=appendOnce(b.standardNote,label)
+  for (const pair of b.guide?.faq??[]) {
+    if(pair[1])pair[1]=clear(pair[1]) || b.standardNote || label
+  }
+}
+
 // Run after the writer, evidence checks and currency conversion. Historic
 // reports use the same projection on a detached copy, without another model.
 export function reconcileBillingNotes(a: Report, locale: string) {
   if (!Object.hasOwn(billing, locale)) return
   const l = billing[locale as keyof typeof billing]
   reconcileArchScope(a,locale as keyof typeof billing)
+  alignBundleScope(a.budget,locale as keyof typeof billing)
+  reconcileFeeText(a,locale as keyof typeof billing,l)
   const b = a.budget
   // A separately itemised extra must not also drive the base price.
   const stains = /免疫组化|immunohistoch|imuno.histo|imunohisto|\bIHC\b/i
@@ -196,26 +228,13 @@ export function reconcileBillingNotes(a: Report, locale: string) {
   for (const row of b.medical) {
     if (reference.test(row.note) && /差异|差额|difference|diferença|selisih|perbezaan/i.test(row.note))
       row.note = appendOnce(row.note, l.tariff)
-    if (row.cny && units.test(row.note) && !count.test(row.note) &&
+    if (row.cny && units.test(row.note) && !count.test(row.note) && !/一个完整|一个常规|一套|一次|一个疗程|一疗程/.test(row.note) &&
         /(?:周期|数次|多次|疗程|several|regimen|cycles|applications|sessões|ciclos|beberapa|siklus|kitaran)/i.test(row.note))
       row.note = appendOnce(row.note, l.quantity)
-    if (!sum || !row.cny || !row.note?.includes(l.bundleDetail)) continue
-    const merged = total(b.medical.filter(r => r !== row))
-    if (!merged) continue
-    const note = l.bundle + ' ' + row.item + end + ' ' + l.merged + ' CNY ' + merged.map(n => n.toLocaleString('en-US')).join('–') + end
-    b.standardNote = appendOnce(b.standardNote, note)
-    // Keep the original answer intact. Several independent discounts
-    // belong on their own rows, not in a single conditional FAQ total.
-    if (faq && b.medical.filter(r=>r.note?.includes(l.bundleDetail)).length===1)
-      faq[1] = appendOnce(faq[1], note, 380)
   }
   for (const row of b.extras ?? []) {
     if (units.test(row.item + ' ' + row.note) && /额外|追加|超出|extra |additional |adicionais|tambahan/i.test(row.item) && !count.test(row.note))
       row.note = appendOnce(row.note, l.threshold)
-  }
-  if (sum && sorted.length > 1 && !b.standardNote?.includes(l.bundle) && separateBilling.test(b.costAdvice)) {
-    b.standardNote = appendOnce(b.standardNote, l.separate)
-    if (faq) faq[1] = appendOnce(faq[1], l.separate, 380)
   }
   if (assessment.test(b.alternative) && !assessment.test(b.standard) && /不含|排除|without|no |exclude|sem |tidak termasuk|tanpa/i.test(b.standard + ' ' + b.standardNote)) {
     for (const h of a.team.hospitals) {
@@ -223,18 +242,51 @@ export function reconcileBillingNotes(a: Report, locale: string) {
     }
   }
   alignAnswers(a, locale as keyof typeof billing, faq)
+  alignEpisodeCopy(a, locale as keyof typeof billing)
+  alignStageCopy(a,locale as keyof typeof billing)
+  alignAssessmentAndCourse(b,locale)
+  alignVisitGuidance(a,locale as keyof typeof billing)
+}
+
+// If there is one assessment and one distinct treatment course, preserve the
+// two answers even when the alternative is a different radiation modality.
+// Never back out an assessment value from a package or a partially priced bill.
+function alignAssessmentAndCourse(b:Report['budget'],locale:string) {
+  if(b.medical.length!==2 || budgetScope(b)!=='treatment' || b.schedule?.reviewOnly || b.schedule?.planningOnly)return
+  const rows=b.medical.filter(row=>/评估|第二诊疗意见|assessment|second opinion|avaliação|penilaian|evaluasi/i.test(row.item))
+  const course=b.medical.find(row=>!rows.includes(row) && /疗程|course of treatment|treatment course|ciclo de tratamento|kursus rawatan|rangkaian pengobatan/i.test(row.item))
+  const exam=rows[0],estimate=total(b.medical)
+  if(!estimate || !exam?.cny || rows.length!==1 || !course?.cny ||
+    /复查|治疗后|随访|术后|疗程|after|post[- ]|follow.up|após|selepas|setelah/i.test(exam.item) ||
+    [exam,course].some(row=>row.billing && row.billing!=='separate') ||
+    /包括评估|已含.{0,6}评估|含评估|includes? (?:the )?assessment|inclui (?:a )?avaliação|termasuk (?:penilaian|evaluasi)/i.test(course.note??''))return
+  const money=(values:number[])=>'CNY '+[...new Set(values.map(n=>n.toLocaleString('en-US')))].join('–')
+  const assessmentFee=money(exam.cny),combined=money(estimate)
+  b.planComparison=({
+      zh: `仅做评估预计 ${assessmentFee}。若医生确认适合常规方案，评估和疗程合计预计 ${combined}，已包含评估费。`,
+      en: `Assessment alone is estimated at ${assessmentFee}. If your doctor confirms that the standard option is suitable, the course including assessment is estimated at ${combined}.`,
+      pt: `A avaliação isolada está estimada em ${assessmentFee}. Se o médico confirmar a opção padrão, o tratamento com a avaliação incluída está estimado em ${combined}.`,
+      id: `Estimasi biaya evaluasi saja adalah ${assessmentFee}. Jika dokter menyatakan pilihan standar sesuai, estimasi total pengobatan termasuk evaluasi adalah ${combined}.`,
+      ms: `Anggaran kos penilaian sahaja ialah ${assessmentFee}. Jika doktor mengesahkan pilihan standard sesuai, anggaran jumlah rawatan termasuk penilaian ialah ${combined}.`,
+  } as Record<string,string>)[locale]
+}
+
+// Mirror only public fields from the current team. Replacements must not
+// inherit the former institution's location, contact or recommendation.
+export function syncSiteSummary(report: GeneratedReport) {
+  const sites=report.aning?.team?.hospitals
+  if (report.hospitals && Array.isArray(sites)) {
+    report.hospitals = sites.map(h => ({
+      name:h.name, city:h.city, reason:h.reason, waitTime:h.wait,
+      department:h.doctors?.[0]?.department, internationalPatients:h.international,
+    }))
+  }
 }
 
 // Keep the older, flat report fields consistent for saved links and clients
 // that still read those fields. Leave any unpriced range unpriced.
 export function syncBillingSummary(report: GeneratedReport) {
   const {budget, team, world} = report.aning
-  if(report.aning.pricing?.scenarios?.length && total(budget.medical)) {
-    // The hero consumes budget.message. Older clients read the flat treatment field.
-    const current=(s:string)=>s?.replace(/, but the total cost is withheld [^.]+\./gi,'.')
-    if (budget.message) budget.message=current(budget.message)
-    if (report.treatment) report.treatment=current(report.treatment)
-  }
   const money = (r: [number,number] | null) => r ? '￥' + r.join('–￥') : '—'
   if (report.plan && Array.isArray(report.plan.breakdown)) {
     report.plan.totalCost = money(total(budget.medical))
@@ -242,17 +294,20 @@ export function syncBillingSummary(report: GeneratedReport) {
   }
   for (const [i, r] of world.routes.entries()) {
     const country = report.countries?.[i]
-    if (country && country.name === r.country && i < 2 && r.currency === 'CNY')
-      country.fee = r.local ? 'CNY ' + r.local.join('–') : '—'
+    if (country && country.name === r.country) {
+      if (r.currency) country.fee = r.local ? r.currency + ' ' + r.local.join('–') : '—'
+      if (team.timeline?.[3]) country.follow = team.timeline[3].description
+    }
   }
-  for (const h of report.hospitals ?? []) {
-    const current = team.hospitals.find(row => row.name === h.name && row.city === h.city)
-    if (current) h.reason = current.reason
-  }
+  syncSiteSummary(report)
+  if (report.plan && team.preparation?.length)
+    report.plan.preparation = team.preparation.map(({title,description}) => ({title,description}))
   if(report.highlights && world.interpretation?.length) report.highlights = [...world.interpretation]
   if(report.plan?.timeline && team.timeline?.length)
     report.plan.timeline = team.timeline.map(({time,title,description})=>({time,title,description}))
-  if (budget.message && report.treatment?.includes('按半口种植修复情景做自费估算') && budget.message.includes('估算初诊检查和方案设计费用')) report.treatment=budget.message
+  if (budget.message && report.treatment) report.treatment=budget.message
+  if (budget.next && report.subtitle) report.subtitle=budget.next
+  if (budget.next && report.plan?.direction) report.plan.direction=budget.next
   const primary = report.advantages?.[0]
   if (primary?.label === budget.standard) primary.value = budget.standardNote
 }

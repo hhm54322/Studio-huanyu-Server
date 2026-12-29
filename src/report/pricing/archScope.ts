@@ -52,7 +52,7 @@ export function reconcileArchScope(a:Report,lang:keyof Languages) {
     if(!exams.length || exams.some(r=>!r.cny || !assessmentItem.test(r.item)) ||
        (b.extras?.length??0)+options.length>16 || !a.rate) return
     b.medical=exams
-    b.extras=[...(b.extras??[]),...options.map(r=>({...r,billing:'conditional' as const,
+    b.extras=[...(b.extras??[]),...options.map(r=>({...r,cny:null,billing:'conditional' as const,
       ...(temporaryExcluded.test(r.note) ? {cny:null,note:temporary[lang]} : {})}))]
     b.standardDescription=exams.map(r=>r.item).join(lang==='zh'?'、':' · ')
     b.standardNote=assessment[lang]

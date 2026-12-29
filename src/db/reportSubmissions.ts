@@ -128,16 +128,20 @@ export const listReportSubmissions = async (limit = 20) => {
 }
 
 export const getReportSubmission = async (submissionNo: string) => {
-  const result = await pool.query<ReportSubmissionRow>(
+  // The form and report use a calendar day. pg otherwise decodes DATE as
+  // local midnight, which can serialize as the previous day in UTC.
+  const result = await pool.query<ReportSubmissionRow & { birth_day: string | null }>(
     `
-    SELECT *
+    SELECT *, to_char(date_of_birth, 'YYYY-MM-DD') AS birth_day
     FROM report_submissions
     WHERE submission_no = $1 OR id::text = $1
     LIMIT 1
     `,
     [submissionNo],
   )
-  return result.rows[0] || null
+  if (!result.rows[0]) return null
+  const { birth_day, ...row } = result.rows[0]
+  return { ...row, date_of_birth: birth_day }
 }
 
 export const exportReportSubmissions = async (from?: string, to?: string) => {

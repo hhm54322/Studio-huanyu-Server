@@ -24,6 +24,8 @@ export class SourceStore<T extends Checked> {
   constructor(
     private dir: () => string = dataDir,
     private now = Date.now,
+    // Only for issuers with a machine-checked ISO issue date or month.
+    private published?: (row: T) => string | undefined,
   ) {}
   // Read a background result that finished after a preview timed out.
   // Never start or extend a request, read a disk snapshot or serve an expired entry.
@@ -77,9 +79,18 @@ export class SourceStore<T extends Checked> {
           reason = 'structure'
           break
         }
-        if (compare && prev?.lastGood && signature(prev.lastGood) !== signature(value)) {
+        const lastPeriod = prev?.lastGood && this.published?.(prev.lastGood)
+        const period = this.published?.(value)
+        if (lastPeriod && (!period || period < lastPeriod)) {
+          reason = 'older_publication'
+          value = null
+          break
+        }
+        const revised = prev?.lastGood && signature(prev.lastGood) !== signature(value)
+        if ((compare && revised) || (period && (period !== lastPeriod || revised || prev?.status === 'failed'))) {
           const confirmation = await read()
-          if (!confirmation || signature(confirmation) !== signature(value)) {
+          if (!confirmation || signature(confirmation) !== signature(value) ||
+              this.published?.(confirmation) !== period) {
             reason = 'inconsistent_change'
             value = null
             break

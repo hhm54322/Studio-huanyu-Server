@@ -19,7 +19,7 @@ const scopes = [
   ],
   ['心脏肿瘤', 'tedaCardiac nkOps', '手术基础项不包括住院和耗材，研究经历不等于接诊'],
   ['内分泌与代谢', 'btEndo linshu bjVisit', '化验按方法与单位核对，普通门诊不代表国际部费用'],
-  ['健康体检', 'btHealth hustExam', '校医院历史基础套餐与高端体检分列'],
+  ['健康体检', 'btHealth btScreen', '同院整套目录分列，已含检查不得重复计费'],
   ['心血管内外科', 'btCardiac btHeartClinic nkOps linshu bjVisit', '搭桥基础费不含其他入院费用'],
   ['神经外科', 'ttNeuro btNeuro nkOps bjVisit', '常规、复杂切除分列，儿童加收不得计入基本项'],
   [

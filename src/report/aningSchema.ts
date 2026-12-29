@@ -124,6 +124,7 @@ const route = z.object({
   outcome: text,
   experience: text,
   scores,
+  priceComparable: z.boolean().optional(),
 })
 export const resourceFactors = z.object({
   access: z.number().int().min(0).max(30),
@@ -157,6 +158,8 @@ export const budget = z.object({
   alternativeDescription: text.optional(),
   standardNote: text,
   alternative: text,
+  singlePlan: z.boolean().optional(),
+  screeningOffers: z.array(z.object({ label: text, cny:z.number().positive() })).length(2).optional(),
   alternativeNote: text,
   alternativeCny: price,
   alternativeBasis: z.enum(['independent', 'basePlus', 'variable']).optional(),
@@ -164,7 +167,9 @@ export const budget = z.object({
   living: z.array(line).min(1).max(8),
   costAdvice: text,
   // A validated draft may move conditional items out of the main ledger.
-  extras: z.array(line).max(16).optional(),
+  // The intake is capped at 16 options. A normalized archive can also
+  // contain every condition moved out of the original medical rows.
+  extras: z.array(line).max(32).optional(),
   factors: factors.optional(),
   scoreBasis: z.object({
     version: z.literal(1),
@@ -240,4 +245,5 @@ export const aningSchema = z.object({
   world,
   team,
   rate: z.number().positive(),
+  rateDate: z.string().date().optional(),
 })

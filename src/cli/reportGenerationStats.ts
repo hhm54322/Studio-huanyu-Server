@@ -110,6 +110,7 @@ const summarizeGroup = (mode: ReportGenerationMode | 'all', events: ReportGenera
   const durations = completed.map((event) => event.durationMs || 0).filter((value) => value > 0)
   const llmGenerated = generated.filter((event) => event.generatedBy === 'llm')
   const rulesGenerated = generated.filter((event) => event.generatedBy === 'rules')
+  const knowledge = generated.flatMap(e => e.llmUsage?.knowledge ? [e.llmUsage.knowledge] : [])
 
   return {
     mode,
@@ -120,13 +121,27 @@ const summarizeGroup = (mode: ReportGenerationMode | 'all', events: ReportGenera
     failureRate: formatPercent(failed.length, completed.length),
     llmGenerated: llmGenerated.length,
     rulesGenerated: rulesGenerated.length,
+    knowledgeGenerated: generated.filter(e => e.generatedBy === 'knowledge').length,
+    knowledgeEligible: knowledge.filter(m => m.eligible).length,
+    knowledgeGeneral: knowledge.filter(m => m.scope === 'general').length,
+    knowledgeQualified: knowledge.filter(m => m.scope === 'qualified').length,
+    knowledgeSourcesOnly: knowledge.filter(m => m.scope === 'sources').length,
+    knowledgeHits: knowledge.reduce((n,m) => n + m.found, 0),
+    knowledgeMisses: knowledge.reduce((n,m) => n + m.missed, 0),
+    knowledgeRejected: knowledge.reduce((n,m) => n + m.rejected, 0),
+    knowledgeLearned: knowledge.reduce((n,m) => n + m.learned, 0),
+    knowledgeFromSources: knowledge.reduce((n,m) => n + (m.sourced?.budget??0) + (m.sourced?.hospitals??0),0),
+    knowledgeErrors: knowledge.reduce((n,m) => n + m.errors, 0),
     avgDurationMs: average(durations),
     p95DurationMs: percentile(durations, 95),
   }
 }
 
 const toCsv = (rows: ReturnType<typeof summarizeGroup>[]) => {
-  const headers = ['mode', 'total', 'generated', 'failed', 'successRate', 'failureRate', 'llmGenerated', 'rulesGenerated', 'avgDurationMs', 'p95DurationMs']
+  const headers = ['mode', 'total', 'generated', 'failed', 'successRate', 'failureRate', 'llmGenerated', 'rulesGenerated',
+    'knowledgeGenerated', 'knowledgeEligible', 'knowledgeGeneral', 'knowledgeQualified', 'knowledgeSourcesOnly',
+    'knowledgeHits', 'knowledgeMisses', 'knowledgeRejected', 'knowledgeLearned',
+    'knowledgeFromSources', 'knowledgeErrors', 'avgDurationMs', 'p95DurationMs']
   return [
     headers.join(','),
     ...rows.map((row) => headers.map((header) => String(row[header as keyof typeof row] ?? '')).join(',')),
