@@ -36,13 +36,15 @@ export async function publicDocument(
   hops = 0,
 ): Promise<{ doc: string; digest: string; checkedAt: string }> {
   if (form && url !== 'https://qd3y.cn/API/Handler.ashx') throw Error('Invalid public catalogue')
-  const limit = url === pathways.gastric.url ? 36_000_000 :
+  const limit = url === pathways.hangzhou.url ? 9_000_000 :
+    url === pathways.gastric.url ? 36_000_000 :
     new URL(url).hostname === 'www.nkjx.gov.cn' ? 12_000_000 : 7_000_000
   const seconds = pages && Object.values(pathways).some(s=>s.url===url) ? 90 : 35
   // Use compression for large tables and a compatible TLS client. The client never follows redirects automatically.
   let body: Buffer
   if (
     url.endsWith('/fullTextXML') || Object.values(pathways).some(s => s.url === url) || [
+      'www.jining.gov.cn',
       'ybj.huaibei.gov.cn',
       'ybj.fujian.gov.cn',
       'www.nkjx.gov.cn',
@@ -64,7 +66,7 @@ export async function publicDocument(
       'chinamedservices.com',
     ].includes(new URL(url).hostname)
   ) {
-    const { stdout } = await promisify(execFile)(
+    const download = () => promisify(execFile)(
       'curl',
       [
         '-qsS',
@@ -84,6 +86,12 @@ export async function publicDocument(
       ],
       { encoding: 'buffer', maxBuffer: limit + 4096, timeout: (seconds + 2) * 1000 },
     )
+    // A truncated transfer must be discarded. curl retries to a pipe can
+    // concatenate the first partial PDF with the second response.
+    const { stdout } = await download().catch((error:unknown) => {
+      if (error instanceof Error && 'code' in error && [18,28,56].includes(Number(error.code))) return download()
+      throw error
+    })
     const boundary = stdout.lastIndexOf(10)
     const [code, location] = stdout
       .subarray(boundary + 1)

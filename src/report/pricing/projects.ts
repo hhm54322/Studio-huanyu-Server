@@ -8,9 +8,9 @@ import {
 import type { Tariff } from './catalog.js'
 
 export const hip =
-  /髋(?:关节)?(?:人工)?置换|人工(?:全)?髋|全髋|artroplastia total (?:da anca|do quadril)|penggantian pinggul total|hip (?:joint )?(?:replacement|arthroplasty)|\bTHA\b/i
+  /髋(?:关节)?(?:人工)?置换|人工(?:全)?髋|全髋|artroplastia total (?:da anca|do quadril)|penggantian (?:(?:sendi )?(?:pinggul|panggul) (?:total|penuh)|(?:total|penuh) (?:sendi )?(?:pinggul|panggul))|hip (?:joint )?(?:replacement|arthroplasty)|\bTHA\b/i
 export const knee =
-  /膝(?:关节)?(?:人工)?置换|人工(?:全)?膝|全膝|artroplastia total do joelho|penggantian lutut total|knee (?:joint )?(?:replacement|arthroplasty)|\bTKA\b/i
+  /膝(?:关节)?(?:人工)?置换|人工(?:全)?膝|全膝|artroplastia total do joelho|penggantian (?:(?:sendi )?lutut (?:total|penuh)|(?:total|penuh) (?:sendi )?lutut)|knee (?:joint )?(?:replacement|arthroplasty)|\bTKA\b/i
 export const spine =
   /腰椎|椎间孔镜|椎间盘镜|脊柱|椎管减压|椎间融合|lombar|lumbal|lumbar|spinal|discectomy|\b(?:PLIF|TLIF|OL[L]?IF|PELD|UBE)\b/i
 export const cart =

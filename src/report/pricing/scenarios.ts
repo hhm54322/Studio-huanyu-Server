@@ -33,10 +33,10 @@ const cost = (n:number):Bounds => [n,n]
 // Only supply the relevant vocabulary. The server prices compatible, detached
 // units after the model has established the scope, including for archived rows.
 export function pathwayContext(query:string) {
-  const hints:string[]=[]
-  if (/病理|切片|patholog|patolog|biops|lamina|preparat/i.test(query)) hints.push('已有切片复阅按例，单列已有切片病理会诊费。若问初诊与按需复阅，备选仅列初诊加一次复阅。不得将个人门诊意见混同多学科书面报告。追加免疫组化、FISH和重新取材分开，仅在需要时另列，不能同时计入复阅费。')
+  const hints:string[]=['按需项目只按患者所问或已有材料确实涉及的范围拆分。复诊指另约一次专家，区别于正式多学科会诊。X线按部位与体位，CT区分平扫和增强，血常规不得代表整套化验。已有资料不重复收费。']
+  if (/病理|切片|patholog|patolog|biops|lamina|preparat/i.test(query)) hints.push('已有切片复阅按例，单列已有切片病理会诊费。若问初诊与按需复阅，备选仅列初诊加一次复阅。不得将个人门诊意见混同多学科书面报告。追加免疫组化按标本和染色，FISH区分单项与组合，重新取材按部位和术式，分别单列，仅在需要时另列，不能同时计入复阅费。')
   if (cart.test(query)) hints.push('国内和国际渠道均保留原始提问里的亚型和既往线数。常规支持与重症监护不重复计费。核对制剂单针示例和院内费用之和，不能把单采、质控或生产费当成制剂。', '先区分诊疗评估和完整商业制剂疗程。一次制剂按具体产品及适应证，和院内单采、桥接、清淋、回输、住院分别列项。厂内制备和放行质检不得重复计入。禁止将医保支付标准作为国际现金价或由病名猜产品。')
-  if (hip.test(query)) hints.push('初次单侧全髋置换如套餐除外假体，应单列整套标准假体，不重复计零件；套餐内常规查房、护理和住院复查不再建行，出院后复查另列。翻修、特殊补强与升级差价另列。')
+  if (hip.test(query)) hints.push('初次单侧全髋置换如套餐除外假体，应单列整套标准假体，不重复计零件；套餐内常规查房、护理和住院复查不再建行，出院后复查另列。常规术前检查不重复列。区分单独取出内固定与同台加收。升级差价只比较同一来源同厂整套型号，翻修和特殊补强另列。')
   if (eye.test(query)) hints.push('普通视力、裂隙灯、显然验光按次，眼底镜与眼压按眼，确认单眼或双眼。')
   if (cataract.test(query)) hints.push('按手术眼数，单列超声乳化联合植入手术费和晶体本身，区分非散光单焦点、散光与多焦点，术前测量、材料加收及复诊另核。')
   if (gastric.test(query)) hints.push('胃癌根治术按住院事件，不套用单项切除术价；区分联合脏器切除与姑息手术。围手术期化疗注明预算周期数，常规化验及预处理不得重复。')
@@ -65,7 +65,7 @@ export function applyPathways(b:Input, e:Evidence, locale:string, intake='') {
   const reference=(source:keyof typeof pathways|'product'|'relma',unit:string,quantity:number,
                    row:Row,range:Bounds,note:string) => {
     const s=source==='product' || source==='relma' ? sources.product : m[source]
-    if (!range.every(x=>Number.isSafeInteger(x)&&x>0) || range[0]>range[1] ||
+    if (!('date' in s) || !range.every(x=>Number.isSafeInteger(x)&&x>0) || range[0]>range[1] ||
         !Number.isSafeInteger(quantity) || quantity<1 || s.date>new Date(Date.now()+28800000).toISOString().slice(0,10)) return
     row.cny=range
     row.billing='separate'

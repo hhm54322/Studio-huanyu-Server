@@ -128,8 +128,9 @@ test('model factors cannot set the score, independent extras never stack', () =>
   assert.equal(b.factors, undefined)
   assert.deepEqual(total(b.medical), [500, 750])
   assert.match(b.reminders[0], /540–830/)
-  assert.match(b.reminders[1], /540–810/)
-  assert.match(b.reminders[2], /700–1,050/)
+  assert.deepEqual(b.reminders.slice(1),x.reminders)
+  assert.deepEqual(b.extras,x.extras)
+  assert.doesNotMatch(b.reminders.join(' '),/540–810|700–1,050/)
   assert.equal(
     estimate.safeParse({ ...x, factors: { ...x.factors, access: 36 } }).success,
     false,
@@ -165,9 +166,9 @@ test('unknown amount propagates only to related subtotals', () => {
   x.living[0].cny = null
   const b = finalizeEstimate(x, 'en')
   assert.doesNotMatch(b.reminders.join(' '), /To confirm|Medical and living costs/)
-  assert.ok(b.reminders[0].includes(x.extras[0].item))
-  assert.doesNotMatch(b.reminders[0], /Medical total/)
-  assert.match(b.reminders[1], /700–1,050/)
+  assert.deepEqual(b.extras,x.extras)
+  assert.deepEqual(b.reminders,x.reminders)
+  assert.doesNotMatch(b.reminders.join(' '), /Medical total|700–1,050/)
   assert.deepEqual(total(b.medical), [500, 750])
 })
 

@@ -14,7 +14,7 @@ export const estimate = budget.omit({ guide:true, score: true, scoreBasis:true }
   medical: budget.shape.medical.max(9),
   stayDays: z.number().int().positive().max(730).optional(),
   living: budget.shape.living.length(4),
-  extras: z.array(budget.shape.medical.element).max(4),
+  extras: budget.shape.extras.unwrap(),
   reminders: budget.shape.reminders.length(3),
   factors: factors.optional(),
 })
@@ -33,44 +33,15 @@ export function review(x: Estimate) {
   }
   return issues
 }
-const labels = {
-  ru: [
-    'Доплата при необходимости',
-    'Медицинские расходы с этим пунктом',
-    'Лечение и проживание',
-  ],
-  mn: [
-    'Нөхцөлт нэмэлт төлбөр',
-    'Үүнийг оруулсан эмчилгээний нийт зардал',
-    'Эмчилгээ ба амьжиргааны зардал',
-  ],
-  zh: ['按条件另计', '含此项的医疗合计', '医疗与生活合计'],
-  en: [
-    'Conditional extra',
-    'Medical total with this item',
-    'Medical and living costs',
-  ],
-  id: [
-    'Tambahan bersyarat',
-    'Total medis termasuk ini',
-    'Biaya medis dan hidup',
-  ],
-  ms: [
-    'Tambahan bersyarat',
-    'Jumlah perubatan dengan item ini',
-    'Kos perubatan dan sara hidup',
-  ],
-  pt: [
-    'Adicional condicional',
-    'Total médico com este item',
-    'Tratamento e estadia',
-  ],
+const tripLabels = {
+  ru:'Лечение и проживание', mn:'Эмчилгээ ба амьжиргааны зардал',
+  zh:'医疗与生活合计', en:'Medical and living costs', id:'Biaya medis dan hidup',
+  ms:'Kos perubatan dan sara hidup', pt:'Tratamento e estadia',
 }
-export function finalizeEstimate(x: Estimate, locale: string, evidence?: Pick<Evidence,'records'>): Budget {
+export function finalizeEstimate(x: Estimate, locale: string, evidence?: Pick<Evidence,'records'|'scenarios'|'optionalPrices'>, need=''): Budget {
   x = structuredClone(x)
-  reconcileScenarios(x,locale,evidence)
-  const [extra, combined, trip] =
-    labels[locale.split('-')[0] as keyof typeof labels] ?? labels.en
+  reconcileScenarios(x,locale,evidence,need)
+  const trip = tripLabels[locale.split('-')[0] as keyof typeof tripLabels] ?? tripLabels.en
   const { factors: _ignored, stayDays: requestedDays, ...base } = x
   if (!base.schedule?.dailyLiving && !requestedDays) throw Error('Missing basis for a total living estimate')
   let stayDays = requestedDays ?? 1
@@ -112,16 +83,8 @@ export function finalizeEstimate(x: Estimate, locale: string, evidence?: Pick<Ev
   const issues = review({ ...x, extras })
   if (issues.some((s) => s.startsWith('重复'))) throw Error('Overlapping budget lines')
   const fmt = (r: NonNullable<Range>) => 'CNY ' + r.map((n) => n.toLocaleString('en-US')).join('–')
-  const additions = extras.map(row => {
-    const sum = total([...base.medical, row])
-    return [
-      extra + ' · ' + row.item + (row.cny ? ' + ' + fmt(row.cny) : ''),
-      row.note,
-      sum ? combined + ' ' + fmt(sum) : '',
-    ].filter(Boolean).join(' · ')
-  })
   const tripTotal = base.schedule?.dailyLiving ? null : total([...base.medical, ...base.living])
-  const advice = tripTotal ? [trip + ' ' + fmt(tripTotal), ...additions] : additions
+  const advice = tripTotal ? [trip + ' ' + fmt(tripTotal)] : []
   return budget.parse({
     ...base,
     extras,
@@ -138,5 +101,5 @@ benchmarkOnly 是不同来源的单项参照，不得写入个人报价或与估
 disease 病名和待确认信息。不要输出 factors、可行性分数、技术排名或总分，系统独立核对资料。
 standard须写明决定治疗周期的具体技术路径，保留部位和治疗方式。仅填写病种时，按专科初诊与资料复核评估，不预选治疗。明确要求治疗预算但未指定方式且可合理估算时，以常规路径作为预算假设，名称明确写常规或具体术式，并在standardNote说明假设；不能只写部位或笼统项目，也不推断个人适用性。尚需检查决定是否加做的手术、材料只列入extras，不并入基础费用。患者只咨询初诊时不预设治疗。
 next 根据当前就医目标说明付费专业报告能核对的具体医院、专家和费用，无现成资料时先确认适用性，uncertainty 最大变数和如何消除。course 只写预算所涵盖的治疗阶段和计费次数假设。区分仅评估和做完治疗。planComparison 用一句话说明两类情景的关键区别。standardDescription、alternativeDescription 分别用一句话解释各方案的作用和适用限制，省略名称和价格，不重复报价构成，不作个体治疗建议。standard 常规基准情景名称，standardNote 写明机构口径、自费、疗程、包含和排除项、非正式报价。alternative 备选名称，alternativeNote 适用限制与同口径费用构成，alternativeCny 独立备选医疗总价。
-medical 是1至9项不重叠的基准医疗明细；按实际收费单元拆分，检查、核心治疗、必要支持、复查等，打包收费不能重复计算，禁止凑数或兜底杂费，不要列预备金，任何按需另计项目只列extras，核对血检与复查、定位与打包照射无重叠。extras 是0至4个独立可选增量，每一项必须能单独加在基准上，note写触发条件、计价单位与假设，不得含粒子治疗、国际部升级、替代方案或已计入项目。非必要项目对总额影响大的优先，不含陪护、翻译和生活费。living 严格依序四项：住宿、市内交通、餐饮日常、签证保险备用金。前三项cny必须填每天的人民币单价区间，不填总价或住宿天数，最后一项填一次性总价。note只写计价依据，不重复单价天数。以上数组元素均为{item,cny,note}，item短名称，医疗明细可以另带chartLabel作为图例短名称（保留项目含义，省略细节，不带数字和价格），note说明包括什么、按几次或几天、价格变化原因、已带资料能否免重复。cny和alternativeCny用人民币元[低,高]或null。上下限必须是同一场景同一服务量的合理区间，不能拼接最便宜和最贵医院；不确定时保留不确定性，不可为了缩小跨度编造单价或精度。不自行输出合计。
+medical 是1至9项不重叠的基准医疗明细；按实际收费单元拆分，检查、核心治疗、必要支持、复查等，打包收费不能重复计算，禁止凑数或兜底杂费，不要列预备金，任何按需另计项目只列extras，核对血检与复查、定位与打包照射无重叠。extras 最多16项，仅列本次确有可能另收的独立服务，一行一个项目。名称和note只用当前报告语言。按需单价不计入基准和独立备选，不要自行加总。note写收费单位与触发条件。无同口径报价时cny填null，由系统匹配审核过的单价。不得含替代方案、已含项目或生活费。需要语言服务时区分笔译方向、口译场景，不能用报告语言推断语种。living 严格依序四项：住宿、市内交通、餐饮日常、签证保险备用金。前三项cny必须填每天的人民币单价区间，不填总价或住宿天数，最后一项填一次性总价。note只写计价依据，不重复单价天数。以上数组元素均为{item,cny,note}，item短名称，医疗明细可以另带chartLabel作为图例短名称（保留项目含义，省略细节，不带数字和价格），note说明包括什么、按几次或几天、价格变化原因、已带资料能否免重复。cny和alternativeCny用人民币元[低,高]或null。上下限必须是同一场景同一服务量的合理区间，不能拼接最便宜和最贵医院；不确定时保留不确定性，不可为了缩小跨度编造单价或精度。不自行输出合计。
 costAdvice 解释最大开支和先询价的项目，reminders 三条字符串分别解释估价依据及局限、浮动因素、除外项。`

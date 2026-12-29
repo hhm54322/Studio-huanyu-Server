@@ -149,7 +149,10 @@ function reconcileCharges(a: Data, excluded: string, inconsistent: string, local
     applyBeamExample(b, a.team, a.pricing, locale)
     applyPathways(b,a.pricing,locale,need)
   }
-  const revised = reconcileScenarios(b, locale, a.pricing)
+  // The table owns optional units. Retire saved copies and sums derived
+  // from the former assumption that every optional row was additive.
+  b.reminders=b.reminders.filter(t=>!/^(?:按条件另计|Conditional extra|Tambahan bersyarat|Adicional condicional)\s*·/i.test(t))
+  const revised = reconcileScenarios(b, locale, a.pricing, need)
   if (revised || a.pricing?.scenarios?.length) {
     // Archived reminders may contain precomputed sums using the old base.
     b.reminders = b.reminders.filter(line => !/含此项的医疗合计|total medical|medical total with this item|total médico|total biaya medis|jumlah kos perubatan/i.test(line))

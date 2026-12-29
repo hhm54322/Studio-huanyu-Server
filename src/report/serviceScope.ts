@@ -327,7 +327,7 @@ export function separateConditionalFees(raw:Pick<Estimate, 'standardNote'|'medic
   ), m=>m[1].toLowerCase())
   if (!exclusions.length || !raw.medical.some(r=>r.cny)) return
   raw.medical=raw.medical.filter(r=>{
-    if(r.cny || raw.extras.length>=4 || !/另计|另收费|另收|单独收费|额外收费|billed separately|additional charge/i.test(r.note))return true
+    if(r.cny || raw.extras.length>=16 || !/另计|另收费|另收|单独收费|额外收费|billed separately|additional charge/i.test(r.note))return true
     const alternatives=r.item.toLowerCase().split(/(?:或|\/|\bor\b)/).map(name=>name.trim())
     if(!alternatives.some(name=>name.length>=2 && exclusions.some(t=>t.includes(name))))return true
     // Only a conditional line can leave the base. Do not infer this from a missing price.

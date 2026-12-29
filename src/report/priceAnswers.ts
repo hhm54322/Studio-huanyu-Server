@@ -1,21 +1,15 @@
 import type { GeneratedReport } from './types.js'
 import { chargeCopy } from './chargeScope.js'
-import { bAll, eyeReference, pathologyItem, sources } from './pricing/benchmarks.js'
+import { bAll, eyeReference } from './pricing/benchmarks.js'
 
 type Report = GeneratedReport['aning']
 const text = {
-  zh:['普通切片会诊 {review}/次，免疫组化 {stain}/标本/染色（汕尾三级医院 2021 年参考价）。',
-      '出院后复查','仅供转诊联系，现有专科资料不支持推荐。','请先联系对口专科。','主要支出','不含','对比相同范围的服务','两种方案分开估算。'],
-  en:['Routine slide review {review}/visit, immunostain {stain}/specimen per stain (Shanwei public tertiary rates, 2021).',
-      'Follow-up after discharge','Referral contact only. The specialty listed does not establish a match.','Ask for the relevant specialty team.','Main priced item','Excludes','Compare like services','The two options are priced separately.'],
-  id:['Tinjauan preparat rutin {review}/kali, imunohistokimia {stain}/sampel per pewarnaan (tarif publik tersier Shanwei, 2021).',
-      'Tindak lanjut setelah pulang','Hanya kontak rujukan. Spesialisasi yang tercantum belum sesuai.','Hubungi tim spesialis terkait.','Biaya utama','Belum termasuk','Bandingkan layanan setara','Kedua pilihan dihitung terpisah.'],
-  ms:['Semakan slaid rutin {review}/kali, imunohistokimia {stain}/spesimen bagi setiap pewarnaan (tarif awam tertiari Shanwei, 2021).',
-      'Susulan selepas discaj','Hubungan rujukan sahaja. Kepakaran yang disenaraikan belum sepadan.','Hubungi pasukan pakar berkaitan.','Kos utama','Tidak termasuk','Bandingkan perkhidmatan setara','Kedua-dua pilihan dianggarkan berasingan.'],
-  pt:['Revisão simples de lâminas {review}/consulta, imuno-histoquímica {stain}/amostra por coloração (tarifa pública terciária de Shanwei, 2021).',
-      'Acompanhamento após a alta','Apenas contato para encaminhamento. A especialidade indicada não confirma a adequação.','Procure a equipe da especialidade correspondente.','Principal despesa estimada','Exclui','Compare serviços equivalentes','As duas opções são orçadas separadamente.'],
+  zh:['出院后复查','仅供转诊联系，现有专科资料不支持推荐。','请先联系对口专科。','主要支出','不含','对比相同范围的服务','两种方案分开估算。'],
+  en:['Follow-up after discharge','Referral contact only. The specialty listed does not establish a match.','Ask for the relevant specialty team.','Main priced item','Excludes','Compare like services','The two options are priced separately.'],
+  id:['Tindak lanjut setelah pulang','Hanya kontak rujukan. Spesialisasi yang tercantum belum sesuai.','Hubungi tim spesialis terkait.','Biaya utama','Belum termasuk','Bandingkan layanan setara','Kedua pilihan dihitung terpisah.'],
+  ms:['Susulan selepas discaj','Hubungan rujukan sahaja. Kepakaran yang disenaraikan belum sepadan.','Hubungi pasukan pakar berkaitan.','Kos utama','Tidak termasuk','Bandingkan perkhidmatan setara','Kedua-dua pilihan dianggarkan berasingan.'],
+  pt:['Acompanhamento após a alta','Apenas contato para encaminhamento. A especialidade indicada não confirma a adequação.','Procure a equipe da especialidade correspondente.','Principal despesa estimada','Exclui','Compare serviços equivalentes','As duas opções são orçadas separadamente.'],
 }
-const fee = (n:number) => 'CNY ' + n.toLocaleString('en-US')
 const referralMismatch = /(?:specialty|speciality|research|focus).{0,30}(?:does not|may not|doesn’t) match|专科.{0,14}不匹配|especialidade.{0,18}não corresponde|(?:kepakaran|spesialisasi).{0,18}tidak (?:sesuai|sepadan)/i
 const formats = /written (?:opinion|review).{0,75}video|书面.{0,15}视频|parecer escrito.{0,35}vídeo|(?:pendapat|ulasan) bertulis.{0,30}video|pendapat tertulis.{0,30}video/i
 const homeTime = /回国|返程后|back home|return home|após o retorno|de volta|setelah pulang|selepas pulang/i
@@ -25,7 +19,7 @@ const admission = /安排住院|plan admission|admission if|internação|rencana
 // a second price calculation or a historical list in place of the service.
 export function alignAnswers(a:Report, lang:keyof typeof text, faq?:string[]) {
   const {budget:b, team, world:w} = a
-  const [slides,home,mismatch,contact,main,excludes,compare,apart] = text[lang]
+  const [home,mismatch,contact,main,excludes,compare,apart] = text[lang]
   const labels = chargeCopy[lang]
   // Old comparison cells often concatenate an empty label and an actual
   // finding. Keep the finding and preserve uncertainty for all estimates.
@@ -55,19 +49,6 @@ export function alignAnswers(a:Report, lang:keyof typeof text, faq?:string[]) {
     a.pricing.flags = (a.pricing.flags ?? []).filter(f=>!unrelated.has(f.split(':').at(-1)!))
     a.pricing.missing = (a.pricing.missing ?? []).filter(f=>!unrelated.has(f))
     b.reminders = (b.reminders ?? []).filter(t=>!/阿基仑赛|瑞基奥仑赛|axicabtagene|relmacabtagene/i.test(t))
-  }
-  for (const row of b.medical) {
-    if (row.cny) continue
-    if (pathologyItem.test(row.item) && !row.note.includes('2021') && /切片会诊|routine slide (?:consultation|review)|revisão simples de lâminas|tinjauan preparat rutin|semakan slaid rutin/i.test(row.note)) {
-      const price = fee(sources.pathology.cny)
-      const label = {zh:'普通切片会诊',en:'Routine slide review',id:'Tinjauan preparat rutin',ms:'Semakan slaid rutin',pt:'Revisão simples de lâminas'}
-      const unit = {zh:'次',en:'visit',id:'kali',ms:'kali',pt:'consulta'}
-      row.note = (lang==='zh'?'汕尾三级医院':'Shanwei')+' 2021 · '+label[lang]+' '+price+'/'+unit[lang]
-    }
-  }
-  for (const row of b.extras ?? []) {
-    if (!row.cny && pathologyItem.test(row.item) && /免疫组化|immunohisto|imuno.histo|imunohisto/i.test(row.item))
-      row.note = slides.replace('{review}',fee(sources.pathology.cny)).replace('{stain}',fee(sources.pathology.stain))
   }
   if (/眼科|眼视|视力|青光眼|白内障|ophthal|eye (?:exam|visit)|glaucoma|cataract|oftalm|mata|katarak/i.test(scope) &&
       !/国际部|特需|国际门诊|private|international (?:clinic|department)|internasional|antarabangsa|internacional/i.test(scope)) {

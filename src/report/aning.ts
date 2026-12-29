@@ -705,7 +705,7 @@ export async function generateAningBudget(input: ReportSubmissionInput, disease:
     sections(input, disease, undefined, undefined, pricing)('budget', estimate),
   ])
   auditComponents(raw, prices, input.locale)
-  const b = finalizeEstimate(raw, input.locale, prices)
+  const b = finalizeEstimate(raw, input.locale, prices, input.basicInfo.chiefComplaint)
   return Object.assign(b,readiness(input,prices,false,Date.now(),{standard:b.standard,spans:await courseEvidence(prices,disease,b.standard)}))
 }
 export async function generateAning(
@@ -870,7 +870,7 @@ export function assembleAning(
   applyPathways(raw,prices,input.locale,p.chiefComplaint)
   if (separateVisitAndTreatment(p.chiefComplaint) && !context?.urgent && !context?.mismatch)
     describeDual(raw, input.locale)
-  const b = finalizeEstimate(raw, input.locale, prices)
+  const b = finalizeEstimate(raw, input.locale, prices, p.chiefComplaint)
   if (!w.routes.slice(0, 2).every((r) => /中国|china|tiongkok|cina|🇨🇳/i.test(r.country)))
     throw Error('Missing domestic comparison')
   guardTotals(b, w, prices, input.locale)

@@ -1,3 +1,4 @@
+import { applyOptionalRates } from './pricing/optional.js'
 import { separateConditionalFees } from './serviceScope.js'
 import { appendOnce, assessment, billing, planning } from './billingNotes.js'
 import type { GeneratedReport } from './types.js'
@@ -102,7 +103,7 @@ function reconcileExtras(b: Quote, labels: typeof billing[keyof typeof billing])
   b.alternativeNote = appendOnce(b.alternativeNote, b.alternativeCny ? labels.additive : labels.uncertain)
 }
 
-export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evidence, 'records'|'scenarios'>) {
+export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evidence, 'records'|'scenarios'|'optionalPrices'>, need='') {
   if (!Object.hasOwn(copy, locale)) return false
   const labels = copy[locale as keyof typeof copy]
   const terms = billing[locale as keyof typeof billing]
@@ -150,6 +151,7 @@ export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evi
     }
   }
   const replaced = matched && replacePackage(b, matched, notices)
+  applyOptionalRates(b, locale as keyof typeof copy, evidence, need)
   reconcileExtras(b, terms)
   const extras = b.extras ?? []
   const additions = extras.filter(row => feasibility.test(row.item) && evaluation.test(row.item))

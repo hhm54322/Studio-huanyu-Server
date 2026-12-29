@@ -109,6 +109,12 @@ function jointPackage(b: Quote, records: Evidence['records'], l: Copy) {
   // A routine review during the covered stay belongs to the surgical
   // package. Follow-up outside that stay and separate tests are distinct.
   b.medical = b.medical.filter(r=>r===packageRow || !coveredWardReview(r))
+  const routine = (item:string) => {
+    if (distinct.test(item) || /院后|出院|复查|复诊|全麻|心脏|核磁|造影|MRI|contrast|repeat|after discharge|follow.up|cardiac|pasca|após|ulang/i.test(item)) return false
+    return /^(?:常规)?术前(?:常规)?(?:影像|检查|评估|化验|检验|及|和|与|复核|、)+$|^(?:(?:standard|routine) )?pre[- ]?operative (?:(?:standard|routine|imaging|and|lab|laboratory|tests?|assessment|review|checks?|exams?|screening)[ ,]*)+$|^(?:pemeriksaan|penilaian|evaluasi|ujian|pengimejan|pencitraan)(?: (?:rutin|dan|ujian|pencitraan|pengimejan|laboratorium|makmal))* pra[- ]?(?:operasi|pembedahan)$|^(?:exames|avaliação)(?: de rotina| e exames| de imagem| laboratoriais)* pré[- ]?operatóri[ao]s?$|^(?:常规用药及护理|常规护理|routine (?:medicines and )?nursing|perawatan rutin|penjagaan rutin|cuidados de enfermagem de rotina)$/i.test(item.trim())
+  }
+  b.medical=b.medical.filter(r=>r===packageRow || !routine(r.item))
+  if (b.extras) b.extras=b.extras.filter(r=>!routine(r.item))
   // A mixed charge cannot be split by guessing a discount. Preserve the
   // uncovered services as separate inquiries, with no invented price.
   for (const row of b.medical) {

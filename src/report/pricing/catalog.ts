@@ -109,6 +109,10 @@ export const tariff = z.object({
 export type Tariff = z.infer<typeof tariff>
 export const evidence = z.object({
   studySamples: z.array(population).optional(),
+  optionalPrices: z.array(z.object({
+    source:z.string(), url:z.string().url(), date:z.string().optional(), checkedAt:z.string().optional(),
+    item:z.string(), unit:z.string(), cny:z.tuple([z.number(),z.number()]),
+  })).max(16).optional(),
   scenarios: z.array(z.object({
     source:z.string(), date:z.string(), url:z.string().url(), item:z.string(), unit:z.string(),
     quantity:z.number().int().positive(), cny:z.tuple([z.number(),z.number()]),
