@@ -43,22 +43,20 @@ export const pathways = {
     date:'2025-07-28', escort:[1600,1800] as [number,number],
     verify:/口译类:医疗陪同口译1600-1800元\/人\/天/,
   },
+  // Exclusion evidence, never a tariff. The clinic explicitly prices the
+  // two arch scopes separately from its single-tooth starting amount.
+  dingzhiScope: {
+    url:'https://www.shdingzhidental.com/dzzx/550.html',date:'2026-04-02',
+    verify:/上海鼎植口腔.*发布时间:2026-04-02.*方案四:疑难复杂型\(需要穿颧穿翼技术\)种植体:专用穿颧\/穿翼种植体牙冠:根据情况定制总价:单颗30000元起,半口\/全口另议.*以上价格不含植骨费用/s,
+  },
   cqDental: {
     url:'https://ylbzj.cq.gov.cn/ztzl/ylfwjgxmlxzn/ylfwjgxmlxzn/202606/t20260608_15735679.html',
     date:'2023-05-05',
     verify:/植骨手术费与骨粉、骨膜价格分开计价.*本通知自2023年5月5日起施行.*口腔内复杂植骨包括上颌窦外提升植骨/s,
   },
-  nmgDental: {
-    url:'https://www.nmgsyy.cn/plate_page.html?id=2153', date:'2021',
-    verify:/内蒙古自治区医疗服务项目价格\(2021版\)项目编码项目名称费用类型计价单位单价\(元\)/,
-  },
   quzhou: {
     url:'https://www.qzhospital.com/yyhc.aspx?page=87', checkedAt:'2026-12-29',
     verify:/医用耗材--衢州市人民医院.*骨小梁髋臼垫块/s,
-  },
-  longkou: {
-    url:'https://www.yantai.gov.cn/art/2025/5/23/art_95892_3258981.html',date:'2025-05-23',
-    verify:/2025年度龙口市人民医院药品价格公示日期:2025-05-23.*产品名称剂型规格包装生产企业包装单位/s,
   },
   beijingPlan: {
     url:'https://www.beijing.gov.cn/zhengce/zhengcefagui/202606/W020260625406676685807.pdf',

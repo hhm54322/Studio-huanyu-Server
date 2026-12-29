@@ -119,7 +119,7 @@ test('charge notes, chart order and cost FAQ follow the ledger, without changing
   assert.deepEqual(a,once)
 })
 
-test('planning uses the separate expert visit tariff and never inherits the treatment cap', () => {
+test('planning cannot use an ordinary consultation fee or inherit a treatment cap', () => {
   const b=fixture().budget
   b.alternative='Added imaging and proton planning review'
   b.alternativeNote='If needed. Beijing (2026-07-11): component cap CNY 170,000, excluding other services. Not a total quote.'
@@ -127,9 +127,9 @@ test('planning uses the separate expert visit tariff and never inherits the trea
   reconcileScenarios(b,'en')
   assert.equal(b.alternativeCny,null)
   assert.doesNotMatch(b.alternativeNote,/170,000/)
-  assert.deepEqual(b.extras.map(r=>r.cny),[[100,200],[1000,4000]])
+  assert.deepEqual(b.extras.map(r=>r.cny),[[100,200],null])
   assert.match(b.extras[1].item,/planning/)
-  assert.match(b.extras[1].note,/expert visit, plan production excluded/)
+  assert.doesNotMatch(b.extras[1].note,/expert visit|CNY/)
   reconcileScenarios(b,'en')
   assert.equal(b.extras.length,2)
   assert.equal(b.alternativeCny,null)
@@ -178,4 +178,40 @@ test('a priced domestic plan cannot claim a dash in a cost explanation or a trea
   reconcileBillingNotes(a,'en')
   assert.equal(a.world.warning,'Review the records. Japan prices are —.')
   assert.equal(a.team.advancedAnswer,'Check the itemized fees.')
+})
+test('cross-package arch ranges have no domestic alternative amount, including in the comparison',()=>{
+  for(const [lang,name] of Object.entries({zh:'上颌穿颧穿翼即刻负重',en:'Zygomatic implants',ms:'Implan zigomatik',id:'Implan zigomatik',pt:'Implantes zigomáticos'})){
+    const a=fixture()
+    a.team.selection='影像评估后再选方案。备选约¥128,000（约$17,800）。'
+    a.budget.alternative=name
+    a.budget.alternativeCny=[128000,298000]
+    a.world.routes.push({...a.world.routes[0],method:name,local:[128000,298000],usd:[18000,42000]})
+    reconcileBillingNotes(a,lang)
+    assert.equal(a.budget.alternativeCny,null)
+    assert.equal(a.world.routes[1].local,null)
+    assert.equal(a.world.routes[1].usd,null)
+    assert.equal(a.team.selection,'影像评估后再选方案。')
+    assert.deepEqual(a.world.routes[0].local,[100,200])
+    a.budget.alternative='Other procedure'
+    a.budget.alternativeCny=[128000,298000]
+    reconcileBillingNotes(a,lang)
+    assert.deepEqual(a.budget.alternativeCny,[128000,298000])
+  }
+})
+test('arch restoration and conditional treatment are not part of the assessment subtotal',()=>{
+  const a=fixture()
+  a.rate=7.2
+  Object.assign(a.budget,{standard:'牙科评估',alternative:'半口种植修复',medical:[
+    row('口腔CBCT','按次',[800,2000]),row('牙科检查与方案','初诊',[300,800]),
+    row('牙周基础治疗','按需另计',[1200,3600]),row('半口种植修复','半口All-on-6',[98000,128000]),
+  ]})
+  reconcileBillingNotes(a,'zh')
+  assert.deepEqual(total(a.budget.medical),[1100,2800])
+  assert.deepEqual(a.world.routes[0].local,[1100,2800])
+  assert.deepEqual(a.world.routes[0].usd,[153,389])
+  assert.equal(a.budget.extras?.[0].item,'牙周基础治疗')
+  assert.equal(a.budget.alternativeCny,null)
+  const one=structuredClone(a)
+  reconcileBillingNotes(a,'zh')
+  assert.deepEqual(a,one)
 })

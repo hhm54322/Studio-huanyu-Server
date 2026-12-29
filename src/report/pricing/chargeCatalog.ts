@@ -1,18 +1,15 @@
-// Every capture is bound to a published code or exact pack, a unit and a
-// specific price column. Unit references do not prescribe treatment or doses.
+// A capture proves a tariff for the exact service and unit only.
 import { pathways } from './pathways.js'
 
-function entry(source:keyof typeof pathways, cny:number, check:RegExp) {
+function entry(source:Exclude<keyof typeof pathways,'dingzhiScope'>, cny:number, check:RegExp) {
   return {source,cny,check}
 }
 const y = (amount:number, check:RegExp) => entry('yantai',amount,check)
-const drug = (amount:number, check:RegExp) => entry('longkou',amount,check)
 
 export const prices = {
   simpleGraft:entry('cqDental',1231,/330609016口腔内植骨费\(简单\).{1,150}牙位(\d+)甲类/),
   sinus:entry('cqDental',3033,/330609018口腔内植骨费\(复杂\).{1,160}牙位(\d+)1\.上颌窦囊肿/),
   singleCrown:entry('cqDental',423.6,/种植牙冠修复置入费\(单颗\)-临时冠修复置入收取指种植体上部固定义齿的临时冠修复置入。牙位([\d.]+)自费/),
-  zygoma:entry('nmgDental',1500,/HHD6130100a颧骨种植体植入术手术种植体(?:&nbsp;)*(\d+)HHE/),
   scaling:y(4,/310513001洁治包括超声洁治或手工洁治,不含洁治后抛光每牙(\d+)310513002/),
   rootPlaning:y(10,/310513002龈下刮治.{1,32}每牙(\d+)后牙龈下刮治加收16元/),
   impacted:y(350,/330604006阻生牙拔除术.{1,36}每牙(\d{3})315280/),
@@ -51,20 +48,6 @@ export const prices = {
   typing:y(800,/260000022人组织相容性抗原I类\(HLA-I\)分型.{1,50}260000022b基因配型组(\d+)260000023/),
   marrow:y(65,/310800001骨髓穿刺术次(\d+)310800002/),
   infusion:y(5,/120400006静脉输液包括输血、留置静脉针、注药组(\d+)2瓶\(含2瓶\)以上/),
-  cisplatin:drug(57.76,/顺铂注射液注射剂50ml:50mg1瓶\/盒齐鲁制药有限公司盒([\d.]+)司库奇/),
-  goserelin:drug(1073.75,/戈舍瑞林缓释植入剂缓释植入剂3\.6mg1支\/盒AstraZenecaUKLimited盒([\d.]+)醋酸/),
-  osimertinib:drug(4966.2,/奥希替尼片片剂80mg30片\/盒AstraZenecaAB盒([\d.]+)甲磺酸/),
-  pemetrexed:drug(86,/培美曲塞二钠注射剂100mg\(按C20H21N5O6计\)1瓶\/盒山东新时代药业有限公司盒([\d.]+)注射用/),
-  sorafenib:drug(498,/索拉非尼片片剂\(薄膜衣片\)0\.2g\(以索拉非尼计\)60片\/盒石药集团欧意药业有限公司盒([\d.]+)甲钴胺/),
-  trastuzumab:drug(5500,/注射用曲妥珠单抗注射剂440mg\(20ml\)\/瓶1瓶\/盒GenentechInc\.盒([\d.]+)注射用/),
-  cyclophosphamide:drug(24.15,/注射用环磷酰胺注射剂0\.2g1瓶\/盒BaxterOncologyGmbH盒([\d.]+)注射用/),
-  letrozole:drug(79.02,/来曲唑片片剂2\.5mg30片\/盒浙江海正药业股份有限公司盒([\d.]+)赖氨/),
-  gemcitabine:drug(18.9,/注射用盐酸吉西他滨注射剂0\.2g\(按吉西他滨计\)1支\/支齐鲁制药\(海南\)有限公司支([\d.]+)注射用/),
-  bevacizumab:drug(1126,/贝伐珠单抗注射液注射剂100mg:4ml1支\/盒齐鲁制药有限公司盒([\d.]+)贝伐/),
-  tislelizumab:drug(1253.53,/替雷利珠单抗注射液注射剂10ml:100mg1瓶\/盒广州百济神州生物制药有限公司.{1,40}盒([\d.]+)替米/),
-  fluconazole:drug(26.45,/氟康唑胶囊胶囊剂0\.15g1粒\/盒晖致制药\(大连\)有限公司盒([\d.]+)氟康唑/),
-  vincristine:drug(153.18,/注射用硫酸长春新碱冻干粉针1mg1瓶\/瓶深圳万乐药业有限公司瓶([\d.]+)注射用/),
-  tocilizumab:drug(830,/托珠单抗注射液注射液80mg\/4ml1瓶\/盒ChugaiPharmaManufacturingCo\.,Ltd\.盒([\d.]+)妥布/),
 }
 export function verifyPrices(source:string,doc:string) {
   if (!Object.hasOwn(pathways,source)) return

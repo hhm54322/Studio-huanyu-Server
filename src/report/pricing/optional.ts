@@ -1,4 +1,4 @@
-import { coveredOption, serviceCodes } from './optionalServices.js'
+import { coveredOption, scopeNote, unitMismatch } from './optionalServices.js'
 import { tariff, terms, registry, serviceRates, type Languages } from './unitLabels.js'
 import type { GeneratedReport } from '../types.js'
 import type { Evidence } from './catalog.js'
@@ -12,8 +12,7 @@ const h = p.hipSystem
 
 // A tariff is one independent reference, never a quantity inferred from the
 // diagnosis, a combined bill or a price promised by the receiving hospital.
-const rates = {
-  ...serviceRates,
+const independent = {
   xray:tariff('gongqing','site-view',p.gongqing.xray,
     terms('复拍X线片','Repeat X-ray','Rontgen ulang','Sinar-X ulangan','Repetição de radiografia'),
     terms('共青城 2026 · 每部位每体位','Gongqing 2026 · per site, per view','Gongqing 2026 · per bagian dan proyeksi','Gongqing 2026 · setiap bahagian dan unjuran','Gongqing 2026 · por região e incidência')),
@@ -58,132 +57,147 @@ const rates = {
     terms('翻译机构 2025 · 每人每天','Agency rate 2025 · per interpreter per day','Tarif agensi 2025 · per orang per hari','Kadar agensi 2025 · setiap orang sehari','Agência 2025 · por intérprete por dia')),
 }
 
+const independentTariffs = new Set(Object.values(independent).map(v=>v.unit))
+const rates={...independent,...serviceRates}
 type Code = keyof typeof rates
-const lymph = /淋巴(?:结|瘤)|lymph(?:oma| node)|limfoma|linfoma|kelenjar getah bening|nodus limfa|linfonodo/i
 const fixation = /髋|膝|骨折|骨科|关节|股骨|骨盆|钢板|螺钉|fracture|orthop|hip|knee|femur|artro|fratur|quadril|joelho|panggul|pinggul|lutut|patah tulang/i
-const upgraded = /假体升级|升级假体|髋假体差价|implant upgrade|upgrade (?:of )?(?:the )?implant|naik taraf implan|peningkatan implan|upgrade implan|(?:troca|melhoria|upgrade) d[ae] prótese/i
-const repeat = /复查|复拍|重拍|重复|再做|补做|repeat|ulang|repeti|semula|nova |novo /i
-const namedUnit = (item:string) => (Object.keys(rates) as Code[]).find(k=>Object.values(rates[k].name).includes(item))
-
-function identify(item:string, context:string, note:string):Code[] {
-  const exact = namedUnit(item)
-  const qualifications = item+' '+note
-  if (/院方已报价|实际账单|医保报销后|after insurance|hospital invoice|confirmed quote|reembolso|setelah penggantian|selepas tuntutan/i.test(context+' '+note)) return []
-  if (/已含|已包含|已计入|免费|already included|no additional (?:cost|charge)|no extra charge|já incluíd|sudah termasuk|sedia termasuk/i.test(item+' '+note.replace(/先问清方案中是否已含此项|若已含|如已含|是否已含|if already included/gi,''))) return []
-  if (/套餐|包价|package|paket|pakej|pacote|[2-9]\d*\s*(?:次|天|项|部位|个体位|visits?|regions?|views?|probes?|days?|tests?)|(?:two|three|four|five|两|三|四|五)\s*(?:项|次|天|探针|visits?|tests?|days?|views?|probes?|FISH)/i.test(item)) return []
-  // An exact catalog term includes the unit. The unqualified scan and
-  // specimen filters below only apply to open-ended wording. An explicit
-  // incompatible qualifier still wins over any vocabulary selection.
-  if (exact && Object.hasOwn(serviceRates,exact)) {
-    if (exact==='pet' && /PSMA|延迟|delayed|brain|脑部|local uptake/i.test(note)) return []
-    if (exact==='marrow' && /core biopsy|骨髓活检/i.test(note)) return []
-    if (exact==='panorama' && /CBCT|cone beam|锥形束/i.test(note)) return []
-    if (exact==='imrt' && /多靶点|multiple targets|VMAT|proton|质子/i.test(note)) return []
-    if (/(\d+(?:[.,]\d+)?)\s*(?:mg\b|毫克|(?:vials?|bottles?|packs?)\b)/i.test(note) && serviceRates[exact as keyof typeof serviceRates].source==='longkou') return []
-    return [exact]
-  }
-  const services=serviceCodes(item,context,note)
-  if (services) return services
-  // Do not drop an unidentified service from a mixed row. Each distinct
-  // part must match before replacing the original line with unit prices.
-  const parts=item.split(/\s*(?:[,，、；;]|\b(?:and|or|ou|atau|dan|e)\b|或|以及|及|和|与)\s*/i).filter(Boolean)
-  if (!exact && parts.length>1) {
-    const languageService=parts.some(part=>/translation|笔译|terjemahan|tradução/i.test(part))
-    const groups=parts.map(part=>identify(languageService && /^medical report interpretation$/i.test(part) ? 'medical interpreting' : part,context,note))
-    return groups.every(g=>g.length) ? [...new Set(groups.flat())] : []
-  }
-
-  // Match the billed object, never incidental mentions of tests in the notes.
-  // Do not silently substitute examples for an explicitly different service.
-  if (/\bPET\b|增强|造影|with contrast|com contraste|dengan kontras|contrast[- ]enhanced|contrasted|乳腺|口腔|mammogra|dental|panoram|MRI|磁共振|核磁|angiogra|穿刺|骨髓|针吸|needle|core biopsy|marrow|medula|sumsum|pungsi|远程|视频|remote|video|vídeo|急诊|急查|STAT\b|基因测序|sequencing/i.test(qualifications)) return []
-  if (exact && !['removal','upgrade','node','enZh','zhEn','interpreter'].includes(exact)) return [exact]
-  if ((exact==='upgrade' || upgraded.test(item)) && !/补强|定制|翻修|增补|augment|revision|custom|reconstruct|revisão|revisi/i.test(item)) return ['upgrade']
-  if ((exact==='removal' || /内固定(?:装置|物|器械)?(?:取出|拆除)|取出内固定|hardware removal|removal of (?:old )?(?:hardware|internal fixation)|(?:pelepasan|pembuangan|penanggalan).{0,15}fiksasi|(?:retirada|remoção).{0,25}fixação/i.test(item)) &&
-      fixation.test(context+' '+item) && !/门诊|儿童|同期|同时|outpatient|child|combined|same incision|pediatric|criança|anak|kanak/i.test(qualifications+' '+context)) return ['removal']
-  if (/多学科会诊|多学科书面意见|多学科联合会诊|multidisciplinary (?:consultation|opinion|conference)|\bMDT\b|(?:konsultasi|pendapat).{0,16}(?:multidisiplin|pelbagai disiplin)|(?:consulta|parecer) (?:escrito )?multidisciplinar/i.test(item) &&
-      !/影像|病理|imaging|patholog|patolog|biops|lab tests/i.test(item)) return ['mdt']
-  if (/^(?:复诊|关节复诊|专家复诊|复诊评估|follow[- ]up (?:joint review|(?:specialist )?(?:consultation|visit))|repeat specialist (?:visit|consultation)|Konsultasi (?:ulang|lanjutan)(?: dengan)?(?: dokter)? spesialis|(?:lawatan|temu janji) susulan (?:dengan )?pakar|consulta de (?:retorno|seguimento)(?: com especialista)?)$/i.test(item)) return ['expert']
-  const codes:Code[]=[]
-  const written = /病历翻译|资料翻译|病历笔译|(?:document|record[s]?|report) translation|terjemahan (?:dokumen|rekam medis|rekod)|tradução d[eo] (?:documentos|prontuário|relatório)/i.test(item)
-  if (written || exact==='enZh' || exact==='zhEn' || exact==='interpreter' || /口译|interpreter|interpreting|juru ?bahasa|intérprete/i.test(item)) {
-    const direction=item+' '+note+' '+context
-    if (/阿拉伯|葡萄牙|印尼|马来|portugu|indones|malay|melayu|法语|日语|韩语|西班牙|俄语|arabic|spanish|russian|french|german|japanese|korean|certified|公证|认证|notari/i.test(direction)) return []
-    if (written || exact==='enZh' || exact==='zhEn') codes.push(/中译英|中文.{0,4}英|Chinese (?:to|into) English|Mandarin ke Inggris|Mandarin ke Inggeris|chinês para inglês/i.test(direction) ? 'zhEn' : 'enZh')
-    if (exact==='interpreter' || /口译|interpreter|interpreting|juru ?bahasa|intérprete/i.test(item)) codes.push('interpreter')
-    return codes
-  }
-  if (/生化|凝血|肝功|肾功|炎症|抗体|coagulation|\bchemistry\b|kidney|liver|antibod|inflammat|glucose|肿瘤标志|panel|手术|基因|molecul|分子/i.test(item)) return []
-  if (/病理复核|普通病理会诊|切片复阅|repeat pathology|routine pathology review|revisão (?:de lâminas|patológica)|(?:semakan|tinjauan)(?: ulang)? patologi/i.test(item)) codes.push('slides')
-  if (/免疫组化|免疫组织化学|immunohisto|imuno-?histo|\bIHC\b/i.test(item)) codes.push('stain')
-  if (/(?:[2-9]|[二三四五六七八九十])\s*(?:项|探针|FISH)/i.test(item)) return []
-  if (/荧光原位杂交|(?:^|[^A-Za-z])FISH(?=$|[^A-Za-z])/i.test(item)) codes.push('fish')
-  if (/活检|bi[oó]ps/i.test(item)) {
-    if (!lymph.test(item+' '+context) || /肝|肺|胃|肠|肾|皮肤|深部|liver|renal|skin|lung|deep |gastric|bowel|breast/i.test(item)) return []
-    codes.push('node')
-  }
-  if (repeat.test(item) && /X[线光片]|X[- ]?ray|radiogra|rontgen|sinar[- ]?X/i.test(item)) codes.push('xray')
-  if (/血常规|全血细胞计数|blood count|\bCBC\b|hemograma|hitung darah|kiraan darah/i.test(item) || /^(?:repeat blood tests?|复查血液检查|重复血检|tes darah ulang|ujian darah ulangan|repetição de exames de sangue)$/i.test(item)) codes.push('cbc')
-  if (/CT平扫|复查CT|重复CT|\bCT\b|tomografi|tomografia|\bTC\b/i.test(item) && repeat.test(item)) codes.push('ct')
-  return codes
-}
-
 function pairedSystem(b:Quote,evidence?:Sources) {
   const s=evidence?.scenarios?.find(x=>x.source==='hipSystem' && x.url===h.url &&
     x.unit==='system' && x.quantity===1 && x.cny[0]===h.metal && x.cny[1]===h.ceramic)
   return s && b.medical.some(r=>r.item===s.item && r.cny?.every((v,i)=>v===s.cny[i]))
 }
 
-export function applyOptionalRates(b:Quote,lang:keyof Languages,evidence?:Sources,need='') {
-  if (!b.extras?.length) {
-    if (evidence) delete evidence.optionalPrices
-    return
+
+// Only whole charge names are keys. No diagnosis, prose fragment, nearby
+// clinical term or recognition of one part of a bundle can supply a price.
+type Row = Budget['medical'][number]
+type Lang = keyof Languages
+const key = (value:string) => value.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()
+const names = new Map<string,Code>()
+for (const id of Object.keys(rates) as Code[]) {
+  for (const label of Object.values(rates[id].name)) {
+    const prior=names.get(key(label))
+    if (prior && prior!==id) throw Error('Ambiguous optional tariff: '+label)
+    names.set(key(label),id)
   }
-  const refs:NonNullable<Sources['optionalPrices']>=[]
-  const prior=evidence?.optionalPrices ?? []
-  const rows:Budget['medical']=[]
+}
+
+const independentTests=/^(?:repeat pathology(?: review)? or immunohistochemistry|病理复核或免疫组化|revisão patológica ou imuno-histoquímica|tinjauan patologi atau imunohistokimia|semakan patologi atau imunohistokimia)$/i
+
+const aliases:Partial<Record<Code,RegExp>>={
+  adjust:/^(?:临时义齿调整|temporary denture adjustment|penyesuaian gigi tiruan sementara|pelarasan gigi palsu sementara|ajuste de prótese provisória)$/i,
+  oct:/^(?:眼底OCT|retinal OCT scan|OCT retina|OCT da retina)$/i,
+  cbc:/^(?:复查血常规|五分类血常规|repeat (?:complete )?blood count|repeat CBC|hemograma de controle|hitung darah ulang|kiraan darah ulangan)$/i,
+  ct:/^(?:复查CT平扫|repeat non-contrast CT|repeat CT without contrast|CT ulang tanpa kontras|CT ulangan tanpa kontras|repetição de TC sem contraste)$/i,
+  xray:/^(?:复查膝关节X线|膝关节X线复查|repeat knee X-rays?|rontgen lutut ulang|sinar-X lutut ulangan|repetição de radiografia do joelho)$/i,
+  stain:/^(?:免疫组化|免疫组织化学|imunohistokimia|imuno-histoquímica|immunohistochemistry|IHC)$/i,
+  slides:/^(?:普通病理会诊|病理复核|切片复阅|repeat pathology review|routine pathology review|revisão patológica|semakan patologi|tinjauan patologi)$/i,
+  fish:/^(?:FISH|单项FISH|single FISH test|荧光原位杂交)$/i,
+  expert:/^(?:专家复诊|follow-up specialist visit|repeat specialist consultation|konsultasi ulang spesialis|lawatan susulan pakar|consulta de retorno com especialista)$/i,
+  upgrade:/^(?:假体升级差价|implant upgrade difference|peningkatan implan|naik taraf implan|melhoria da prótese|troca da prótese)$/i,
+  removal:/^(?:取出内固定物|hardware removal if required|pelepasan alat fiksasi internal|penanggalan fiksasi internal|pembuangan fiksasi dalaman|remoção da fixação interna)$/i,
+}
+
+const restricted=/整套|全套|按疗程|包价|套餐|总价|总额|住院全程|周期费用|整个周期|(?<!不)含材料|per course|per cycle|package|\bbundled\b|total (?:cost|charge)|including materials|full stay|pacote|pakej|paket|por ciclo|por tratamento|per siklus|setiap kitaran|seluruh rangkaian/i
+const multiple=/(?:(?<!\d)(?:[2-9]|[1-9]\d+)|两|二|三|四|五|多|双|both|two|three|multiple|dua|tiga|duas?|dois|kedua|beberapa)\s*个?(?:眼|次|天|例|侧|部位|靶点|区域|探针|张|疗程|组|小时|人|片|颗|牙位|支|瓶|visits?|sessions?|days?|regions?|views?|targets?|tests?|eyes?|sites?|probes?|vials?|dias?|olhos?|regiões|consultas|sessões|mata|hari|kali|vezes|sesi|lokasi|bahagian|bagian|projeções)/i
+const incompatible=/院方已报价|实际账单|医保报销后|after insurance|hospital invoice|confirmed quote|reembolso|setelah penggantian|selepas tuntutan|免费|免收|no additional (?:cost|charge)|no extra charge|sem custo|tanpa (?:biaya|caj)|gr[aá]tis|急诊|急查|emergency|urgent|urgência|kecemasan|gawat darurat/i
+const included=/已含|已包含|已计入|已包括|是否包含|是否已含|套餐内|already included|whether .*included|já incluíd|sudah termasuk|sedia termasuk/i
+const eyePair=/^(?:OCT与视野检查|OCT and visual field (?:test|testing)|OCT dan (?:tes lapang pandang|ujian medan penglihatan)|OCT e campimetria)$/i
+const corneaPair=/^(?:角膜内皮镜与角膜地形图|(?:corneal )?specular microscopy and corneal topography|mikroskopi spekular dan topografi kornea|microscopia especular e topografia corneana)$/i
+const translation=/^(?:病历翻译|资料翻译|病历笔译|(?:document|records?|report) translation|terjemahan (?:dokumen|rekam medis|rekod)|tradução d[eo] (?:documentos|prontuário|relatório))$/i
+
+function identify(row:Row,b:Quote,context:string,evidence?:Sources):Code[] {
+  const item=key(row.item), note=row.note || ''
+  if (row.billing && !['conditional','separate','upgrade'].includes(row.billing)) return []
+  if (row.billing==='upgrade' && !pairedSystem(b,evidence)) return []
+  if (restricted.test(note) || incompatible.test(note) || included.test(note) || multiple.test(note)) return []
+  if (row.billing==='upgrade' && names.get(item)!=='upgrade' && !aliases.upgrade?.test(item)) return []
+  if (independentTests.test(item)) return ['slides','stain']
+  if (eyePair.test(item)) return /冠脉|coronary|OCTA|angio/i.test(note) ? [] : ['oct','field']
+  if (corneaPair.test(item)) return ['endothelium','cornea']
+  if (translation.test(item)) {
+    const pair=[note,context].join(' ')
+    const enZh=/英译中|英文.{0,5}中文|English (?:to|into) Chinese|Inggris ke Mandarin|Inggeris ke Mandarin|inglês para chinês/i.test(pair)
+    const zhEn=/中译英|中文.{0,5}英文|Chinese (?:to|into) English|Mandarin ke Inggris|Mandarin ke Inggeris|chinês para inglês/i.test(pair)
+    return enZh===zhEn || /certified|notari|公证|认证/i.test(pair) ? [] : [enZh?'enZh':'zhEn']
+  }
+  const id=names.get(item) ?? (Object.keys(aliases) as Code[]).find(k=>aliases[k]?.test(item))
+  if (!id) return []
+  if (id==='upgrade' && !pairedSystem(b,evidence)) return []
+  if (id==='cbc' && !/五分类|five.part|5.part|cinco partes|lima jenis|lima bagian/i.test(item+' '+note)) return []
+  if ((id==='simpleGraft' || id==='sinus') &&
+      !/仅手术费|材料另计|不含材料|surg(?:ery|ical fee) only|excluding materials|materials excluded|sem materiais|apenas cirurgia|tanpa (?:biaya )?bahan|bahan (?:berasingan|terpisah)/i.test(note)) return []
+  if (id==='expert' && !/国际部|international (?:clinic|department|expert)|internasional|antarabangsa|setor internacional/i.test(note)) return []
+  if (id==='removal' && (!fixation.test(context) || /门诊|儿童|同期|同时|outpatient|child|combined|same incision|pediatric|criança|anak|kanak/i.test(note+' '+context))) return []
+  if (['ct','xray','panorama','oct','pet','eyeUS'].includes(id) &&
+     /增强|造影剂|延迟|冠脉|磁共振|局部显像|PSMA|CBCT|MRI|OCTA|coronary|with contrast|contrast-enhanced|com contraste|dengan kontras|delayed|tracer included/i.test(note)) return []
+  if (id==='fish' && /panel|组合|多项|三项|项目组|painel/i.test(note)) return []
+  if (id==='complexExtraction' && !/残根|root remnant|raiz residual|akar gigi/i.test(note)) return []
+  if (id==='augment' && !/G20\/50-10\b/i.test(note)) return []
+  if (id==='room' && !/(?:多人间|shared ward|bangsal bersama|wad berkongsi|enfermaria coletiva)/i.test(note)) return []
+  if (id==='bed' && !/(?:四人|4\+|four.bed|quatro leitos|empat katil|empat tempat tidur)/i.test(note)) return []
+  if (id==='mdt' && !/(?:三个学科|三科|three specialties|três especialidades|tiga spesialisasi|tiga kepakaran)/i.test(note)) return []
+  if (id==='imrt' && !/单靶点|single target|one target|satu target|satu sasaran|um alvo/i.test(note)) return []
+  if (id==='plan' && !/适形|conformal|konformal/i.test(note)) return []
+  if (id==='therapy' && !/(?<!\d)45\s*(?:分钟|min(?:utes?|it|utos?)?\b|menit\b)/i.test(note)) return []
+  if (id==='marrow' && /core biopsy|骨髓活检/i.test(note)) return []
+  if (id==='revision' && !/仅手术费|手术费每侧|surgical fee only|apenas cirurgia|biaya operasi saja|caj pembedahan sahaja/i.test(note)) return []
+  return [id]
+}
+
+// A previous display line is not a price request. Recheck its original
+// request, and never reclassify a bare, retired projection as a new quote.
+export function applyOptionalRates(b:Quote,lang:Lang,evidence?:Sources,need='') {
+  const previous=evidence?.optionalPrices ?? []
+  const refs:typeof previous=[]
+  const rows:Row[]=[]
+  const inputs=b.extras ?? []
   const context=[b.disease,b.standard,need].join(' ')
-  // Re-evaluate previously attached references against today's catalog.
-  // A changed patient quote loses the association and remains untouched.
-  const managed = new Map(prior.map(ref=>[ref.item,ref]))
-  const quoted = (r:Budget['medical'][number]) =>
-    r.cny && !r.cny.every((v,i)=>v===managed.get(r.item)?.cny[i])
-  // Repeated labels are not a second procedure. Preserve explicitly priced
-  // rows and collapse equivalent references by their billing unit.
-  const existing=new Set(b.extras.filter(quoted).map(r=>r.item))
-  for (const [index,row] of b.extras.entries()) {
-    // Preserve independent quotations and never re-interpret an included line.
-    if (coveredOption(row,b.medical,b.extras)) continue
-    const augment=row.billing==='replacement' && serviceCodes(row.item,context,row.note)?.includes('augment')
-    if (quoted(row) || (!augment && row.billing && !['conditional','separate','upgrade'].includes(row.billing))) {
-      rows.push(row)
+  const refFor=(r:Row)=>previous.find(x=>x.item===r.item && r.cny?.every((v,i)=>v===x.cny[i]))
+  const reserved=new Set(inputs.filter(r=>r.cny && !refFor(r)).map(r=>key(r.item)))
+  const used=new Set<string>()
+  for (const [index,raw] of inputs.entries()) {
+    const prior=refFor(raw)
+    if (coveredOption(raw,b.medical,inputs)) continue
+    if (!prior && raw.cny && !unitMismatch(raw)) {
+      rows.push(raw)
       continue
     }
-    const ref=managed.get(row.item)
-    const current=ref && (Object.keys(rates) as Code[]).find(k=>(rates[k].unit===ref.unit || (k==='upgrade' && ref.unit==='standalone-implant-comparison')) && rates[k].source===ref.source)
-    const codes=current ? [current] : identify(row.item.trim(),context,row.note)
-    const exampleOnly=(!ref || ref.unit==='standalone-implant-comparison') && !pairedSystem(b,evidence) && /髋|hip replacement|quadril|pinggul|panggul/i.test(b.standard) &&
-      b.medical.some(r=>r.cny && /(?:implant|假体|implan|prótese).*(?:consumables|耗材|bahan|materiais)/i.test(r.item))
-    if (!codes.length || (codes.includes('upgrade') && !pairedSystem(b,evidence) && !exampleOnly) ||
-        codes.length+rows.length+(b.extras.length-index-1)>16) {
-      rows.push(ref ? {...row,cny:null} : row)
+    if (prior && !prior.original && !independentTariffs.has(prior.unit)) {
+      // These old references lost the name of the service they replaced.
+      // Neither the chosen drug nor a procedure inferred from a disease
+      // can be recovered as a patient request from that data.
       continue
     }
-    for (const code of codes) {
+    const original=prior?.original
+    const row:Row=original ? {...original,cny:null} : {...raw,cny:null}
+    const codes=identify(row,b,context,evidence)
+    const known=prior ? codes.find(c=>rates[c].unit===prior.unit && rates[c].source===prior.source) : undefined
+    const resolved=prior ? (known ? [known] : []) : codes
+    if (!resolved.length || rows.length+resolved.length+inputs.length-index-1>16 ||
+        resolved.some(c=>reserved.has(key(rates[c].name[lang])) || used.has(c))) {
+      if(!original || !rows.some(r=>r.item===row.item && r.note===row.note))
+        rows.push({...row,note:scopeNote(row,lang)})
+      continue
+    }
+    for (const code of resolved) {
       const rate=rates[code], src=registry[rate.source]
-      const knee = /膝|knee|lutut|joelho/i.test(row.item)
-      const item=code==='xray' && knee ? terms('膝关节X线复查','Repeat knee X-ray','Rontgen lutut ulang','Sinar-X lutut ulangan','Repetição de radiografia do joelho')[lang] : rate.name[lang]
-      if (existing.has(item)) continue
-      existing.add(item)
-      let note=terms('参考','Example','Contoh','Contoh','Exemplo')[lang]+' · '+rate.scope[lang]
-      if (code==='upgrade' && exampleOnly) note=terms('集采同厂规格差价示例，不按套餐扣减','Same-manufacturer example only, independent of the package','Contoh satu produsen, terpisah dari paket','Contoh pengilang yang sama, berasingan daripada pakej','Exemplo de um fabricante, independente do pacote')[lang]+' · '+rate.scope[lang]
-      if (code==='upgrade') note+=' · CNY '+[h.ceramic,h.metal].map(n=>n+' → '+h.ceramicPair+' (+'+(h.ceramicPair-n)+')').join(' / ')
-      if (code==='fish') note+=' · CNY '+y.fishPanel
-      rows.push({item,cny:[...rate.cny],note,billing:'conditional'})
-      refs.push({item,unit:code==='upgrade' && exampleOnly?'standalone-implant-comparison':rate.unit,source:rate.source,url:src.url,cny:[...rate.cny],
+      const item=code==='xray' && /膝|knee|lutut|joelho/i.test(row.item)
+        ? terms('膝关节X线复查','Repeat knee X-ray','Rontgen lutut ulang','Sinar-X lutut ulangan','Repetição de radiografia do joelho')[lang]
+        : rate.name[lang]
+      const prefix=terms('参考','Example','Contoh','Contoh','Exemplo')[lang]
+      let note=prefix+' · '+rate.scope[lang]
+      if(code==='upgrade') note+=' · CNY '+[h.ceramic,h.metal].map(n=>n+' → '+h.ceramicPair+' (+'+(h.ceramicPair-n)+')').join(' / ')
+      if(code==='fish') note+=' · CNY '+y.fishPanel
+      const billing=row.billing==='upgrade' || row.billing==='separate' ? row.billing : 'conditional'
+      rows.push({item,cny:[...rate.cny],note,billing})
+      used.add(code)
+      refs.push({item,unit:rate.unit,source:rate.source,url:src.url,cny:[...rate.cny],
+        original:{item:row.item,note:row.note,...(row.billing ? {billing} : {})},
         ...('date' in src ? {date:src.date} : {checkedAt:src.checkedAt})})
     }
   }
-  b.extras=rows
+  if(b.extras)b.extras=rows
   if (evidence) {
     if (refs.length) evidence.optionalPrices=refs
     else delete evidence.optionalPrices

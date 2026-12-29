@@ -1,3 +1,4 @@
+import { reconcileArchScope } from './pricing/archScope.js'
 import { alignAnswers } from './priceAnswers.js'
 import type { GeneratedReport } from './types.js'
 import { total } from './aningBudget.js'
@@ -107,6 +108,7 @@ const reference = /Illustrative billing only|按预算假设.{1,5}次核算基�
 export function reconcileBillingNotes(a: Report, locale: string) {
   if (!Object.hasOwn(billing, locale)) return
   const l = billing[locale as keyof typeof billing]
+  reconcileArchScope(a,locale as keyof typeof billing)
   const b = a.budget
   // A separately itemised extra must not also drive the base price.
   const stains = /免疫组化|immunohistoch|imuno.histo|imunohisto|\bIHC\b/i
@@ -250,6 +252,7 @@ export function syncBillingSummary(report: GeneratedReport) {
   if(report.highlights && world.interpretation?.length) report.highlights = [...world.interpretation]
   if(report.plan?.timeline && team.timeline?.length)
     report.plan.timeline = team.timeline.map(({time,title,description})=>({time,title,description}))
+  if (budget.message && report.treatment?.includes('按半口种植修复情景做自费估算') && budget.message.includes('估算初诊检查和方案设计费用')) report.treatment=budget.message
   const primary = report.advantages?.[0]
   if (primary?.label === budget.standard) primary.value = budget.standardNote
 }

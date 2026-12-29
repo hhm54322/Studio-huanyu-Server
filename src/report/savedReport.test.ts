@@ -91,3 +91,21 @@ test('specialty lookup covers initial priority terms without treating generic sy
   assert.ok(matchesReference('agingAssessment','衰老干预'))
   assert.equal(matchesReference('agingAssessment','细胞治疗，衰老干预'),false)
 })
+
+test('assessment qualifiers preserve the original paired assessment price on the first read',()=>{
+  const draft=fixture()
+  Object.assign(draft.aning.budget,{
+    standard:'腰椎椎间孔镜微创减压',standardNote:'按公立三级医院普通部自费、仅评估口径估算；含门诊阅片与术式适配评估，不含手术、住院、麻醉与耗材。',
+    medical:[{item:'门诊评估与阅片',note:'按次',cny:[800,1200]}],
+    alternative:'腰椎单节段减压融合内固定',alternativeCny:[1000,2000],
+    alternativeNote:'仅评估口径；含门诊评估与术式判断，不含手术与内固定耗材。',
+  })
+  draft.aning.world.routes=[draft.aning.budget.standard,draft.aning.budget.alternative].map(method=>({
+    country:'中国',method,tech:'手术',local:[800,1200],currency:'CNY',scores:[null,null,null,null,null],
+  }))
+  const a=freeView(draft,'zh',[],[general]) as any
+  const b=freeView(a,'zh',[],[general]) as any
+  assert.match(a.aning.world.routes[1].method,/仅评估/)
+  assert.deepEqual(a.aning.world.routes[1].local,[1000,2000])
+  assert.deepEqual(a.aning.world.routes[1],b.aning.world.routes[1])
+})

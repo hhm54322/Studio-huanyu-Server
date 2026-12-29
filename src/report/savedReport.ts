@@ -212,11 +212,14 @@ function reconcileCharges(a: Data, excluded: string, inconsistent: string, local
         evaluationOnly(b.alternative) && b.alternativeCny) {
       r.method=b.alternative
       r.tech=b.alternativeNote
-      r.outcome=r.wait=r.experience=inconsistent
+      r.outcome=r.wait=r.experience='—'
       r.days=null
       r.scores=[null,null,null,null,null]
     }
-    const same = domestic && !!r.method && key(r.method) === key(i ? oldAlternative : original)
+    // Re-read the label after adding the assessment qualifier. Prices
+    // must never depend on whether the report has already been opened.
+    const same = domestic && !!r.method && (key(r.method) === key(i ? oldAlternative : original) ||
+      (i===1 && evaluationOnly(b.alternative) && key(r.method)===key(b.alternative)))
     if ((domestic && !same) || contradictoryRoute(r.method, r.tech)) {
       r.tech = r.wait = r.outcome = r.experience = inconsistent
       // A bundled alternative has no independent breakdown to support it.

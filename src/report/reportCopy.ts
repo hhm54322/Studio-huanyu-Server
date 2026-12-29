@@ -106,6 +106,7 @@ export function cleanReportCopy(report: GeneratedReport, locale: string): Genera
           .replace(/\s*\(upgrade\)/gi, '')
           .replace(/\breview\b/gi,'tinjauan').replace(/\bimaging\b/gi,'pencitraan')
         if (locale === 'pt') return s
+          .replace(/(cenários?) de autópsia/gi,'$1 de pagamento particular')
           .replace(/\btertiary\b/gi, 'nível terciário')
           .replace(/(?<!\p{L})iões(?!\p{L})/gu, 'íons')
           .replace(/(?<!\p{L})protões(?!\p{L})/gu, 'prótons')

@@ -38,14 +38,16 @@ for (const lang of Object.keys(samples) as (keyof typeof samples)[]) {
     applyOptionalRates(b,lang,e)
     assert.equal(b.extras[1].cny,null)
   })
-  test(lang+' · independent units, repeat reads and mixed-language safety',()=>{
+  test(lang+' · retain the requested scope rather than guessing a subtype for each mixed service',()=>{
     const [xray,repeat,visit,mdt,path,translation,disease]=samples[lang].slice(6)
     const b={standard:disease,medical:[row('A',300)],extras:[xray,repeat,visit,mdt,path,translation].map(item=>row(item))}
     const e=history()
     applyOptionalRates(b,lang,e)
-    const amounts=[32,17,168,[1000,4000],300,110,1080,380,220,[1600,1800]]
-    assert.deepEqual(b.extras.map(r=>r.cny),amounts.map(v=>Array.isArray(v)?v:[v,v]))
-    assert.equal(e.optionalPrices?.length,amounts.length)
+    assert.equal(b.extras.length,6)
+    assert.deepEqual(b.extras[0].cny,[32,32])
+    assert.deepEqual(b.extras.slice(1).map(x=>x.item),[repeat,visit,mdt,path,translation])
+    for(const i of [1,3,4,5]) assert.equal(b.extras[i].cny,null)
+    assert.equal(e.optionalPrices?.length,b.extras.filter(r=>r.cny).length)
     assert.equal(e.scenarios,undefined)
     assert.deepEqual(total(b.medical),[300,300])
     const first=structuredClone({b,e})
@@ -59,7 +61,8 @@ test('do not substitute an unrelated price, lose a mixed component or override a
   const b={standard:'Consultation',medical:[row('A',300)],extras:[...items.map(item=>row(item)),row('Repeat CT',798),{...row('Repeat blood count'),billing:'included' as const}]}
   const before=structuredClone(b)
   applyOptionalRates(b,'en',history())
-  assert.deepEqual(b,before)
+  assert.deepEqual(b.extras.map(r=>[r.item,r.cny]),before.extras.map(r=>[r.item,r.cny]))
+  assert.deepEqual(b.medical,before.medical)
 })
 test('a language direction is independent of locale and an existing quote takes priority',()=>{
   const b={standard:'',medical:[row('A',300)],extras:[row('Document translation'),row('Repeat pathology review or immunohistochemistry')]}
