@@ -1,3 +1,5 @@
+import { coveredOption, serviceCodes } from './optionalServices.js'
+import { tariff, terms, registry, serviceRates, type Languages } from './unitLabels.js'
 import type { GeneratedReport } from '../types.js'
 import type { Evidence } from './catalog.js'
 import { pathways as p } from './pathways.js'
@@ -5,19 +7,13 @@ import { pathways as p } from './pathways.js'
 type Budget = GeneratedReport['aning']['budget']
 type Quote = Pick<Budget,'standard'|'medical'|'extras'> & Partial<Pick<Budget,'disease'>>
 type Sources = Pick<Evidence,'scenarios'|'optionalPrices'>
-type Bounds = [number,number]
-type Languages = Record<'zh'|'en'|'id'|'ms'|'pt',string>
-const terms = (zh:string,en:string,id:string,ms:string,pt:string):Languages => ({zh,en,id,ms,pt})
 const y = p.yantai
 const h = p.hipSystem
 
 // A tariff is one independent reference, never a quantity inferred from the
 // diagnosis, a combined bill or a price promised by the receiving hospital.
-function tariff(source:keyof typeof p, unit:string, price:number|Bounds, name:Languages, scope:Languages) {
-  const cny:Bounds = typeof price === 'number' ? [price,price] : price
-  return {source,unit,cny,name,scope}
-}
 const rates = {
+  ...serviceRates,
   xray:tariff('gongqing','site-view',p.gongqing.xray,
     terms('复拍X线片','Repeat X-ray','Rontgen ulang','Sinar-X ulangan','Repetição de radiografia'),
     terms('共青城 2026 · 每部位每体位','Gongqing 2026 · per site, per view','Gongqing 2026 · per bagian dan proyeksi','Gongqing 2026 · setiap bahagian dan unjuran','Gongqing 2026 · por região e incidência')),
@@ -73,8 +69,21 @@ function identify(item:string, context:string, note:string):Code[] {
   const exact = namedUnit(item)
   const qualifications = item+' '+note
   if (/院方已报价|实际账单|医保报销后|after insurance|hospital invoice|confirmed quote|reembolso|setelah penggantian|selepas tuntutan/i.test(context+' '+note)) return []
-  if (/已含|已包含|已计入|免费|already included|no additional (?:cost|charge)|no extra charge|já incluíd|sudah termasuk|sedia termasuk/i.test(qualifications)) return []
+  if (/已含|已包含|已计入|免费|already included|no additional (?:cost|charge)|no extra charge|já incluíd|sudah termasuk|sedia termasuk/i.test(item+' '+note.replace(/先问清方案中是否已含此项|若已含|如已含|是否已含|if already included/gi,''))) return []
   if (/套餐|包价|package|paket|pakej|pacote|[2-9]\d*\s*(?:次|天|项|部位|个体位|visits?|regions?|views?|probes?|days?|tests?)|(?:two|three|four|five|两|三|四|五)\s*(?:项|次|天|探针|visits?|tests?|days?|views?|probes?|FISH)/i.test(item)) return []
+  // An exact catalog term includes the unit. The unqualified scan and
+  // specimen filters below only apply to open-ended wording. An explicit
+  // incompatible qualifier still wins over any vocabulary selection.
+  if (exact && Object.hasOwn(serviceRates,exact)) {
+    if (exact==='pet' && /PSMA|延迟|delayed|brain|脑部|local uptake/i.test(note)) return []
+    if (exact==='marrow' && /core biopsy|骨髓活检/i.test(note)) return []
+    if (exact==='panorama' && /CBCT|cone beam|锥形束/i.test(note)) return []
+    if (exact==='imrt' && /多靶点|multiple targets|VMAT|proton|质子/i.test(note)) return []
+    if (/(\d+(?:[.,]\d+)?)\s*(?:mg\b|毫克|(?:vials?|bottles?|packs?)\b)/i.test(note) && serviceRates[exact as keyof typeof serviceRates].source==='longkou') return []
+    return [exact]
+  }
+  const services=serviceCodes(item,context,note)
+  if (services) return services
   // Do not drop an unidentified service from a mixed row. Each distinct
   // part must match before replacing the original line with unit prices.
   const parts=item.split(/\s*(?:[,，、；;]|\b(?:and|or|ou|atau|dan|e)\b|或|以及|及|和|与)\s*/i).filter(Boolean)
@@ -138,32 +147,39 @@ export function applyOptionalRates(b:Quote,lang:keyof Languages,evidence?:Source
   const managed = new Map(prior.map(ref=>[ref.item,ref]))
   const quoted = (r:Budget['medical'][number]) =>
     r.cny && !r.cny.every((v,i)=>v===managed.get(r.item)?.cny[i])
+  // Repeated labels are not a second procedure. Preserve explicitly priced
+  // rows and collapse equivalent references by their billing unit.
   const existing=new Set(b.extras.filter(quoted).map(r=>r.item))
   for (const [index,row] of b.extras.entries()) {
     // Preserve independent quotations and never re-interpret an included line.
-    if (quoted(row) || (row.billing && !['conditional','separate','upgrade'].includes(row.billing))) {
+    if (coveredOption(row,b.medical,b.extras)) continue
+    const augment=row.billing==='replacement' && serviceCodes(row.item,context,row.note)?.includes('augment')
+    if (quoted(row) || (!augment && row.billing && !['conditional','separate','upgrade'].includes(row.billing))) {
       rows.push(row)
       continue
     }
     const ref=managed.get(row.item)
-    const current=ref && (Object.keys(rates) as Code[]).find(k=>rates[k].unit===ref.unit && rates[k].source===ref.source)
+    const current=ref && (Object.keys(rates) as Code[]).find(k=>(rates[k].unit===ref.unit || (k==='upgrade' && ref.unit==='standalone-implant-comparison')) && rates[k].source===ref.source)
     const codes=current ? [current] : identify(row.item.trim(),context,row.note)
-    if (!codes.length || (codes.includes('upgrade') && !pairedSystem(b,evidence)) ||
+    const exampleOnly=(!ref || ref.unit==='standalone-implant-comparison') && !pairedSystem(b,evidence) && /髋|hip replacement|quadril|pinggul|panggul/i.test(b.standard) &&
+      b.medical.some(r=>r.cny && /(?:implant|假体|implan|prótese).*(?:consumables|耗材|bahan|materiais)/i.test(r.item))
+    if (!codes.length || (codes.includes('upgrade') && !pairedSystem(b,evidence) && !exampleOnly) ||
         codes.length+rows.length+(b.extras.length-index-1)>16) {
       rows.push(ref ? {...row,cny:null} : row)
       continue
     }
     for (const code of codes) {
-      const rate=rates[code], src=p[rate.source]
+      const rate=rates[code], src=registry[rate.source]
       const knee = /膝|knee|lutut|joelho/i.test(row.item)
       const item=code==='xray' && knee ? terms('膝关节X线复查','Repeat knee X-ray','Rontgen lutut ulang','Sinar-X lutut ulangan','Repetição de radiografia do joelho')[lang] : rate.name[lang]
       if (existing.has(item)) continue
       existing.add(item)
       let note=terms('参考','Example','Contoh','Contoh','Exemplo')[lang]+' · '+rate.scope[lang]
+      if (code==='upgrade' && exampleOnly) note=terms('集采同厂规格差价示例，不按套餐扣减','Same-manufacturer example only, independent of the package','Contoh satu produsen, terpisah dari paket','Contoh pengilang yang sama, berasingan daripada pakej','Exemplo de um fabricante, independente do pacote')[lang]+' · '+rate.scope[lang]
       if (code==='upgrade') note+=' · CNY '+[h.ceramic,h.metal].map(n=>n+' → '+h.ceramicPair+' (+'+(h.ceramicPair-n)+')').join(' / ')
       if (code==='fish') note+=' · CNY '+y.fishPanel
       rows.push({item,cny:[...rate.cny],note,billing:'conditional'})
-      refs.push({item,unit:rate.unit,source:rate.source,url:src.url,cny:[...rate.cny],
+      refs.push({item,unit:code==='upgrade' && exampleOnly?'standalone-implant-comparison':rate.unit,source:rate.source,url:src.url,cny:[...rate.cny],
         ...('date' in src ? {date:src.date} : {checkedAt:src.checkedAt})})
     }
   }

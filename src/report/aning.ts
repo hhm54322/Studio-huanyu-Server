@@ -1,3 +1,4 @@
+import { optionalVocabulary } from './pricing/optionalServices.js'
 import { applyPathways, pathwayContext } from './pricing/scenarios.js'
 import { adultAtGeneration, examples } from './pricing/benchmarks.js'
 import { reconcileBillingNotes, syncBillingSummary } from './billingNotes.js'
@@ -230,7 +231,7 @@ function sections(
         alternativeBasis: 'independent 独立价格（含仅评估）或 basePlus 同基准加唯一升级差价或 variable 按需检查组合',
         alternativeCny:'[低,高] 或 null', course:'预算覆盖的临床阶段',imrtSessions:'整数或null',
         medical:[{item:dual ? '含核心治疗在内的独立收费项目' : '独立收费项目',cny:'[低,高] 或 null',billing:'separate 独立计费或 bundlable 可能打包或 historical 只有历史参考价',note:'计价单位及变动原因'}],
-        extras:[{item:'按需项目，无则空数组',cny:'[低,高] 或 null',billing:'conditional 按需或 upgrade 唯一升级差价或 replacement 整项替换',note:'何时另计，不与基准重复'}],living:['住宿每晚','市内交通每天','餐饮每天','签证保险单次'].map(item=>({item,cny:'[低,高] 或 null',note:'单价依据'})),
+        extras:[{item:'按需独立收费项目，名称使用当前语言',cny:'有同口径直接依据才填[低,高]，示例单价留给系统，填null',billing:'conditional 按需或 upgrade 唯一升级差价或 replacement 整项替换',note:'何时另计，不与基准重复'}],living:['住宿每晚','市内交通每天','餐饮每天','签证保险单次'].map(item=>({item,cny:'[低,高] 或 null',note:'单价依据'})),
         costAdvice:'结合分项解释费用大头',reminders:['估算范围','波动因素','不含项目'],
         ...(writerOpening ? {} : {message:'本次评估目标，限一句话'}),next:'可咨询的下一步',uncertainty:'影响方案的主要未知',
       }
@@ -353,6 +354,7 @@ function sections(
                   : {
                       ...facts,
                       tariffs:repair?undefined:tariffs,
+                      optionalNames:key==='budget' ? optionalVocabulary(disease+' '+p.chiefComplaint,input.locale) : undefined,
                       billingUnits:key==='budget' ? pathwayContext(disease+' '+p.chiefComplaint) : undefined,
                       benchmarkOnly:key==='budget' ? examples(disease+' '+p.chiefComplaint, !dual && !!(reviewOnly||visitScope?.evaluation), p.dateOfBirth) : undefined,
                       requiredShape: key === 'budget' ? budgetShape(repair?.fields) : undefined,

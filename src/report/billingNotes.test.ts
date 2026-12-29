@@ -119,7 +119,7 @@ test('charge notes, chart order and cost FAQ follow the ledger, without changing
   assert.deepEqual(a,once)
 })
 
-test('planning does not inherit the treatment cap, missing planning price stays pending', () => {
+test('planning uses the separate expert visit tariff and never inherits the treatment cap', () => {
   const b=fixture().budget
   b.alternative='Added imaging and proton planning review'
   b.alternativeNote='If needed. Beijing (2026-07-11): component cap CNY 170,000, excluding other services. Not a total quote.'
@@ -127,8 +127,13 @@ test('planning does not inherit the treatment cap, missing planning price stays 
   reconcileScenarios(b,'en')
   assert.equal(b.alternativeCny,null)
   assert.doesNotMatch(b.alternativeNote,/170,000/)
-  assert.deepEqual(b.extras.map(r=>r.cny),[[100,200],null])
+  assert.deepEqual(b.extras.map(r=>r.cny),[[100,200],[1000,4000]])
   assert.match(b.extras[1].item,/planning/)
+  assert.match(b.extras[1].note,/expert visit, plan production excluded/)
+  reconcileScenarios(b,'en')
+  assert.equal(b.extras.length,2)
+  assert.equal(b.alternativeCny,null)
+  assert.doesNotMatch(b.alternativeNote,/170,000/)
 })
 
 test('unconfirmed course counts and a change of procedure do not become extra sessions or an additive conversion', () => {

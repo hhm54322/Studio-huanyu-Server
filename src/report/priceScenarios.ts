@@ -75,13 +75,6 @@ function reconcileExtras(b: Quote, labels: typeof billing[keyof typeof billing])
   }
   if (b.alternativeBasis === 'variable') b.alternativeCny = null
   if (assessment.test(b.alternative) || planning.test(b.alternative)) {
-    b.alternativeNote = (b.alternativeNote ?? '').replace(oldCap, '').trim() || labels.variable
-    if (planning.test(b.alternative) && budgetScope(b) === 'consultation' &&
-        ![...rows, ...b.medical].some(r => planning.test(r.item) || r.item === labels.planning) &&
-        !b.alternativeCny && rows.length < 16) {
-      b.extras = [...rows, {item: labels.planning, cny: null, note: labels.pending}]
-      b.alternativeNote = appendOnce(b.alternativeNote, labels.variable)
-    }
     return
   }
   // Normalize input descriptors into one set of line identities. Only
@@ -151,6 +144,16 @@ export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evi
     }
   }
   const replaced = matched && replacePackage(b, matched, notices)
+  // Remove historic course caps before adding any assessment explanation.
+  if (assessment.test(b.alternative) || planning.test(b.alternative))
+    b.alternativeNote = (b.alternativeNote ?? '').replace(oldCap, '').trim() || terms.variable
+  const rows = b.extras ?? []
+  if (planning.test(b.alternative) && budgetScope(b) === 'consultation' &&
+      ![...rows, ...b.medical].some(r => planning.test(r.item) || r.item === terms.planning) &&
+      !b.alternativeCny && rows.length < 16) {
+    b.extras = [...rows, {item: terms.planning, cny: null, note: terms.variable}]
+    b.alternativeNote = appendOnce(b.alternativeNote, terms.variable)
+  }
   applyOptionalRates(b, locale as keyof typeof copy, evidence, need)
   reconcileExtras(b, terms)
   const extras = b.extras ?? []
