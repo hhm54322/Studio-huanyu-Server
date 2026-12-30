@@ -36,7 +36,7 @@ const dentalSite = (
   enSubject: string,
   verify: string[],
 ) => ({
-  url: 'https://huanyumedical.com/dental/doctors/' + slug + '?lang=zh',
+  url: 'https://www.univadoc.com/dental/doctors/' + slug + '?lang=zh',
   match: (s: string) =>
     /口腔|牙|植体|种植|正畸|齿科|dental implant|teeth|tooth|periodont|all[ -]?on|edentulous|orthodont/i.test(
       s,
