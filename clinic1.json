@@ -1,8 +1,8 @@
 {
  "index": {
   "url": "https://www.shca.org.cn/Home/menzhen/expert2/id/319",
-  "checkedAt": "2026-12-31T17:24:47.481Z",
-  "digest": "a52d260a03931d9de3c6e39371228ec880207a1ef7f27c5e574aee4ba8ab531f",
+  "checkedAt": "2026-12-31T23:46:41.463Z",
+  "digest": "82cb98e6b5783401c0771762e30d2d391e2cc60ee635cc129ca49ff655788366",
   "rows": [
    [
     "胸外科",
@@ -683,5 +683,5 @@
    ]
   ]
  },
- "checksum": "c88f2682af7a4f983d2f9f961d1d61cd989fe22faba897093bab9afa49c6a409"
+ "checksum": "63cdf516710ee33f785a59f8d004ae04a91dc66f8d05d76cbc2252327affd626"
 }
