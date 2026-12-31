@@ -1,8 +1,8 @@
 {
  "index": {
   "url": "https://www.shca.org.cn/Home/menzhen/tx2/id/320",
-  "checkedAt": "2026-12-31T06:57:44.026Z",
-  "digest": "87f1fec7a0240b744ea6bb2c2565d1e935ff1fa38ee6b9188032a25f0cb570c8",
+  "checkedAt": "2026-12-31T17:24:46.649Z",
+  "digest": "bc64e160077e8019b6c243cea006b54d7a4401285344fbb46a023f986d171c4e",
   "rows": [
    [
     "胸外科",
@@ -256,7 +256,6 @@
    [
     "心理医学科",
     [
-     "d282d88d9b0f989b0d06c24e881ad877674fe5eb33a36ef97c49060a08621278",
      "dce4e160fb1aca92bd77f1bab108b6d20bcf45d02d127a5812eddb911cb74a46"
     ]
    ],
@@ -507,5 +506,5 @@
    ]
   ]
  },
- "checksum": "9fef56d5951b6a6d4b6296db257a764a2d913ea65647e7cf9348782b910c758a"
+ "checksum": "2709e6b19bc4453759df444093645f1f82b309a40604c276044fa5777b820e7c"
 }
