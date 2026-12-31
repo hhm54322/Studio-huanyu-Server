@@ -6,7 +6,7 @@ import type { GeneratedReport } from '../types.js'
 import type { Evidence } from './catalog.js'
 import { departments } from './consultationPair.js'
 import { consultationFee } from './initialConsultation.js'
-import { chinaDay, internationalVisits } from './internationalVisits.js'
+import { chinaDay, internationalVisits, isVisitListing } from './internationalVisits.js'
 import { hasOtherSite } from './providerSheet.js'
 import { paediatricRequest } from './serviceTopics.js'
 
@@ -64,6 +64,7 @@ function namedTopics(text:string){
 }
 
 export function primaryVisitListing(raw:unknown,input?:ArchiveIntake) {
+  if (input?.careNeed==='second_opinion')return
   const report=raw as GeneratedReport|undefined, a=report?.aning,b=a?.budget
   if(!report || !a || !b || triageOnly(b) || (b.scoreBasis?.version===4 && b.scoreBasis.status==='urgent') || a.pricing?.consultationPair)return
   const scope=a.pricing?.visitExample ? {...b,medical:b.medical.map(line=>({...line,note:''}))} : b
@@ -84,7 +85,7 @@ export function primaryVisitListing(raw:unknown,input?:ArchiveIntake) {
   return listing
 }
 
-function clinicTitle(site:Example,lang:PatientLanguage) {
+function clinicParts(site:Example,lang:PatientLanguage) {
   const tx=patientCopy(lang)
   const department=tx(site.department,...departments[site.department])
   const hospital=tx('北京协和医院','Peking Union Medical College Hospital','Hospital da Faculdade de Medicina da União de Pequim',
@@ -92,6 +93,11 @@ function clinicTitle(site:Example,lang:PatientLanguage) {
   const campus=site.west ? tx('西院国际门诊','West Campus international clinic','ambulatório internacional do campus oeste',
     'klinik internasional kampus barat','klinik antarabangsa kampus barat') :
     tx('国际门诊','International clinic','ambulatório internacional','klinik internasional','klinik antarabangsa')
+  return { hospital, campus, department }
+}
+
+function clinicTitle(site:Example,lang:PatientLanguage) {
+  const {hospital,campus,department}=clinicParts(site,lang)
   return lang==='zh'?hospital+campus+' · '+department:[hospital,campus,department].join(' · ')
 }
 
@@ -148,4 +154,31 @@ export function applyVisitExample(report:GeneratedReport,lang:PatientLanguage,re
     'Contoh di '+title+'. Biaya bergantung pada dokter dan tanggal. Tes dan konsultasi patologi dikenakan biaya terpisah.',
     'Contoh di '+title+'. Caj bergantung pada doktor dan tarikh. Ujian dan konsultasi patologi dicaj berasingan.')
   return title
+}
+
+// An example in the national comparison is not a price at every suggested
+// hospital. Match one unambiguous department and read the very same active
+// appointment rates again after final budget reconciliation.
+export function showVisitAtClinic(report:GeneratedReport, lang:PatientLanguage, refs:Reference[]) {
+  const a=report.aning, site=a.pricing?.visitExample
+  if(!site || !isVisitListing(site.listing) || !Object.hasOwn(departments,site.department) ||
+     a.pricing?.consultationPair || !singleVisitBudget({...a.budget,medical:a.budget.medical.map(row=>({...row,note:''}))}))return
+  const line=a.budget.medical[0]
+  if(!line.cny || line.billing!=='separate' || !line.note?.includes(clinicTitle(site,lang)))return
+  const fee=consultationFee(site.listing, refs, site.department,site.west?'west':undefined)
+  if(!fee || fee.date!==site.date || fee.cny.some((x,i)=>x!==line.cny![i]))return
+  const { hospital,campus,department }=clinicParts(site,lang)
+  const tx=patientCopy(lang)
+  const city=tx('北京','Beijing','Pequim','Beijing','Beijing')
+  const sites=a.team.hospitals.filter(h=>h.name===hospital && h.city===city &&
+    [h.level,h.profile,h.serviceLabel,h.doctors?.[0]?.department].includes(department))
+  if(sites.length!==1)return
+  const h=sites[0]
+  const details=[h.profile,h.serviceLabel,h.highlight,h.wait,h.level].join(' ')
+  if(/东院|东单|普通门诊|特需门诊|east campus|general outpatient|private clinic/i.test(details) ||
+     !site.west && /西院|west campus/i.test(details))return
+  const amount=fee.cny[0]===fee.cny[1]?String(fee.cny[0]):fee.cny.join('–')
+  h.feeLabel=campus+' · '+department
+  h.fee=(lang==='zh'?amount+' 元':'CNY '+amount)+' · '+
+    tx('一次初诊','First visit','Primeira consulta','Kunjungan pertama','Lawatan pertama')
 }

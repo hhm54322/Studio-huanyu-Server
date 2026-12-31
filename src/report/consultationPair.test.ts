@@ -77,7 +77,12 @@ test('changing, stale, contradictory and withdrawn rate pairs cannot share the p
   const a={budget:direct.budget,team:direct.sites,world:{routes:[{},{}]},
     pricing:{references:[ref],records:[],flags:[],missing:[],status:'no_match'} as Evidence} as unknown as GeneratedReport['aning']
   bindPair(a,pair)
+  a.budget.guide={captions:[],faq:[['',''],['旧问题','旧解释']]} as unknown as NonNullable<typeof a.budget.guide>
   explainPair(a,'zh')
+  const qa=a.budget.guide!.faq[1]
+  assert.match(qa[0],/诊查费.*包括什么/)
+  assert.match(qa[1],/一次专科问诊.*另收费/)
+  assert.doesNotMatch(qa.join(''),/一起算|相加|旧问题|旧解释/)
   assert.match(a.team.hospitals[0].fee,/80–100/)
   refreshPair(a,[revised],'zh')
   assert.deepEqual(a.budget.medical[0].cny,[65,100])

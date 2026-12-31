@@ -2,6 +2,7 @@ import { channelRoutes } from './channel/routes.js'
 import { portalRoutes } from './routes/portal.js'
 import {registerOrders} from './partners/orders.js'
 import { startPartnerChecks } from './partners/verify.js'
+import { restoreExchange } from './report/pricing/exchange.js'
 import {startPriceRefresh} from './report/pricing/retrieve.js'
 import cors from '@fastify/cors'
 import helmet from '@fastify/helmet'
@@ -66,6 +67,7 @@ const shutdown = async () => {
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
 
+await restoreExchange()
 await app.listen({ port: config.port, host: config.host })
 
 stopPriceRefresh=startPriceRefresh()

@@ -40,6 +40,81 @@ function example(need:string,clinic=provider('北京清华长庚医院','北京'
   } as unknown as GeneratedReport
 }
 
+test('hospital headings and text cannot promote a review status, single case or personnel list to a service',()=>{
+  const ask=example('腰椎手术')
+  const h=ask.aning.team.hospitals[0]
+  Object.assign(h,{
+    serviceLabel:'以院方公布为准',highlight:'证据较弱，仅作备选核实',
+    profile:'甲、乙团队的联合治疗个案，非通用方案',reason:'所列案例不能代替医生评估',
+    tech:'椎间孔镜案例经验',fit:'仅作孔镜案例参考',choiceSummary:'分院 · 适合先问孔镜案例与条件者',
+  })
+  alignProviders(ask,'zh')
+  assert.equal(h.serviceLabel,undefined)
+  assert.match(h.tech,/问.*是否开展椎间孔镜/)
+  assert.equal(h.highlight,undefined)
+  assert.doesNotMatch(h.choiceSummary??'',/评估下一步/)
+  assert.doesNotMatch(JSON.stringify(h),/甲、乙|公布为准|证据较弱|个案|案例/)
+  for(const label of ['以院方复核为准','已列服务','专科医生主任医师 · 关节外科','以医院核实为准']){
+    h.serviceLabel=label
+    alignProviders(ask,'zh')
+    assert.equal(h.serviceLabel,undefined)
+  }
+  h.profile='接诊科室 · 甲某主任医师 · 本科研究方向'
+  h.tech='技术'
+  h.reason='专科'
+  h.fit='复查'
+  h.choiceSummary='推荐理由'
+  h.serviceLabel='已列服务：脊柱外科'
+  alignProviders(ask,'zh')
+  assert.equal(h.serviceLabel,'脊柱外科')
+  assert.doesNotMatch(h.profile,/主任医师|甲某/)
+  assert.notEqual(h.choiceSummary,'推荐理由')
+  assert.notEqual(h.tech,'技术')
+  assert.notEqual(h.reason,'专科')
+  assert.notEqual(h.fit,'复查')
+})
+
+test('an English hospital card uses concrete visit questions instead of directory placeholders',()=>{
+  const inquiry=example('Lymphoma review',provider('Example clinic','Example City'))
+  const h=inquiry.aning.team.hospitals[0]
+  Object.assign(h,{serviceLabel:'Subject to hospital verification',highlight:'Limited evidence',
+    profile:'Dr. Example, medical team',tech:'Reported combination treatment',
+    mdt:'Service led by Dr. Specialist. Confirm the team.'})
+  alignProviders(inquiry,'en')
+  assert.equal(h.serviceLabel,undefined)
+  assert.doesNotMatch(JSON.stringify(h),/Dr\.|verification|Limited evidence|Reported combination/i)
+  assert.match(h.mdt,/ask which teams/)
+  h.highlight='Planning the next step'
+  h.choiceSummary=h.name+' · Planning the next step'
+  h.serviceLabel='Listed services: Pathology review'
+  alignProviders(inquiry,'en')
+  assert.equal(h.serviceLabel,'Pathology review')
+  assert.doesNotMatch(JSON.stringify(h),/Planning the next step/)
+  Object.assign(h,{serviceLabel:'Hemology second opinion and assessment review',
+    profile:"The listed doctor's research is not proof of your case fit",
+    reason:'Confirm scope first and use if it meets your needs.',
+    international:'International medical services available. Confirm scope.'})
+  alignProviders(inquiry,'en')
+  assert.equal(h.serviceLabel,'Haematology second opinion')
+  assert.doesNotMatch(JSON.stringify(h),/listed doctor|Confirm scope|services available/i)
+  h.reason='Matches your request for a consultation and HbA1c estimates'
+  alignProviders(inquiry,'en')
+  assert.equal(h.reason,'You can ask the team about a consultation and HbA1c estimates.')
+})
+
+test('general medicine is a meaningful starting point for unexplained symptoms, not for a different specialty',()=>{
+  const cli=provider('Example outpatient clinic','Example city')
+  cli.profile='General medicine for people with unexplained symptoms.'
+  cli.fit='You want to discuss unexplained fatigue and the results you already have.'
+  cli.reason='The doctor can review the pattern of fatigue alongside your medicines.'
+  const fatigue=example('Fatigue of unknown cause',structuredClone(cli))
+  alignProviders(fatigue,'en')
+  assert.equal(fatigue.aning.team.hospitals[0].reason,cli.reason)
+  const eye=example('Cataract',structuredClone(cli))
+  alignProviders(eye,'en')
+  assert.doesNotMatch(eye.aning.team.hospitals[0].reason,/fatigue/)
+})
+
 test('the screening menu supplies complete packages for an unqualified enquiry only',()=>{
   for(const lang of languages)for(const gender of ['male','female'] as const){
     const basicInfo={gender,visitPurpose:'premium_checkup',chiefComplaint:'',careNeedOther:''}
@@ -271,6 +346,52 @@ test('a first-visit question survives removal of a bad travel or upload instruct
   }
 })
 
+test('choose care for the current question without promoting an orphaned transfer clause',()=>{
+  const r=example('眼科初诊评估')
+  const t=r.aning.team
+  t.selection='须先做眼底检查；若已明确眼病，再换眼科专科医院。'
+  alignProviders(r,'zh')
+  assert.match(t.selection,/眼科/)
+  assert.match(t.selection,/北京清华长庚医院/)
+  assert.doesNotMatch(t.selection,/换|须先|转院|已明确/)
+  const before=t.selection
+  alignProviders(r,'zh')
+  assert.equal(t.selection,before)
+  t.selection='想先问眼科评估，可咨询本院。问不清就换另一家核实。'
+  alignProviders(r,'zh')
+  assert.doesNotMatch(t.selection,/另一家|核实/)
+  const either='如果你想先讨论手术的必要性，先咨询甲医院。若你更关心康复安排，再咨询乙医院。'
+  t.selection=either
+  alignProviders(r,'zh')
+  assert.equal(t.selection,'如果你想先讨论手术的必要性，可咨询甲医院。若你更关心康复安排，也可以咨询乙医院。')
+  const joint=example('髋关节置换')
+  joint.aning.team.selection='如有髋关节置换计划，可以先咨询骨科如何选择假体。'
+  const useful=joint.aning.team.selection
+  alignProviders(joint,'zh')
+  assert.equal(joint.aning.team.selection,useful)
+  const en=example('Breast cancer',provider('Example Clinic','Shanghai'))
+  en.aning.team.selection='Submit full records before booking. If the first centre cannot help, switch to another hospital.'
+  alignProviders(en,'en')
+  assert.match(en.aning.team.selection,/Example Clinic/)
+  assert.doesNotMatch(en.aning.team.selection,/switch|submit|full records|[\u4e00-\u9fff]/i)
+})
+
+test('compare local choices by the actual clinics in the report without prescribing a circuit',()=>{
+  const r=example('鼻咽癌',provider('复旦大学附属肿瘤医院','上海'))
+  const t=r.aning.team
+  t.hospitals.push(provider('中山大学肿瘤防治中心','广州'))
+  t.selection='先去上海，再到广州。若挂不上，再考虑北京。'
+  alignProviders(r,'zh')
+  assert.match(t.selection,/复旦大学附属肿瘤医院/)
+  assert.match(t.selection,/中山大学肿瘤防治中心/)
+  assert.match(t.selection,/分期/)
+  assert.match(t.selection,/放疗/)
+  assert.doesNotMatch(t.selection,/先去|再到|北京|挂不上/)
+  const before=t.selection
+  alignProviders(r,'zh')
+  assert.equal(t.selection,before)
+})
+
 test('keep a specific cost question and drop unsupported country leadership and serial referrals',()=>{
   const r=example('鼻咽癌')
   const {world:w,team:t,budget:b}=r.aning
@@ -306,6 +427,12 @@ test('case headings retain qualifications, and no patient page explains the sour
   const maybe=example('肺部结节；医生考虑需进一步检查，尚未确诊，不能排除其他情况，需复核影像。')
   patientWording(maybe,'zh')
   assert.match(maybe.disease,/待明确诊断/)
+  const unclear=example('肿瘤（待确认）：患者自述，未确诊。')
+  patientWording(unclear,'zh')
+  assert.equal(unclear.disease,'肿瘤（待明确诊断）')
+  const notStaged=example('肺癌（自述）；病理类型、分期与基因检测未提供。')
+  patientWording(notStaged,'zh')
+  assert.equal(notStaged.disease,'肺癌（自述，分期未明）')
   const english=example('Reported breast cancer; pathology type, receptor status, stage, and prior treatments have not been confirmed.')
   patientWording(english,'en')
   assert.equal(english.disease,'Reported breast cancer')
@@ -861,5 +988,161 @@ test('a general course budget is independent of the hospital shortlist and never
     for(const choice of ['天津市第一中心医院','只考虑公立医院','PUMCH only','hospital público','hanya Jakarta','hospital kerajaan']){
       assert.deepEqual(noticeRequests(cellReview(q+' '+choice)),[],choice)
     }
+  }
+})
+
+test('hospital and booking fields answer a service question instead of copying the pending status of a draft',()=>{
+  for(const lang of ['zh','en'] as const) {
+    const zh=lang==='zh'
+    const clinic=zh?provider('北京清华长庚医院','北京'):provider('Example Clinic','Beijing')
+    const r=example(zh?'膝关节专科初诊':'Initial knee consultation',clinic)
+    const pending=zh?'接诊与翻译服务待院方确认。':'Intake and interpreting need hospital confirmation.'
+    clinic.international=pending
+    clinic.mdt=zh?'术前会诊需向院方核实':'Preoperative care pending hospital confirmation'
+    clinic.tech=zh?'机器人辅助关节手术以院方为准':'Robotic surgery is subject to hospital confirmation.'
+    const w=r.aning.world
+    w.routes[0].country=zh?'中国':'China'
+    w.routes[1].country=zh?'日本':'Japan'
+    w.routes.forEach(row=>{
+      row.method=r.aning.budget.standard
+      row.wait=zh?'初诊排期需院方确认。':'First visit date needs confirmation.'
+    })
+    alignComparison(r,lang)
+    alignProviders(r,lang)
+    const h=r.aning.team.hospitals[0]
+    for(const t of [h.tech,h.international,h.mdt,...w.routes.map(row=>row.wait)]) {
+      assert(t?.trim())
+      assert.doesNotMatch(t,/待院方|向院方核实|需院方确认|以院方为准|confirmation/i)
+    }
+    assert.match(h.international,zh?/翻译|口译/:/interpret|translat/i)
+    assert.match(h.mdt,zh?/科室|专科/:/special|department/i)
+  }
+})
+
+test('a price reminder keeps the reason the cost varies and drops whole editorial clauses only',()=>{
+  const before='费用取决于材料选择、住院天数和是否包含复查'
+  for(const suffix of [
+    '未取得医院报价前仅作情景预算。','本报告未取得医院报价。','本初评未取得医院报价','本评估不提供报价。','本次不提供报价。',
+    '目前只有情景预算，不是正式报价。','当前金额只作情景预算，不是报价。',
+    '未做检查前，任何金额都只能算情景假设。','本报告。','目前只有。','当前金额只作。',
+  ]) {
+    const r=example('单侧关节置换')
+    r.aning.team.quoteNote=before+'；'+suffix
+    patientWording(r,'zh')
+    const result=r.aning.team.quoteNote
+    assert.ok(result===before || result===before+'。' || result===before+'；检查结果和诊断明确后，可以再核对治疗预算。',result)
+    patientWording(r,'zh')
+    assert.equal(r.aning.team.quoteNote,result)
+  }
+  const intro=example('门诊')
+  intro.aning.team.quoteNote='以下为自费情景假设，非正式报价，最终以检查和院方确认为准。'
+  for(let n=0;n<2;n++){
+    patientWording(intro,'zh')
+    assert.equal(intro.aning.team.quoteNote,'最终以检查和院方确认为准。')
+  }
+  for (const keep of [
+    '回院复查要另算。\n如果有报价，可发来核对。',
+    '本次已取得医院书面报价。材料费为 8,500 元，术后治疗另计。',
+    '如果没有收到医院报价，请先联系国际门诊。延长住院需另收费。',
+    '医生目前只有一份病理报告，还需要了解上次治疗的时间。',
+    '若材料已经包含在医院报价中，请保留费用清单。',
+  ]){
+    const r=example('就诊预算')
+    r.aning.team.quoteNote=keep
+    patientWording(r,'zh')
+    assert.equal(r.aning.team.quoteNote,keep)
+  }
+})
+
+test('service headings and quoted titles stay in sync when an obsolete qualification disappears',()=>{
+  const r=example('放疗')
+  const name='普通部常规放疗，自费模型估算，非正式报价。'
+  r.aning.budget.standard=name
+  r.aning.world.routes[0].method=name
+  r.aning.world.interpretation=['按“'+name+'”估算，费用取决于照射次数。']
+  patientWording(r,'zh')
+  const once=structuredClone(r.aning.world)
+  assert.equal(r.aning.budget.standard,'普通部常规放疗（自费）')
+  assert.equal(once.routes[0].method,r.aning.budget.standard)
+  assert.equal(once.interpretation[0],'按“普通部常规放疗（自费）”估算，费用取决于照射次数。')
+  patientWording(r,'zh')
+  assert.deepEqual(r.aning.world,once)
+})
+
+test('the estimate stays separate from the medical decision and retains exclusions in either language',()=>{
+  const r=example('放疗')
+  r.aning.budget.patientReminders=['以上为模型情景估算，不是医院正式报价，也不能当作个人治疗方案。','住院天数会影响费用。','另计药费。']
+  patientWording(r,'zh')
+  assert.match(r.aning.budget.patientReminders[0],/^这份预算不能代替医生为你制定的治疗方案。$/)
+  const en=example('Assessment')
+  en.aning.budget.uncertainty='The estimate depends on your records, not a quote. Tests cost extra.'
+  en.aning.team.quoteNote='If you have not received a written quote, ask the hospital whether it includes 2 visits.'
+  patientWording(en,'en')
+  assert.equal(en.aning.budget.uncertainty,'The estimate depends on your records. Tests cost extra.')
+  assert.equal(en.aning.team.quoteNote,'If you have not received a written quote, ask the hospital whether it includes 2 visits.')
+})
+
+test('a research lead or unconfirmed service cannot become the reason for choosing a provider',()=>{
+  for (const [locale,indication,tech,reason] of [
+    ['zh','淋巴瘤','需核实细胞治疗临床可及与入组','有细胞治疗方向专家线索，但资质与报价需核实。'],
+    ['zh','鼻咽癌','需核实粒子治疗可及性','有公开报道，但接诊资质仍需核实'],
+    ['zh','种植牙','需核实是否开展种植及即刻负重修复','研究线索'],
+    ['en','Relapsed lymphoma','Availability needs verification','Expert lead. Credentials and fees still need verification.'],
+  ] as const) {
+    const site={...provider('Example','City'),reason,tech,profile:indication}
+    const r=example(indication,site)
+    alignProviders(r,locale)
+    const {reason:why,tech:focus}=site
+    assert.ok(why && focus)
+    assert.doesNotMatch(why+' '+focus,/核实|线索|expert lead|verification/i)
+    if(locale==='zh')assert.match(focus,/能否|是否/)
+    alignProviders(r,locale)
+    assert.equal(site.reason,why)
+    assert.equal(site.tech,focus)
+  }
+})
+
+test('the two named interventions are not presented as assessment versus treatment',()=>{
+  for(const [lang,standard,alternative,stale,detail] of [
+    ['zh','关节置换','机器人辅助关节置换','仅评估只做影像复核；治疗含手术和住院。','设备费用取决于医院。'],
+    ['zh','固定修复','种植覆盖义齿','评估情景只做影像复核；治疗情景含手术和住院。','可以了解日常清洁的差别。'],
+    ['en','Cataract surgery','Laser-assisted cataract surgery','The key difference is that the assessment-only option stops at review, while the treatment option assumes surgery.','Ask whether the estimate includes the lens.']
+  ] as const)for (const rest of ['',detail]){
+    const r=example(standard), b=r.aning.budget
+    b.alternative=alternative
+    b.alternativeDescription=detail
+    b.planComparison=stale+rest
+    const before=structuredClone(b.medical)
+    alignComparison(r,lang)
+    patientWording(r,lang)
+    assert.equal(b.planComparison,rest || undefined)
+    assert.equal(b.singlePlan,false)
+    assert.equal(b.alternativeDescription,detail)
+    assert.deepEqual(b.medical,before)
+  }
+  const r=example('单侧髋关节置换'), b=r.aning.budget
+  b.alternative='门诊初诊评估'
+  b.planComparison='评估只做影像复核；治疗含手术和住院。'
+  alignComparison(r,'zh')
+  patientWording(r,'zh')
+  assert.equal(b.planComparison,'评估只做影像复核；治疗含手术和住院。')
+  b.alternative='微创手术'
+  b.planComparison='评估只在医生确认需要手术时安排。'
+  alignComparison(r,'zh')
+  patientWording(r,'zh')
+  assert.equal(b.planComparison,'评估只在医生确认需要手术时安排。')
+})
+test('a deferred decision is not a second service, unlike a conditional named procedure',()=>{
+  for(const [lang,title,deferral,option] of [
+    ['zh','初诊评估','评估后定治疗预算','评估后复查影像'],
+    ['en','Initial consultation','Decide on treatment plan after assessment','Repeat MRI after assessment']
+  ] as const){
+    const r=example(title), b=r.aning.budget
+    b.alternative=deferral
+    alignComparison(r,lang)
+    assert.equal(b.singlePlan,true)
+    b.alternative=option
+    alignComparison(r,lang)
+    assert.equal(b.singlePlan,false)
   }
 })

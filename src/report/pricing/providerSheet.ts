@@ -1,3 +1,4 @@
+import { outsideGeneralClinic } from './selfPay.js'
 import type { GeneratedReport } from '../types.js'
 import type { Evidence } from './catalog.js'
 import { visible } from './projects.js'
@@ -67,10 +68,10 @@ export const itemNames = [
   /^(?:验光与矫正视力测定|显然验光|manifest refraction(?: and corrected visual acuity)?|refração manifesta|refraksi subjektif)$/i,
 ]
 const ordinary = /普通门诊|普通部|general outpatient|ordinary department|poli umum|klinik biasa|consulta geral/i
-const outOfScope = /散瞳|儿童|未成年|小儿|婴儿|双眼|两眼|双侧|国际部|国际门诊|特需|专家号|医(?:保|院)报销|私立|已有报价|已报价|正式报价|发票|结算单|书面报价|bilateral|both eyes|ambos|kedua|duas vistas|child|criança|anak|cyclopleg|pediatric|paediatric|siklopleg|ciclopl|vip|private|clínica particular|internacional|internasional|antarabangsa|international (?:wing|department|clinic)|invoice|quotation|cotação|sebut harga/i
+const outOfScope = (s: string) => outsideGeneralClinic(s) || /散瞳|儿童|未成年|小儿|婴儿|双眼|两眼|双侧|专家号|医院报销|已有报价|已报价|正式报价|发票|结算单|书面报价|bilateral|both eyes|ambos|kedua|duas vistas|child|criança|anak|cyclopleg|pediatric|paediatric|siklopleg|ciclopl|invoice|quotation|cotação|sebut harga/i.test(s)
 const unilateral = /右眼|左眼|单眼|一只眼|(?:left|right|one|single) eye|um olho|olho (?:direito|esquerdo)|(?:satu|sebelah) mata|mata (?:kiri|kanan)/i
 export function singleEye(request: string) {
-  return unilateral.test(request) && !outOfScope.test(request) &&
+  return unilateral.test(request) && !outOfScope(request) &&
     !/(?:左眼.{0,20}右眼|右眼.{0,20}左眼|\bleft\b.*\bright\b|\bright\b.*\bleft\b|kiri.*kanan|kanan.*kiri|esquerd[oa].*direit[oa]|direit[oa].*esquerd[oa])/i.test(request)
 }
 const institution = /医院|中心|诊所|门诊部|眼科院|[医眼]院|协和|同仁|北大|hospital|clinic|centre|center|klinik|rumah sakit|clínica/i
@@ -125,9 +126,9 @@ function assignVisitSheet(b: Plan, locale: string, e?: Sources, need = '') {
   const target = b.standard + ' ' + (repeat ? '' : step) + ' ' + need
   if (!singleEye(need) || !vision.test(target) || hasOtherSite(requested) ||
       !repeat && (!ordinary.test(step) || specificSite.test(step) || !b.medical.some(r => !r.cny) || institution.test(step.replace(/公立(?:三级)?医院|public (?:tertiary )?hospital|klinik biasa|hospital (?:público|awam)|rumah sakit (?:umum|pemerintah)/gi,''))) ||
-      outOfScope.test(target) || /OCT|MRI|X[- ]?ray|造影|影像|眼底照相|眼底摄影|视野|angiogr|photogra|visual field/i.test(b.medical.map(r=>r.item+' '+r.note).join(' '))) return false
+      outOfScope(target) || /OCT|MRI|X[- ]?ray|造影|影像|眼底照相|眼底摄影|视野|angiogr|photogra|visual field/i.test(b.medical.map(r=>r.item+' '+r.note).join(' '))) return false
   if (!repeat && b.medical.some(row =>
-      outOfScope.test(row.item + ' ' + row.note) ||
+      outOfScope(row.item + ' ' + row.note) ||
       (row.cny && !/北京三级医院普通门诊|北京市(?:三级医院|公立医疗机构)|北京普通门诊|北京.*公示|北京.*公开|示例/.test(row.note)))) return false
   const rows = itemNames.map(test=>b.medical.filter(r=>test.test(r.item.trim())))
   if (rows.some(v=>v.length !== 1 || v[0].billing && v[0].billing !== 'separate')) return false

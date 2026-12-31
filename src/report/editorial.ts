@@ -41,3 +41,34 @@ export function withoutInstructions(text:string) {
   }
   return changed?(value+(value && !/[；;]/.test(sep)?sep:'')).trim():text
 }
+
+// Old drafts put an editor's comparison label in front of a service.
+// Recover the role of the clause, including previously saved substitutions.
+// A real comparison ("两份影像不可比", "可比较疗效") is meaningful.
+export function comparisonWording(text:string) {
+  if(!/同口径|可比/.test(text))return text
+  return text
+    .replace(/是否(?:同口径|可比)包含/g,'是否已包含')
+    .replace(/目前只有一种(?:同口径|可比)(?:情景|方案)?[：:]先完成([^；。]+)；另一种是确诊后再评估治疗，本次不列备选术式(?:，(?:未给出可靠报价|alternativeCny为(?:null|—)))?/g,
+      '可以先完成$1。诊断明确后，再请医生比较适用的治疗方式和费用')
+    .replace(/缺少(?:同口径|可比)依据，费用与周期暂不估算/g,'医生确认具体方案后，可以再了解费用和所需时间')
+    .replace(/，当前无(?:同口径|可比)总价/g,'')
+    .replace(/费用构成(?:同口径|可比)但/g,'费用所含项目相近，但')
+    .replace(/(?:同口径|可比)仅列/g,'这里只估算')
+    .replace(/另列(?:同口径|可比)费用，本次不给出金额/g,'，再根据检查结果估算费用')
+    .replace(/(?:仅在)?([^，。；]{1,40})后(?:同口径|可比)；同一自费(?:口径)?另估/g,'$1后，可以再估算这项治疗的自费金额')
+    .replace(/用它做(?:同口径|可比)备选比较/g,'也可以考虑这家医院')
+    .replace(/；本栏仅作(?:同口径|可比)完整疗程(?:情景)?，不是推荐/g,'。这里按一个疗程估算')
+    .replace(/本预算只作(?:同口径|可比)全程放疗对比/g,'这里比较的是整个放疗疗程的费用')
+    .replace(/时作为(?:同口径|可比)完整疗程/g,'时，才考虑这一疗程')
+    .replace(/者的(?:同口径|可比)自费，不是推荐方案/g,'者。是否选择这项自费治疗，可与专科医生讨论')
+    .replace(/按(?:同口径|可比)含/g,'本次估算包含')
+    .replace(/(?:同口径|可比)自费(?=[，；。]|$)/g,'按自费估算')
+    .replace(/[；，](?:同口径|可比)(?:情景)?估算(?=[；。]|$)/g,'')
+    .replace(/(?<![不无难未非])(?:同口径|可比)(?:情景)?(?=自费|估算|手术住院)/g,'')
+    .replace(/(^|[，。；])(?:同口径|可比)(?=在常规|不含|仅门诊|仅医疗|即刻负重|治疗；)/g,'$1')
+    .replace(/(^|[，。；])(?:同口径|可比)(仅)?含/g,'$1这项估算$2包含')
+    .replace(/(^|[，。；])仅医疗总价/g,'$1只包括医疗费用')
+    .replace(/按同口径/g,'按相同的服务范围')
+    .replace(/同口径/g,'相同范围')
+}

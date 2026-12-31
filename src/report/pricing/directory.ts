@@ -4,10 +4,15 @@ import { sources, type SourceId } from './catalog.js'
 const root = 'https://en.z2hospital.com'
 export const packageIndex = root + '/list/15536a0c7bec46ec825cf022e479db52.html'
 type JointId = 'zjuHip' | 'zjuKnee'
+// Both the department index and the offer must state the same year-end.
+export function validPackageTerm(expiry: string | undefined, today: string) {
+  return !!expiry && /^20[2-9]\d-12-31$/.test(expiry) && expiry >= today
+}
 export function approvedUrl(id: SourceId, url: string) {
   return (
     url === sources[id].url ||
-    ((id === 'zjuHip' || id === 'zjuKnee') &&
+    ((id === 'zjuHip' || id === 'zjuKnee') && url !== packageIndex &&
+      url !== sources[id === 'zjuHip' ? 'zjuKnee' : 'zjuHip'].url &&
       /^https:\/\/en\.z2hospital\.com\/list\/[a-f0-9]{32}\.html$/.test(url))
   )
 }

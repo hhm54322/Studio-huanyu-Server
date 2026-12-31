@@ -6,7 +6,7 @@ import { alignTopicEnquiry } from './selectionOnly.js'
 import { finishComparison } from './marketDecision.js'
 import { reportExchange, convertUsd } from './pricing/exchange.js'
 import { chinaDay, internationalVisits } from './pricing/internationalVisits.js'
-import { primaryVisitListing, simpleVisitLabel, singleVisitBudget, applyVisitExample } from './pricing/visitExample.js'
+import { primaryVisitListing, simpleVisitLabel, singleVisitBudget, applyVisitExample, showVisitAtClinic } from './pricing/visitExample.js'
 import { comparisonSources, requestedComparisons, addComparisonVisit, verifyComparisonSource, type ComparisonSource } from './pricing/comparisonVisit.js'
 import { unpricedMarket } from './routeReview.js'
 import type { GeneratedReport } from './types.js'
@@ -85,6 +85,7 @@ test('one specialist visit uses the reviewed campus and exact live range, never 
 
 test('specialty, variant, named centre, evidence date and fee unit all matter',()=>{
   const r=report(),b=r.aning.budget
+  assert.equal(primaryVisitListing(r,{...input,careNeed:'second_opinion'}),undefined)
   for(const chiefComplaint of ['要求瑞金医院','限北京协和医院','仅在复旦看','只考虑普通门诊','Ruijin Hospital only',
     'Remote review','获得第二意见','family history of breast cancer','lung cancer']){
     assert.equal(primaryVisitListing(r,{...input,chiefComplaint}),undefined,chiefComplaint)
@@ -180,5 +181,52 @@ test('different scope, stale or conflicting page evidence and cross-currency num
       assert.equal(original.visitQuote,undefined)
     }
     assert.equal(original.local,null)
+  }
+})
+
+test('an initial fee follows only the same clinic, campus, specialty, current rates and service on a hospital card',()=>{
+  for (const tuple of cases.slice(0,2)){
+    const [lang]=tuple
+    const fresh=clinic()
+    const r=report(tuple)
+    assert.ok(applyVisitExample(r,lang,[fresh],input))
+    const valid={
+      name:lang==='zh'?'北京协和医院':'Peking Union Medical College Hospital',city:lang==='zh'?'北京':'Beijing',
+      level:lang==='zh'?'乳腺外科':'Breast surgery',fee:'Q',
+    }
+    const withSite=(other={})=>{
+      const sample=structuredClone(r)
+      sample.aning.team.hospitals=[{...valid,...other}] as typeof r.aning.team.hospitals
+      return sample
+    }
+    const match=withSite()
+    match.aning.team.hospitals.push(withSite({name:'Other'}).aning.team.hospitals[0])
+    showVisitAtClinic(match,lang,[fresh])
+    const [same,other]=match.aning.team.hospitals
+    assert.match(same.feeLabel!,/西院国际门诊.*乳腺外科|West Campus international clinic.*Breast surgery/)
+    assert.match(same.fee,/630–820/)
+    assert.equal(other.fee,'Q')
+    for(const fields of [{city:'Shanghai'},{name:'Other'},{level:'Thoracic surgery'},{profile:'东院'},{highlight:'East Campus'}]){
+      const altered=withSite(fields)
+      showVisitAtClinic(altered,lang,[fresh])
+      assert.equal(altered.aning.team.hospitals[0].fee,'Q')
+    }
+    for(const rows of [[],[fresh,fresh],[{...fresh,checkedAt:new Date(Date.now()-7*3600000).toISOString()}],
+        [{...fresh,visitRates:fresh.visitRates.map(v=>({...v,cny:v.cny+1}))}]]){
+      const sample=withSite()
+      showVisitAtClinic(sample,lang,rows)
+      assert.equal(sample.aning.team.hospitals[0].fee,'Q')
+    }
+    for(const mutate of [
+      (e:typeof r)=>e.aning.team.hospitals.push(structuredClone(e.aning.team.hospitals[0])),
+      (e:typeof r)=>e.aning.budget.medical.push(structuredClone(e.aning.budget.medical[0])),
+      (e:typeof r)=>e.aning.pricing!.visitExample!.west=false,
+      (e:typeof r)=>e.aning.budget.medical[0].cny=[630,630],
+    ]) {
+      const sample=withSite()
+      mutate(sample)
+      showVisitAtClinic(sample,lang,[fresh])
+      assert.equal(sample.aning.team.hospitals[0].fee,'Q')
+    }
   }
 })

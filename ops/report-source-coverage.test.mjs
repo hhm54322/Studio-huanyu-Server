@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { inspect, audit } from './report-source-coverage.mjs'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+const { SourceStore } = await import(pathToFileURL(resolve('dist/report/pricing/refresh.js')))
 const now = Date.parse('2026-12-21T12:00:00Z')
 function knee() {
   return {
@@ -28,16 +30,18 @@ const check = (state) => inspect('zjuKnee', state, now - 1000, now)
 test('valid but expiring package and Beijing midnight cutoff', () => {
   const s = knee()
   assert.equal(check(s).expiring, '2026-12-31')
-  s.lastGood.validThrough = '2026-12-21'
+  const start = Date.parse('2026-12-31T12:00:00Z')
+  s.lastGood.checkedAt = new Date(start).toISOString()
   for (const [time, expired] of [
     ['15:59:59', false],
     ['16:00:00', true],
   ]) {
     assert.equal(
-      Boolean(inspect('zjuKnee', s, now - 1000, Date.parse('2026-12-21T' + time + 'Z')).error),
+      Boolean(inspect('zjuKnee', s, start, Date.parse('2026-12-31T' + time + 'Z')).error),
       expired,
     )
   }
+  s.lastGood.checkedAt = new Date(now).toISOString()
   delete s.lastGood.validThrough
   assert.ok(check(s).error)
 })
@@ -74,7 +78,7 @@ test('approved agency mirror stays distinct from the original', () => {
     '替代政府资料',
   )
 })
-test('lost records are assigned to affected scopes, without mixing four and six implants', () => {
+test('lost records are assigned to affected scopes, without mixing four and six implants', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'check-source-'))
   try {
     const time = new Date(now).toISOString()
@@ -83,7 +87,15 @@ test('lost records are assigned to affected scopes, without mixing four and six 
       JSON.stringify({ startedAt: time, finishedAt: time, intervalMs: 18000000 }),
     )
     writeFileSync(join(dir, 'zjuKnee.json'), JSON.stringify(knee()))
-    const result = audit(dir, now)
+    const raw = await audit(dir, now)
+    assert.match(raw.checks.zjuKnee.error, /未发布/)
+    const store = new SourceStore(() => dir, () => now)
+    await store.refresh('zjuKnee', async () => knee().lastGood)
+    const result = await audit(dir, now)
+    for (const [key, name] of [['imsBreast','国际专科诊查费'], ['sgBreast','境外专科初诊比较'],
+      ['shReview','科室和就医入口'], ['nhsaProton','放疗参考与疗程']]) {
+      assert.ok(result.projects.find(p => p.name === name).errors.some(x => x.startsWith(key + ' ')))
+    }
     assert.deepEqual(result.unmapped, [])
     assert.equal(result.failed.length, Object.keys(result.checks).length - 1)
     assert.ok(

@@ -1,22 +1,21 @@
-import {courseSources, type CourseSource} from './courseSources.js'
+import { evidence } from './catalog.js'
+import {courseBulletinCopy, courseSources, type CourseSource} from './courseSources.js'
 import { screeningMenu, readScreeningMenu } from './screeningMenu.js'
 import { officeSheets, confirmEyeSheet } from './providerSheet.js'
 import { clinicalService, clinicalServices } from './serviceEvidence.js'
 import { verifyBeijingEye } from './officeVisit.js'
-import { consultationDepartments, consultationSheets, isConsultationDepartment, internationalVisits, isVisitListing, pairedVisits, visitEvidence } from './internationalVisits.js'
+import { changedVisitNotice, chinaDay, emptyVisitGrid, consultationDepartments, consultationSheets, isConsultationDepartment, internationalVisits, isVisitListing, pairedVisits, visitEvidence } from './internationalVisits.js'
 import {clinicalResources,clinicalResource,loadedArch,primary,imrt} from './clinicalResources.js'
 import {cohortMatches,cohorts,isCohort,readStudy} from './cohorts.js'
 import { technology } from './technology.js'
 import { departmental, dentalDirectory } from './departmentProfiles.js'
-import { publicDocument } from './publicDocument.js'
+import { publicDocument, PublicSourceError } from './publicDocument.js'
 import { accessMarket, type Guide } from './marketAccess.js'
 import { comparisonSource, comparisonSources, verifyComparisonSource, type ComparisonSource } from './comparisonVisit.js'
 import { isDentalGuide, type GuideKey } from './clinicGuideSources.js'
 import { internationalCourse, readInternationalCourse } from './internationalCart.js'
 import { publishedGuides } from './clinicPublication.js'
-import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
-import { dataDir, SourceStore } from './refresh.js'
+import { SourceStore } from './refresh.js'
 import { hip, knee, cart, spine, dental, visible, applies } from './projects.js'
 import type { Evidence } from './catalog.js'
 type Ref = NonNullable<Evidence['references']>[number]
@@ -634,7 +633,10 @@ export const retiredRefs: Monitor[] = ['cms', 'nhs', 'qdLatest']
 export const monitorIds = (Object.keys(monitors) as Monitor[]).filter(
   (id) => !retiredRefs.includes(id),
 )
-const store = new SourceStore<Ref>(undefined, undefined, row => row.courseOffer?.published)
+const store = new SourceStore<Ref>(undefined, undefined, row => row.courseOffer?.published,
+  (id, row) => row.id === id && monitorIds.includes(id as Monitor) &&
+    evidence.shape.references.unwrap().element.safeParse(row).success &&
+    approvedReference(id as Monitor, row.url) && !!row.summary && !!row.summaryEn)
 // Compare the billed facts for both first visits and saved reports. In
 // particular, a standard-clinic fee can change without a change to the
 // international fee in visitRates. The collection timestamp is not a change.
@@ -704,6 +706,7 @@ async function latest(): Promise<Ref | null> {
 // Independent references have independent scope and links. Never reuse the primary
 // text when the secondary paper covers fewer fields.
 const secondary = {
+  nhsaProton: courseBulletinCopy,
   nhsa: {
     url: 'https://www.jxxf.gov.cn/xfxxxgk/c100797/202605/f89e6f799bae45868a77965adc21dccb.shtml',
     verify: ['来源：国家医保局', '政府指导价', '质子全疗程约17万、重离子20万以内'],
@@ -779,7 +782,7 @@ export function currentBenchmark(id: Monitor, page: string, checkedAt: string) {
   }
   return (s: string) => s
 }
-export async function readReference(id: Monitor, get = publicDocument): Promise<Ref | null> {
+export async function readReference(id: Monitor, get = publicDocument, previous?: Ref): Promise<Ref | null> {
   if(comparisonSource(id)){
     const {url,zh,en}=comparisonSources[id]
     const {doc,checkedAt,digest}=await get(url)
@@ -792,9 +795,14 @@ export async function readReference(id: Monitor, get = publicDocument): Promise<
   const meta = monitors[id]
   let downloaded
   try {
-    downloaded = await get(meta.url)
+    // A verified republication is only eligible during collection.
+    // A changed or withdrawn bulletin must never be overridden by a copy.
+    downloaded = id==='nhsaProton'
+      ? await get(meta.url, undefined, 'utf8', undefined, 0, 4500)
+      : await get(meta.url)
   } catch (error) {
-    if (id !== 'nhsa' && id !== 'dentalSupply') throw error
+    if (id !== 'nhsa' && id !== 'dentalSupply' && id !== 'nhsaProton') throw error
+    if(id==='nhsaProton' && error instanceof PublicSourceError && !/^http_(?:5\d\d|408|429)$/.test(error.reason))return null
     const alt = secondary[id]
     console.warn('Report primary unreachable, validating alternate source', id)
     const response = await get(alt.url)
@@ -813,9 +821,18 @@ export async function readReference(id: Monitor, get = publicDocument): Promise<
   if (isVisitListing(id)) {
     const rates = visitEvidence(id, doc, checkedAt)
     if (!rates) return null
-    const sheets = rates.length ? [] : await consultationSheets(id, downloaded, get)
+    let placeholder = !rates.length && previous?.id === id && previous.url === meta.url &&
+      !!previous.visitRates?.some(r => r.date >= chinaDay(Date.parse(checkedAt))) &&
+      emptyVisitGrid(doc, checkedAt)
+    const sheets = rates.length ? [] : await consultationSheets(id, downloaded, async url => {
+      const linked = await get(url)
+      if (placeholder && (changedVisitNotice(linked.doc) ||
+          /<td>\s*\d+\s*<\/td>/i.test(linked.doc))) placeholder = false
+      return linked
+    })
     const pairs=rates.length ? pairedVisits(id,doc,checkedAt) : []
     for (const sheet of sheets) rates.push(...sheet.rates)
+    if (!rates.length && placeholder) throw new PublicSourceError('empty_schedule')
     return { id, url: meta.url, checkedAt, digest, visitRates: rates,
       ...(pairs.length ? {visitPairs:pairs} : {}),
       ...(sheets.length ? { visitSheets: sheets.map(s => s.proof) } : {}),
@@ -869,10 +886,17 @@ export async function readReference(id: Monitor, get = publicDocument): Promise<
     if (Object.keys(words).length !== words.length) return null
     text = words.join(' ')
   }
-  const page = (Object.hasOwn(dentalDirectory, id) ? text.split('相关推荐')[0] : text).replace(
-    /\s/g,
-    '',
-  )
+  // A page title is marketing copy. Check the clinician identified in the
+  // actual profile and only their own location and specialty, never related cards.
+  if (Object.hasOwn(dentalDirectory, id)) {
+    const { name } = dentalDirectory[id as keyof typeof dentalDirectory]
+    const body = doc.replace(/<(script|style|title)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    const heading = /<h1\b[^>]*>([\s\S]*?)<\/h1>\s*<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(body)
+    if (!heading || !visible(heading[1]).startsWith(name + '医生') || visible(heading[2]) !== name)
+      return null
+    text = visible(body.slice(heading.index + heading[0].length)).split('相关推荐')[0]
+  }
+  const page = text.replace(/\s/g, '')
   if (!meta.verify.every((v) => page.includes(v))) return null
   if (id === 'shRelmaIntl' && /(?:no(?:t|longer)(?:valid|available|applicable)|(?:offer|price|notice)(?:hasbeen|is)?(?:withdrawn|revoked|superseded|cancelled|canceled|expired)|(?:revised|corrected|updated)price)/i.test(page)) return null
   if (isScheduleExample(id)) {
@@ -935,7 +959,7 @@ export function approvedReference(id: Monitor, url: string) {
   if (id === 'usCourse') return url === 'https://doi.org/10.1093/jncics/pkae059'
   return (
     url === monitors[id].url ||
-    ((id === 'nhsa' || id === 'dentalSupply') && url === secondary[id].url)
+    ((id === 'nhsa' || id === 'dentalSupply' || id === 'nhsaProton') && url === secondary[id].url)
   )
 }
 export const isScheduleExample = (id: string) =>
@@ -954,46 +978,48 @@ export function timeScope(id:string,disease:string,standard:string){
 export function matchesReference(id: string, plan: string) {
   return Object.hasOwn(monitors, id) && monitors[id as Monitor].match(plan)
 }
-type Directory = keyof typeof internationalVisits
-const recentlyRequested = new Map<Directory, number>()
-// A directory response includes dated slots. Warm only a small set of
-// recently used, public catalogue IDs, with a fresh extraction every time.
-// File timestamps are used only to schedule work after a process restart.
-// Never import a prior fee or a patient query from disk.
-export async function warmVisitDirectories(startup: boolean) {
-  if (process.env.REPORT_PRICE_LOOKUP === 'false') return
-  if (startup) {
-    await Promise.all(Object.keys(internationalVisits).filter(isVisitListing).map(async id => {
-      const stamp = await stat(join(dataDir(), id + '.json')).catch(() => undefined)
-      if (stamp && !recentlyRequested.has(id)) recentlyRequested.set(id, stamp.mtimeMs)
+function referenceResults(ids: Monitor[], rows: (Ref | null)[]) {
+  return {
+    references: rows.filter((r) => r !== null),
+    flags: ids.filter((_, i) => !rows[i]).map((id) => 'missing_reference:' + id),
+  }
+}
+
+// Cover the catalogue regardless of the last patients' diagnoses. Limit
+// concurrent directory requests, especially for multi-page fee sheets.
+export async function refreshReferences(requested: readonly string[] = monitorIds) {
+  if (process.env.REPORT_PRICE_LOOKUP === 'false') return { references: [], flags: [] }
+  const ids = monitorIds.filter((id) => requested.includes(id))
+  const rows: (Ref | null)[] = ids.map(() => null)
+  const directory = (id: Monitor) => isVisitListing(id) || isConsultationDepartment(id)
+  const collect = async (entries: Monitor[], limit: number) => {
+    const queue = entries.slice()
+    await Promise.all(Array.from({ length: Math.min(limit, queue.length) }, async () => {
+      for (let item = queue.shift(); item; item = queue.shift()) {
+        const id = item
+        const previous = isVisitListing(id) ? await store.get(id) : undefined
+        rows[ids.indexOf(id)] = await store.refresh(id,
+          () => readReference(id, publicDocument, previous ?? undefined), referenceVersion)
+      }
     }))
   }
-  const now = Date.now()
-  const queue = [...recentlyRequested].filter(([, t]) => now >= t && now - t <= 86400000)
-    .sort((a,b) => b[1] - a[1]).slice(0, 12).map(([id]) => id)
-  const run = async () => {
-    for (let id = queue.shift(); id; id = queue.shift()) {
-      const key = id
-      await store.get(key, () => readReference(key), true, referenceVersion)
-    }
-  }
-  await Promise.all([run(),run()])
+  await Promise.all([
+    collect(ids.filter(directory), 3),
+    collect(ids.filter((id) => !directory(id)), 12),
+  ])
+  return referenceResults(ids, rows)
 }
 
 export async function lookupReferences(
   plan: string,
-  force = false,
   regions: string[] = [],
   intent = plan,
   standard = plan,
-  scoringSnapshot = false,
   visitCategory = intent,
 ) {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return { references: [], flags: [] }
   const ids = monitorIds.filter((id) => {
-    // Search directories are fetched on demand, never fan out during a full refresh.
     if (isVisitListing(id) || isConsultationDepartment(id)) return matchesReference(id, intent)
-    if (force) return true
     // The itinerary depends on the visit, never on incidental treatment keywords.
     if (isScheduleExample(id)) return matchesReference(id, visitCategory)
     const service=clinicalService(id)
@@ -1021,7 +1047,6 @@ export async function lookupReferences(
   })
   // General practice is only a candidate when no more specific service was identified.
   if (
-    !force &&
     ids.includes('btGeneral') &&
     (ids.some((k) => k !== 'btGeneral' && (isProfile(k) || isConsultationDepartment(k) || isVisitListing(k) || Object.hasOwn(dentalDirectory, k))) ||
       joint(intent) ||
@@ -1030,24 +1055,7 @@ export async function lookupReferences(
       cart.test(intent))
   )
     ids.splice(ids.indexOf('btGeneral'), 1)
-  for(const id of ids) if(isVisitListing(id))recentlyRequested.set(id,Date.now())
-  const rows = await Promise.all(
-    ids.map((id) =>
-      store.get(
-        id,
-        () => readReference(id),
-        force,
-        referenceVersion,
-        // A cold, verified source can exceed the preview budget. Rejoin
-        // its current request for the final score without forcing a refetch.
-        scoringSnapshot && (isProfile(id) || isConsultationDepartment(id) || isVisitListing(id) || isScheduleExample(id) || clinicalResource(id) || clinicalService(id) || 'timing' in monitors[id]) ? 39000 : 9000,
-      ),
-    ),
-  )
-  return {
-    references: rows.filter((r) => r !== null),
-    flags: ids.filter((_, i) => !rows[i]).map((id) => 'missing_reference:' + id),
-  }
+  return referenceResults(ids, await Promise.all(ids.map((id) => store.get(id))))
 }
 
 export function resourceFacts(id:string, disease:string,standard:string):readonly string[]{
@@ -1100,26 +1108,16 @@ export async function archivedVisitReferences(
       const service = clinicalService(id)
       if (service ? service.indication(intent) && service.procedure(standard)
         : (isConsultationDepartment(id) || isVisitListing(id) || isProfile(id) || isScheduleExample(id))
-          && id !== 'btGeneral' && matchesReference(id,intent)) ids.add(id)
+          && id !== 'btGeneral' && matchesReference(id,intent)) {
+        ids.add(id)
+      }
     }
   }
   const migration=score?.migrate ?
-    lookupReferences(score.intent+' '+score.standard,false,[],score.intent,score.standard,true,score.disease)
+    lookupReferences(score.intent+' '+score.standard,[],score.intent,score.standard,score.disease)
     : undefined
-  const requested = [...ids]
-  if(consultation && isVisitListing(consultation))recentlyRequested.set(consultation,Date.now())
-  const initial = await Promise.all(requested.map(id =>
-    store.get(id, () => readReference(id), false,
-      referenceVersion,
-      // An explicitly requested fee can require the clinic's dated sheet.
-      // Bound that work separately from optional comparison and planning data.
-      // Cold appointment pages may be slower than the nine-second
-      // optional preview. Join the same in-flight request for one full read.
-      id === consultation ? 21000 : id === 'shSinoCourse' || comparisonSource(id) ? 9000 : 1800),
-  ))
-  const matched=(await migration)?.references ?? []
-  // A short guide lookup can finish while the same request is waiting for
-  // its fee sheet. Re-read validated entries together without waiting again.
-  const available=initial.map((row,i)=>row ?? store.current(requested[i])).filter((r): r is Ref => !!r)
+  const rows = await Promise.all([...ids].map((id) => store.get(id)))
+  const matched = (await migration)?.references ?? []
+  const available = rows.filter((row) => row !== null)
   return [...available,...matched.filter(r=>!ids.has(r.id as Monitor)),...publishedGuides([...clinicAccess,...comparisons.filter(accessMarket)])]
 }

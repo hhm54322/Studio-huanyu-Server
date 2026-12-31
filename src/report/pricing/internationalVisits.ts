@@ -327,6 +327,28 @@ export function visitEvidence(id: Listing, doc: string, checkedAt: string) {
   return rates
 }
 
+// The hospital can return a one-day placeholder for the entire directory
+// (no clinic names and no prices). Treat that as an interrupted publication
+// only when the whole grid matches. A changed or withdrawn clinic is different.
+export function changedVisitNotice(doc: string) {
+  return /停诊|撤销|取消|暂停|下架|调价|变更|调整|停止|作废/.test(clean(doc))
+}
+
+export function emptyVisitGrid(doc: string, checkedAt: string) {
+  const time = Date.parse(checkedAt)
+  if (!Number.isFinite(time) || changedVisitNotice(doc)) return false
+  const clinics = [...doc.matchAll(/<td\s+class="ith1">([\s\S]*?)<\/td>/gi)]
+  const tables = [...doc.matchAll(/<table class="table2">([\s\S]*?)<\/table>/gi)]
+  if (!clinics.length || !tables.length || clinics.some(m => clean(m[1])) ||
+      tables.length !== (doc.match(/门诊诊查费/g) ?? []).length) return false
+  return tables.every(([, table]) => {
+    const day = table.match(/<th[^>]*>\s*(20\d\d)[-.](\d\d)[-.](\d\d)<br/i)
+    const cells = [...table.matchAll(/<td>([\s\S]*?)<\/td>/gi)].map(m => clean(m[1]))
+    return day?.slice(1).join('-') === chinaDay(time) && cells.length === 4 &&
+      cells[0] === '门诊诊查费' && cells.slice(1).every(c => !c)
+  })
+}
+
 // The directory sometimes publishes only the roster, with every fee cell
 // blank. Follow the hospital's own public schedule links in that state only.
 // Never follow a supplied URL, execute script, or use a cached price.

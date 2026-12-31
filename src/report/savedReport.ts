@@ -1,11 +1,13 @@
+import { discardHospitalQuotes } from './hospitalCosts.js'
+import { definiteLargest } from './patientCostText.js'
 import { applyVisitExample } from './pricing/visitExample.js'
 import { addComparisonVisit } from './pricing/comparisonVisit.js'
 import { applyPatientContent } from './patientContent.js'
-import { restoreAssessment } from './archiveAssessment.js'
+import { restoreAssessment, restoreBilledAssessment } from './archiveAssessment.js'
 import { refreshPair } from './pricing/consultationPair.js'
 import { clearUnsupportedOffer } from './patientComparison.js'
 import { cleanReportCopy } from './reportCopy.js'
-import { patientLanguage } from './patientContext.js'
+import { patientLanguage, type PatientLanguage } from './patientContext.js'
 import { applyTriageAdvice } from './triageAdvice.js'
 import {reportExchange} from './pricing/exchange.js'
 import {reconcileRoutePrices} from './routeReview.js'
@@ -13,7 +15,8 @@ import {restoreDailyLiving, tripAllowance} from './pricing/living.js'
 import { alignVisitDescription } from './pricing/visitItems.js'
 import { alignConsultation } from './pricing/initialConsultation.js'
 import { restoreReadiness, type ArchiveIntake } from './archiveReadiness.js'
-import { removeUnquotedHospitalFees } from './pricing/check.js'
+import { restoreEmptyEstimate } from './archiveEstimates.js'
+import { archiveVisit, withoutGenericRequest } from './archiveStage.js'
 import { importArchiveItems } from './archiveInput.js'
 import { finishComparison } from './marketDecision.js'
 import { reconcileBillingNotes, syncBillingSummary } from './billingNotes.js'
@@ -24,7 +27,7 @@ import { describeItinerary } from './visitCalendar.js'
 export { needsVisitReferences } from './visitCalendar.js'
 import { total } from './aningBudget.js'
 import { contradictoryRoute, budgetScope, evaluationOnly } from './comparisonScope.js'
-import { excludesPricedItem, lowerArchOnly, excludesIntervention, interventionCharge, consultationOnly, visitCharge } from './serviceScope.js'
+import { excludesPricedItem, lowerArchOnly, excludesIntervention, interventionCharge, consultationOnly, treatmentLabel, visitCharge } from './serviceScope.js'
 import { reportTerms } from './reportTerms.js'
 import { archiveTerm } from './archiveTerms.js'
 
@@ -49,7 +52,7 @@ const separateScenarios: Record<string,string> = {
   ms:'Anggaran setiap pilihan berasingan. Jangan jumlahkannya. Untuk penilaian sahaja, rujuk caj penilaian sahaja. Doktor akan mengesahkan sama ada rawatan sesuai.',
 }
 
-function reconcileCharges(report: GeneratedReport, excluded: string, locale: string, need: string, extra: Sources) {
+function reconcileCharges(report: GeneratedReport, excluded: string, locale: PatientLanguage, need: string, extra: Sources) {
   const a = report.aning
   const {budget: b, world: w} = a
   const original = b.standard
@@ -84,7 +87,7 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: str
     const stale = /合计|总计|总预算|医疗及生活|医疗与生活|total cost/i
     b.reminders = b.reminders.filter(t => !stale.test(t))
     b.patientReminders = [excluded, ...(b.patientReminders ?? []).filter(t => !stale.test(t) && t !== excluded)].slice(0, 3)
-    const main = kept.filter(row=>row.cny).sort((l,r)=>r.cny![1]-l.cny![1])[0]
+    const main = definiteLargest(kept)
     b.costAdvice = !main ? excluded :
       visitOnly && locale==='zh' ? '先把已有报告发给我们，我们可以帮你向专科确认还缺哪些资料。需要新做的检查另收费。' :
       visitOnly && locale==='en' ? 'We can ask the specialist which records to send in advance. Any new tests would cost extra.' :
@@ -95,12 +98,6 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: str
         ? 'A major cost is '+main.item+'. Share your reports with us so we can ask which results the specialist can use for this visit.'
         : 'A major cost is '+main.item+'. We can check which services this covers and what might cost extra before you book.'
       : excluded
-  }
-  // A misleading assessment suffix on an itemised treatment is distinct
-  // from an assessment without a billed intervention.
-  if (/评估$/.test(b.standard) && b.medical.some(r => r.cny &&
-      /植体植入|固定修复体|IMRT全?疗程|调强放疗全疗程/.test(r.item))) {
-    b.standard = b.standard.slice(0, -2)
   }
   if (b.medical.some(r => r.cny && /基台与固定修复/.test(r.item))) {
     b.standardNote = b.standardNote.replace(/仅评估不含治疗，(?=治疗情景含)/, '')
@@ -113,11 +110,16 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: str
     b.patientReminders = b.patientReminders?.filter(t => !wrong.test(t))
     b.uncertainty = b.uncertainty.replace(/\/?上颌窦相关处理/g, '')
   }
-  removeUnquotedHospitalFees(a.team, locale)
+  discardHospitalQuotes(a.team)
   // The table owns optional units. Retire saved copies and sums derived
   // from the former assumption that every optional row was additive.
   b.reminders=b.reminders.filter(t=>!/^(?:按条件另计|Conditional extra|Tambahan bersyarat|Adicional condicional)\s*·/i.test(t))
+  // Reject a procedure label on an assessment before matching any rates.
+  const restored=restoreBilledAssessment(a,locale)
   const revised = reconcileScenarios(b, locale, a.pricing, need)
+  // Use the bill after evidence matching. An itemised complete course may
+  // already have a more specific title than a generic procedure label.
+  b.standard=treatmentLabel(b)??b.standard
   const standalone = alignConsultation(report, locale as keyof typeof copy, need, extra)
   if (revised || standalone) {
     // Archived reminders may contain precomputed sums using the old base.
@@ -137,11 +139,12 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: str
   const suffix = assessmentLabels[locale]
   const assessmentTitle = (s: string) => !s || /评估|复核|assessment|avaliação|penilaian|evaluasi/i.test(s) ? s : s + ' · ' + suffix
   const oldAlternative = b.alternative
-  if (limited) {
-    b.standard = assessmentTitle(b.standard)
-    if (b.alternativeNote && budgetScope({standard:b.alternative, standardNote:b.alternativeNote, medical:[]}) === 'consultation')
-      b.alternative = assessmentTitle(b.alternative)
-  }
+  if (limited) b.standard = assessmentTitle(b.standard)
+  // Restoring the first label must not suppress a different, independently
+  // priced assessment of the second option.
+  if ((limited || (restored && b.alternativeCny)) && b.alternativeNote &&
+      budgetScope({standard:b.alternative, standardNote:b.alternativeNote, medical:[]}) === 'consultation')
+    b.alternative = assessmentTitle(b.alternative)
   if (planningOnly || limited || (conflict && review)) {
     b.planComparison = b.standardNote
   } else if (scope === 'treatment' && b.planComparison &&
@@ -150,7 +153,7 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: str
   }
   // A changed domestic scope cannot validate old international treatment
   // prices, even when the same short label appears in another country.
-  const rescope = (conflict && review) || planningOnly || limited
+  const rescope = restored || (conflict && review) || planningOnly || limited
   if (rescope) {
     w.interpretation = []
     w.waitSummary = ''
@@ -186,7 +189,10 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: str
       clearUnsupportedOffer(r)
       continue
     }
-    if (same && (review || planningOnly)) {
+    if (restored && same && !(i && b.alternativeCny)) {
+      clearUnsupportedOffer(r)
+      r.tech=i ? b.alternativeDescription || b.alternativeNote : b.standardDescription || b.standardNote
+    } else if (same && (review || planningOnly)) {
       const note = i ? b.alternativeNote : b.standardNote
       // Use the actual scope instead of imported text about surgery.
       if (note && (rescope || /手术|切除|微创|显微镜|机器人|术后|开胸|lobectomy|surgical|resection|postoperative/i.test(r.tech)))
@@ -204,10 +210,10 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: str
 
 // Only the detached public copy is updated.
 export function normalizeSavedReport(report: GeneratedReport, locale: string, extra: Sources, input?: ArchiveIntake, tariffs: Evidence['records'] = [], volumes?: Evidence['volumes']) {
+  importArchiveItems(report,locale,input)
   if (patientLanguage(locale) && applyTriageAdvice(report,locale,input) &&
       report.aning.budget.scoreBasis?.version===4 && report.aning.budget.scoreBasis.status==='mismatch')
     return cleanReportCopy(report,locale)
-  importArchiveItems(report)
   const a = report.aning
   if (!a?.budget?.standard || !Array.isArray(a.budget.medical) || !a.world?.routes?.length ||
       !Array.isArray(a.team?.hospitals) || !a.team.timeline) return
@@ -228,9 +234,10 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
     e.records = [...e.records.filter(r=>!tariffs.some(x=>x.id===r.id)), ...tariffs]
   }
   const request = [input?.chiefComplaint || report.need, input?.careNeedOther].filter(Boolean).join(' ')
+  restoreEmptyEstimate(a,locale,request)
   restoreAssessment(report,locale,extra,input)
   const visit=applyVisitExample(report, locale, extra, input)
-  reconcileCharges(report, excluded, locale, request, extra)
+  reconcileCharges(report, excluded, locale, a.pricing?.flags.includes(archiveVisit) ? withoutGenericRequest(request) : request, extra)
   refreshPair(a,extra,locale)
   reconcileRoutePrices(a,reportExchange(a.pricing?.exchange))
   if(a.pricing?.consultationPair){
@@ -256,7 +263,7 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
   }
   // Clean archived wording before deriving a second cell from that wording.
   Object.assign(report, cleanReportCopy(report, locale))
-  applyPatientContent(report, locale, volumes,request,input)
+  applyPatientContent(report, locale, volumes,request,input,extra)
   const home=report.aning.world.routes[0]
   if(home){
     delete home.visitQuote

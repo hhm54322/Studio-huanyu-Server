@@ -8,10 +8,33 @@ const { approvedUrl } = await mod('directory')
 const { complete, plausible, valid } = await mod('retrieve')
 const { monitorIds, approvedReference } = await mod('references')
 const { centreIds, volumes } = await mod('centres')
-const { refreshInterval } = await mod('refresh')
+const { refreshInterval, SourceStore } = await mod('refresh')
+const { comparisonSources } = await mod('comparisonVisit')
+const { officeSheets } = await mod('providerSheet')
+const { courseSources, courseBulletinCopy } = await mod('courseSources')
+const { consultationDepartments, internationalVisits } = await mod('internationalVisits')
+const { clinicalResources } = await mod('clinicalResources')
+const { clinicalServices } = await mod('serviceEvidence')
+const { technology } = await mod('technology')
+const { cohorts } = await mod('cohorts')
 const ids = [...sourceIds, ...monitorIds, ...centreIds]
 const rt = 'bj cd yy ah fj qst osaka shParticle nhsa protonTime sgProton sdProton'
+// Follow the actual catalogues. A new source outside these groups must still
+// show up in unmapped until its purpose is established.
+const group = (catalogue) => Object.keys(catalogue).join(' ')
 const scopes = [
+  ['国际专科诊查费', group(internationalVisits), '按院区、科室和出诊日期核对，一次诊查不含补充检查'],
+  ['境外专科初诊比较', group(comparisonSources), '只比较同类自费服务，区分复诊与第二诊疗意见'],
+  ['科室和就医入口', group(consultationDepartments), '专科分诊资料不代表国际门诊收费或号源'],
+  ['门诊项目与眼科检查', group(officeSheets), '分别核对普通门诊、检查与国际医疗服务'],
+  ['放疗参考与疗程', group(courseSources) + ' npcExternalTime', '区分指导上限、治疗分次和在院总费用'],
+  ['国际患者细胞治疗', 'shSinoCourse', '按机构、适应证、收费范围及发布日期核对'],
+  ['出行与停留', 'oncologyArrival consultationArrival consultationStay', '行程示例不代表实际预约或住院安排'],
+  ['全牙弓修复安排', 'archTime implantLoadingTime', '治疗阶段和负重时间不能推导套餐价格'],
+  ['临床研究资料', group(clinicalResources), '只支持研究所含病种与治疗阶段'],
+  ['医院诊疗项目', group(clinicalServices), '开展某项技术不代表可直接接诊或提供整项报价'],
+  ['技术与机构资料', group(technology), '按机构和具体技术区分适用范围'],
+  ['研究队列', group(cohorts), '按研究人群和观察期理解结果，不推算个人效果'],
   [
     '深圳牙科医生与牙周、影像',
     'hyChe dzLuohu dzFumin dzOrtho hyWan hyJiang hyHuang hyLi hyZheng linshu',
@@ -106,7 +129,7 @@ export function inspect(id, state, start, now) {
     return { error: '缺记录或来源标识不符' }
   if (!['ok', 'changed', 'recovered'].includes(state.status)) return { error: '最近抓取失败' }
   const checked = Date.parse(row.checkedAt)
-  if (!(checked >= start && checked <= now && now - checked <= refreshInterval + 3600000))
+  if (!(checked >= start && checked <= now && now - checked < refreshInterval + 3600000))
     return { error: '未在本轮更新或已超时' }
   const result = { url: row.url, checkedAt: row.checkedAt, status: state.status }
   if (sourceIds.includes(id)) {
@@ -135,13 +158,15 @@ export function inspect(id, state, start, now) {
   } else if (monitorIds.includes(id)) {
     if (!approvedReference(id, row.url) || !row.summary || !row.summaryEn)
       return { error: '参考来源或摘要不符' }
-    if (['www.dt.gov.cn', 'www.jxxf.gov.cn'].includes(new URL(row.url).hostname))
+    if (row.url === courseBulletinCopy.url ||
+        ['www.dt.gov.cn', 'www.jxxf.gov.cn'].includes(new URL(row.url).hostname))
       result.alternate = '替代政府资料'
   } else if (!centreIds.includes(id) || row.url !== volumes[id].url || !(row.count > 0))
     return { error: '机构统计异常' }
   return result
 }
-export function audit(dir, now = Date.now()) {
+export async function audit(dir, now = Date.now()) {
+  const store = new SourceStore(() => dir, () => now)
   const read = (id) => JSON.parse(readFileSync(resolve(dir, id + '.json'), 'utf8'))
   const cycle = read('scheduler')
   const start = Date.parse(cycle.startedAt),
@@ -151,7 +176,10 @@ export function audit(dir, now = Date.now()) {
   const checks = {}
   for (const id of ids) {
     try {
-      checks[id] = inspect(id, read(id), start, now)
+      const state = read(id)
+      checks[id] = inspect(id, state, start, now)
+      if (!checks[id].error && JSON.stringify(await store.get(id)) !== JSON.stringify(state.lastGood))
+        checks[id] = { error: '记录未发布或核对期间发生变化' }
     } catch {
       checks[id] = { error: '无法读取或解析记录' }
     }
@@ -181,7 +209,7 @@ export function audit(dir, now = Date.now()) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [dir, asOf] = process.argv.slice(2)
   if (!dir) throw Error('需要公开来源审计目录')
-  const report = audit(dir, asOf ? Date.parse(asOf) : Date.now())
+  const report = await audit(dir, asOf ? Date.parse(asOf) : Date.now())
   console.log(JSON.stringify(report, null, 2))
   if (report.unmapped.length || report.failed.length) process.exitCode = 1
 }

@@ -61,27 +61,21 @@ export async function candidates(id: string, get = publicDocument) {
   }
   return { pmids, checkedAt: result.checkedAt, digest: result.digest }
 }
-export async function requestDiscovery(standard: string) {
+// This marker contains only a catalogue ID. Network work is scheduled independently.
+export async function queueDiscovery(standard: string) {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return
   const id = topicFor(standard)
   if (!id) return
   await mkdir(dir(), { recursive: true, mode: 0o700 })
   await writeFile(join(dir(), id + '.topic'), '1', { mode: 0o600 })
-  await store.get(
-    id,
-    () => candidates(id),
-    false,
-    (r) => r.pmids.join(','),
-  )
 }
 export async function refreshDiscovery() {
   const files: string[] = await readdir(dir()).catch(() => [])
   for (const id of topics.keys()) {
     if (files.includes(id + '.topic'))
-      await store.get(
+      await store.refresh(
         id,
         () => candidates(id),
-        true,
         (r) => r.pmids.join(','),
       )
   }

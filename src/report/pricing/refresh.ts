@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
@@ -9,6 +10,7 @@ type State<T> = {
   attemptedAt: string
   failures: number
   reason?: string
+  publication?: string
   lastGood?: T
   previous?: T
   lastFailureAt?: string
@@ -18,46 +20,64 @@ const hour = 3600000
 export const refreshInterval = 5 * hour
 export const dataDir = () =>
   process.env.REPORT_SOURCE_DIR || join(homedir(), '.huanyu', 'report-sources')
+// Keep the evidence and its publication decision in one atomic file. A raw
+// audit, an older schema or a file copied under a different ID is never a
+// report input. checkedAt belongs to the source read, not the last retry.
+const snapshot = (id: string, value: Checked) =>
+  createHash('sha256').update(JSON.stringify(['report-source-v1', id, value])).digest('hex')
+const validId = (id: string) => /^[a-zA-Z0-9_-]+$/.test(id)
+const interrupted = (reason?: string) =>
+  /^(ETIMEDOUT|ECONNRESET|ECONNREFUSED|truncated|ENOTFOUND|EAI_AGAIN|ABORT_ERR|timeout|empty_schedule|http_(408|429|502|503|504))$/.test(reason ?? '')
+
 export class SourceStore<T extends Checked> {
   private running = new Map<string, Promise<T | null>>()
-  private cache = new Map<string, { until: number; value: T | null }>()
   constructor(
     private dir: () => string = dataDir,
     private now = Date.now,
     // Only for issuers with a machine-checked ISO issue date or month.
     private published?: (row: T) => string | undefined,
+    private accepts: (id: string, row: T) => boolean = () => true,
+    private lifetime = refreshInterval + hour,
   ) {}
-  // Read a background result that finished after a preview timed out.
-  // Never start or extend a request, read a disk snapshot or serve an expired entry.
-  current(id: string): T | null {
-    const hit = this.cache.get(id)
-    return hit && hit.until > this.now() ? hit.value : null
+
+  private eligible(id: string, row: T) {
+    try {
+      const age = this.now() - Date.parse(row.checkedAt)
+      return age >= 0 && age < this.lifetime && /^[a-f0-9]{64}$/i.test(row.digest) &&
+        this.accepts(id, row)
+    } catch {
+      return false
+    }
   }
-  // Only current, validated responses go into reports. Disk snapshots are audit-only.
-  get(id: string, read: () => Promise<T | null>, force = false, compare?: (value: T) => string, budgetMs = 9000) {
-    const hit = this.cache.get(id)
-    if (!force && hit && hit.until > this.now()) return Promise.resolve(hit.value)
+  private publishedValue(id: string, state?: State<T>): T | null {
+    if (!state?.lastGood || !state.publication ||
+        !(state.status === 'failed' ? interrupted(state.reason) :
+          ['ok', 'changed', 'recovered'].includes(state.status))) return null
+    const row = state.lastGood
+    return this.eligible(id, row) && state.publication === snapshot(id, row) ? row : null
+  }
+
+  // The only operation exposed to report lookups. No network callback, no
+  // joining a refresh, and no reuse of a different process's in-memory state.
+  async get(id: string): Promise<T | null> {
+    if (!validId(id)) return null
+    try {
+      return this.publishedValue(id, JSON.parse(await readFile(join(this.dir(), id + '.json'), 'utf8')))
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
+        console.warn('Report source unreadable', id)
+      return null
+    }
+  }
+
+  // Only the scheduled collector and explicit maintenance commands publish.
+  refresh(id: string, read: () => Promise<T | null>, compare?: (value: T) => string) {
+    if (!validId(id)) throw Error('Invalid catalogue ID')
     const pending = this.running.get(id)
-    if (pending) return force ? pending : this.withinBudget(pending, budgetMs)
+    if (pending) return pending
     const task = this.fetch(id, read, compare).finally(() => this.running.delete(id))
     this.running.set(id, task)
-    return force ? task : this.withinBudget(task, budgetMs)
-  }
-  // A slow public server may finish in the background. Do not delay the medical
-  // report for both network retries. Only a verified result populates the cache.
-  private async withinBudget(task: Promise<T | null>, budgetMs: number) {
-    let timer: NodeJS.Timeout | undefined
-    try {
-      return await Promise.race([
-        task,
-        new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), budgetMs)
-          timer.unref()
-        }),
-      ])
-    } finally {
-      if (timer) clearTimeout(timer)
-    }
+    return task
   }
   private async fetch(id: string, read: () => Promise<T | null>, compare?: (value: T) => string) {
     const file = join(this.dir(), id + '.json')
@@ -71,11 +91,13 @@ export class SourceStore<T extends Checked> {
     let value: T | null = null
     let reason = 'structure'
     let changed = false
+    let sawRevision = false
     const signature = compare ?? ((v: T) => v.digest)
     for (let i = 0; i < 3; i++) {
       try {
         value = await read()
-        if (!value) {
+        if (!value || !this.eligible(id, value)) {
+          value = null
           reason = 'structure'
           break
         }
@@ -88,8 +110,9 @@ export class SourceStore<T extends Checked> {
         }
         const revised = prev?.lastGood && signature(prev.lastGood) !== signature(value)
         if ((compare && revised) || (period && (period !== lastPeriod || revised || prev?.status === 'failed'))) {
+          sawRevision = true
           const confirmation = await read()
-          if (!confirmation || signature(confirmation) !== signature(value) ||
+          if (!confirmation || !this.eligible(id, confirmation) || signature(confirmation) !== signature(value) ||
               this.published?.(confirmation) !== period) {
             reason = 'inconsistent_change'
             value = null
@@ -107,6 +130,7 @@ export class SourceStore<T extends Checked> {
             ? error.reason
             : [
                   'ECONNRESET',
+                  'ECONNREFUSED',
                   'ETIMEDOUT',
                   'ENOTFOUND',
                   'ABORT_ERR',
@@ -114,10 +138,8 @@ export class SourceStore<T extends Checked> {
                   'ERR_TLS_CERT_ALTNAME_INVALID',
                 ].includes(code)
               ? code
-              : code === '28'
-                ? 'timeout'
-                : 'transport_or_decode'
-        if (/^(http_4\d\d|challenge|size_limit|ERR_TLS_CERT_ALTNAME_INVALID)$/.test(reason)) break
+              : 'transport_or_decode'
+        if (/^(http_4\d\d|empty_schedule|challenge|size_limit|ERR_TLS_CERT_ALTNAME_INVALID)$/.test(reason)) break
         if (
           i === 1 &&
           ![
@@ -134,7 +156,11 @@ export class SourceStore<T extends Checked> {
         if (i < 2) await new Promise((resolve) => setTimeout(resolve, i === 0 ? 350 : 2000))
       }
     }
+    // A transient failure may not extend the previous validity window.
+    // Conflicts, withdrawals and failed confirmation immediately unpublish.
+    const published = value ?? (!sawRevision && interrupted(reason) ? this.publishedValue(id, prev) : null)
     const state: State<T> = {
+      publication: published ? snapshot(id, published) : undefined,
       attemptedAt: new Date(this.now()).toISOString(),
       status: !value
         ? 'failed'
@@ -150,7 +176,6 @@ export class SourceStore<T extends Checked> {
       lastFailureAt: value ? prev?.lastFailureAt : new Date(this.now()).toISOString(),
       lastChangeAt: changed ? new Date(this.now()).toISOString() : prev?.lastChangeAt,
     }
-    this.cache.set(id, { until: this.now() + (value ? 6 * hour : 60000), value })
     if (state.status !== 'ok')
       console.warn('Report source', id, state.status, reason && !value ? reason : '')
     try {
@@ -159,7 +184,8 @@ export class SourceStore<T extends Checked> {
       await writeFile(tmp, JSON.stringify(state, null, 2), { mode: 0o600 })
       await rename(tmp, file)
     } catch {
-      console.error('Cannot persist source audit', id)
+      console.error('Cannot persist report source', id)
+      return null
     }
     return value
   }
@@ -184,6 +210,50 @@ export function intervalVerified(run: {
     elapsed >= refreshInterval - 1000 &&
     elapsed <= refreshInterval + 60000
   )
+}
+
+async function needsRecovery(id: string) {
+  if (!validId(id)) return false
+  try {
+    const state = JSON.parse(await readFile(join(dataDir(), id + '.json'), 'utf8'))
+    return state?.status === 'failed' && interrupted(state.reason)
+  } catch {
+    return false
+  }
+}
+
+// Recheck only interrupted publishers between full collections. Re-read their
+// audit before each attempt so a recovery, withdrawal or conflict ends retries.
+export function scheduleRecovery(
+  ids: string[],
+  collect: (pending: string[]) => Promise<void>,
+  pending = needsRecovery,
+) {
+  let stopped = false
+  let timer: NodeJS.Timeout | undefined
+  const delays = [5, 30, 75, 120]
+  function next(remaining: string[]) {
+    const minutes = delays.shift()
+    if (stopped || !minutes || !remaining.length) return
+    timer = setTimeout(async () => {
+      if (stopped) return
+      let retry = remaining
+      try {
+        const flags = await Promise.all(remaining.map(pending))
+        retry = remaining.filter((_, i) => flags[i])
+        if (!stopped && retry.length) await collect(retry)
+      } catch {
+        console.warn('Report source retry failed')
+      }
+      next(retry)
+    }, minutes * 60000)
+    timer.unref()
+  }
+  next([...new Set(ids)])
+  return () => {
+    stopped = true
+    if (timer) clearTimeout(timer)
+  }
 }
 
 export function schedule(job: () => Promise<void>, interval = refreshInterval) {

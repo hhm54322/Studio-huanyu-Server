@@ -1,3 +1,4 @@
+import { definiteLargest, expenseRanking } from '../patientCostText.js'
 import { onlyIfNeeded } from './conditionalServices.js'
 import { recordsVisit } from '../visitGuidance.js'
 import type { Episode, Language } from './episode.js'
@@ -95,7 +96,6 @@ export function alignVisitDescription(b:Episode,lang:Language){
     b.standardDescription=description
 }
 
-const ranked = /主要(?:支出|费用|开销)|金额最大|最大(?:开销|支出|费用)|大头|较主要|占比最高|biggest|largest|main (?:expense|cost)|maior (?:despesa|custo)|terbesar|paling besar/i
 const fees = /估价|多少钱|费用|报价|预算|estimat|cost|fees?|orçamento|preço|valor|kos|bayaran|biaya/i
 export function alignOptionalCopy(b:Episode,options:Episode['medical'],lang:Language){
   const remaining = b.medical.map(r=>r.item).join(' ')
@@ -126,15 +126,14 @@ export function alignOptionalCopy(b:Episode,options:Episode['medical'],lang:Lang
   }
   // Archived captions and FAQs may still call a now-conditional line the
   // main expense. Only revise claims that refer to the moved charge.
-  const top=b.medical.filter(r=>r.cny).sort((x,y)=>y.cny![0]+y.cny![1]-x.cny![0]-x.cny![1])[0]
+  const top=definiteLargest(b.medical)
   const moved=(s:string)=>options.some(r=>s.toLowerCase().includes(r.item.toLowerCase()))
-  if(top && (moved(b.costAdvice||'') && ranked.test(b.costAdvice) ||
+  if(b.medical.length && (moved(b.costAdvice||'') && expenseRanking.test(b.costAdvice) ||
         b.guide?.captions?.[0] && moved(b.guide.captions[0]))) {
-    const name=top.chartLabel || top.item
-    const unique=top.cny && !b.medical.some(r=>r!==top && r.cny && r.cny[0]+r.cny[1]>=top.cny![0]+top.cny![1])
-    const title=b.medical.length>1 && unique ? ({
+    const name=top?.chartLabel || top?.item
+    const title=b.medical.length>1 && name ? ({
       zh:'主要支出为',en:'Main cost · ',id:'Biaya utama · ',ms:'Kos utama · ',pt:'Principal custo · ',
-    })[lang]+name : b.medical.length===1?name:b.medical.map(r=>r.chartLabel||r.item).join(lang==='zh'?'、':', ')
+    })[lang]+name : name || b.standard
     if(b.guide?.captions)b.guide.captions[0]=title
     const scope=b.medical.map(r=>r.item).join(lang==='zh'?'、':', ')
     const detail={
@@ -147,7 +146,7 @@ export function alignOptionalCopy(b:Episode,options:Episode['medical'],lang:Lang
     b.costAdvice=detail
     if(lang==='zh' && b.next && moved(b.next))b.next=b.next.replace(/这一笔主要费用/g,'的收费条件')
     for(const qa of b.guide?.faq??[]){
-      if(fees.test(qa[0]) && moved(qa[1]) && (ranked.test(qa[1]) || deferredFollowup))
+      if(fees.test(qa[0]) && moved(qa[1]) && (expenseRanking.test(qa[1]) || deferredFollowup))
         qa[1]=b.standardNote||detail
     }
   }

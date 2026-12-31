@@ -257,14 +257,14 @@ export function explainPair(a:GeneratedReport['aning'],lang:PatientLanguage){
     'Satu konsultasi spesialis','Satu rundingan pakar')
   const qa=b.guide?.faq?.[1]
   if(qa){
-    qa[0]=tx('两种门诊的费用要一起算吗？','Do I pay for both clinic options?',
-      'Preciso pagar pelas duas modalidades de consulta?', 'Apakah saya perlu membayar kedua jenis konsultasi?',
-      'Adakah saya perlu membayar untuk kedua-dua jenis lawatan?')
-    qa[1]=tx('不用。清单按一次专科门诊计费。改约国际门诊就用国际门诊的价格。加做检查、切片复核或治疗需另付费。',
-      'No. The budget covers one specialist visit. If you book the international clinic, use that fee instead. Additional tests, slide review and treatment cost extra.',
-      'Não. O orçamento considera uma consulta com o especialista. Se escolher o ambulatório internacional, use o valor dessa opção. Exames, revisão de lâminas e tratamento são cobrados à parte.',
-      'Tidak. Anggaran mencakup satu konsultasi dokter spesialis. Jika memilih klinik internasional, gunakan tarifnya sebagai pengganti. Tes, peninjauan preparat dan pengobatan dikenakan biaya terpisah.',
-      'Tidak. Anggaran meliputi satu rundingan pakar. Jika memilih klinik antarabangsa, gunakan caj itu sebagai ganti. Ujian, semakan slaid dan rawatan dikenakan caj berasingan.')
+    qa[0]=tx('专科门诊和国际门诊的诊查费分别包括什么？','What does the visit fee cover at each clinic?',
+      'O que está incluído na consulta em cada ambulatório?', 'Apa saja yang termasuk dalam biaya konsultasi di masing-masing klinik?',
+      'Apakah yang termasuk dalam caj rundingan di setiap klinik?')
+    qa[1]=tx('两种门诊的价格都对应一次专科问诊。如果医生建议加做检查、复核病理切片或接受治疗，这些服务另收费。',
+      'Each fee covers one specialist consultation. If your doctor recommends tests, a pathology slide review or treatment, those services cost extra.',
+      'Cada valor cobre uma consulta com o especialista. Se o médico recomendar exames, revisão de lâminas ou tratamento, esses serviços são cobrados à parte.',
+      'Setiap tarif mencakup satu konsultasi dengan dokter spesialis. Bila dokter menyarankan pemeriksaan, tinjauan preparat patologi atau pengobatan, ada biaya tambahan untuk layanan tersebut.',
+      'Setiap caj meliputi satu rundingan dengan pakar. Jika doktor mencadangkan ujian, semakan slaid patologi atau rawatan, perkhidmatan tersebut dikenakan caj berasingan.')
   }
   const h=a.team.hospitals[0]
   if(a.team.hospitals.length===1 && h.name===terms.hospital && b.medical.length===1 &&

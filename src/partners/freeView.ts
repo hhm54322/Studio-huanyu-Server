@@ -1,3 +1,4 @@
+import { lookupArchive } from '../report/archiveInput.js'
 import { assessmentRequest } from '../report/archiveAssessment.js'
 import { pairSource } from '../report/pricing/consultationPair.js'
 import {courseLookups} from '../report/pricing/courseBudget.js'
@@ -242,6 +243,7 @@ export function previewLinks(raw: unknown, visible: PreviewSite[]) {
 }
 
 export async function publicReport(raw: unknown, locale: string, input?: ArchiveIntake) {
+  raw=lookupArchive(raw,locale,input)
   if(safetyStatus(raw,input)==='mismatch'){
     const roster=await pool.query("SELECT data->>'name' AS name,data->>'english' AS english FROM partner_people")
     return freeView(raw,locale,roster.rows.flatMap(r=>[r.name,r.english]),[],input)
@@ -264,7 +266,7 @@ export async function publicReport(raw: unknown, locale: string, input?: Archive
     pool.query("SELECT data->>'name' AS name,data->>'english' AS english FROM partner_people"),
     planning || query || office || courses.refs.length || consultation || screening || notices.length || comparisons.length || access.length
       ? archivedVisitReferences(query,planning,office,courses.refs,consultation,screening,notices,comparisons,access) : [],
-    tariffs.length ? retrieve(tariffs) : {records:[]},
+    retrieve(tariffs),
     needsCentreVolumes(raw) ? lookupVolumes() : [],
   ])
   const view = freeView(

@@ -1,3 +1,5 @@
+import { comparisonWording } from './editorial.js'
+
 const phrase = (...parts: string[]) => parts.join('')
 const escaped = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const literalPattern = (parts: string[], flags = 'g') => new RegExp(escaped(phrase(...parts)), flags)
@@ -9,7 +11,6 @@ const forbiddenTextReplacements: Array<[RegExp, string]> = [
   [optionalSentencePattern(['比较维度', '围绕当前主诉所需的真实能力，', '避免套用', '不相关病种模板']), '以下对比仅作预审参考，最终以医生面诊、资料复核和医院正式方案为准。'],
   [literalPattern(['避免把', '不相关病种费用套入当前报告']), '以当前病情和治疗项目为准'],
   [literalPattern(['避免套用', '不相关病种模板']), '以当前病情和资料为准'],
-  [literalPattern(['同', '口径']), '可比'],
   [labelledPattern(['依据', '方向']), ''],
   [labelledPattern(['参考资料', '方向']), ''],
   [labelledPattern(['参考知识', '方向']), ''],
@@ -28,7 +29,7 @@ const forbiddenTextReplacements: Array<[RegExp, string]> = [
 const sanitizeString = (value: string) => (
   forbiddenTextReplacements.reduce((nextValue, [pattern, replacement]) => (
     nextValue.replace(pattern, replacement)
-  ), value)
+  ), comparisonWording(value))
 )
 
 export const sanitizeReportText = <T>(value: T): T => {

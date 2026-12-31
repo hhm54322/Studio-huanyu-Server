@@ -22,7 +22,8 @@ for (const [locale,disease,standard,rate,surgery,lens] of [
     reconcileScenarios(b,locale,e)
     assert.deepEqual(b.medical.map(r=>r.cny),[null,null])
     assert.equal(total(b.medical), null)
-    assert.match(pathwayContext(disease).join(' '),/晶体/)
+    assert.doesNotMatch(pathwayContext(disease).join(' '),/晶体/)
+    assert.match(pathwayContext(disease+' '+surgery).join(' '),/晶体/)
   })
 }
 
@@ -36,29 +37,39 @@ test('budget constraints retain indication, channel and episode without importin
     assert.deepEqual(b.medical[1].cny,[12000,35000])
     assert.match(pathwayContext(need).join(' '),/亚型/)
   }
-  assert.match(pathwayContext('Gastric cancer').join(' '),/住院事件/)
+  assert.doesNotMatch(pathwayContext('Gastric cancer').join(' '),/住院事件/)
+  assert.match(pathwayContext('Gastric cancer surgery').join(' '),/住院事件/)
   assert.match(pathwayContext('Total hip replacement').join(' '),/整套标准假体/)
 })
 
-test('covered ward reviews are not standalone charges, outpatient and diagnostic follow-up survive',async()=>{
-  const {coveredWardReview}=await import('./chargeScope.js')
-  for (const item of ['Postoperative follow-up within the package','术后住院期间常规复查','Revisão durante a internação','Kontrol dalam paket','Susulan dalam pakej']) {
-    const row={item,note:'',cny:null,billing:'bundlable' as const}
-    assert(coveredWardReview(row),item)
-    assert(!coveredWardReview({...row,note:'After discharge'}))
-    assert(!coveredWardReview({...row,cny:[120,150]}))
+test('an explicitly covered inpatient review stays with its priced package',async()=>{
+  const {classifyCharges,chargeCopy}=await import('./chargeScope.js')
+  for (const [lang,bundle,item,followup] of [
+    ['zh','手术套餐','术后住院期间复查','出院后影像复查'],
+    ['en','Surgery package','In-hospital review','Post-discharge imaging'],
+  ] as const) {
+    const b=quote('','Surgery','',[bundle,item,followup])
+    b.medical[0].cny=[1200,2600]
+    b.medical[1].billing='included'
+    b.medical[2].billing='separate'
+    b.medical[2].cny=[60,120]
+    for(let i=0;i<2;i++) {
+      classifyCharges(b,[],chargeCopy[lang])
+      assert.deepEqual(b.medical.map(x=>x.item),[bundle,followup])
+      assert.ok(b.medical[0].note.includes(item))
+      assert.deepEqual(total(b.medical),[1260,2720])
+    }
   }
-  for (const item of ['Inpatient review with imaging','Postoperative follow-up','出院后门诊复查','Follow-up X-ray within the package','Review of records'])
-    assert(!coveredWardReview({item,note:'',cny:null}),item)
 })
 
-test('included stay and excluded discharge in one note do not create an extra fee',async()=>{
-  const {coveredWardReview}=await import('./chargeScope.js')
-  const r={item:'In-hospital follow-up after surgery',billing:'separate' as const,cny:null,
-    note:'Covers checks during the included stay; post-discharge re-examination is not included.'}
-  assert(coveredWardReview(r))
-  assert(!coveredWardReview({...r,item:'Post-discharge follow-up'}))
-  assert(!coveredWardReview({...r,note:'Separately charged.'}))
+test('a ward review cannot disappear if no priced bundle covers it',async()=>{
+  const {classifyCharges,chargeCopy}=await import('./chargeScope.js')
+  const b=quote('','Surgery','',['Ward review','Post-discharge imaging'])
+  b.medical[0].billing='included'
+  b.medical[1].cny=[60,120]
+  classifyCharges(b,[],chargeCopy.en)
+  assert.deepEqual(b.medical.map(x=>x.item),['Ward review','Post-discharge imaging'])
+  assert.equal(total(b.medical),null)
 })
 
 test('a historical self-pay reread tariff cannot authorize an unrelated hospital charge',async()=>{

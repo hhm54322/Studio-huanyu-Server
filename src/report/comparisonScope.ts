@@ -1,6 +1,6 @@
 import { consultationTopic } from './consultationTopics.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
-import { includesTreatment, separateVisitAndTreatment, treatmentBudgetRequested } from './serviceScope.js'
+import { assessmentLinesOnly, includesTreatment, positiveRequests, scopeInstruction, separateVisitAndTreatment, treatmentBudgetRequested } from './serviceScope.js'
 
 const intervention = /fakoemulsifikasi|phacoemulsification|facoemulsifica|extracção|penggantian (?:lutut|pinggul|sendi)|penukaran sendi|pemasangan implan|implan gigi|maste[ck]tomi|lobektomi|dekompresi|penyahmampatan|fus[iã]o? (?:lumb|vertebr)|descompressão|remoção (?:de |da )?lesão|pembuangan lesi|reseksi|ressecção|infus[iã]o?|细胞回输|药物干预|化学治疗|输注|输液|用药|根治术|矫治|激光治疗|拔牙|洗牙|牙齿美白|洁牙|穿刺|dental cleaning|root canal|whitening|dental crown|infusion|支架|搭桥|移植|置换|植入|种植|正畸|牙冠|贴面|根管治疗|修复术|切开|融合术|介入治疗|细胞治疗|\b(?:PCI|CABG|CAR[- ]?T)\b|stent|bypass|implant|orthodont|replacement|transplant|手术|切除|放疗|放射治疗|化疗|质子治疗|重离子治疗|消融|肺段切|药物治疗|药物疗程|抗癌药|靶向药|奥希替尼|osimertinib|ablation|pneumonectomy|靶向|免疫治疗|放化疗|照射|\b(?:IMRT|SBRT|SABR|VATS)\b|resection|lobectomy|lobectom|surgery|surgical|radiother|radioter|radiation|chemother|quimioter|kemoter|immunotherap|imunoter|targeted|terapi (?:target|sasaran)|cirurgia|pembedahan|operasi|операци|химиотерап|лучев|мэс засал/i
 const workup = /第二意见|再次咨询|再次评估|(?:pendapat|opini) (?:medis |perubatan )?kedua|segunda opini[ãa]o|evaluasi|ujian semula|semakan (?:keputusan|imej|rekod)|saringan|paket dasar (?:CBC|EKG)|pakej (?:asas|saringan)|hemograma|初次就诊|初次看诊|初评|问诊|门诊|体检|体查|筛检|第二诊疗意见|second opinion|check[ -]?up|screening|triage|tinjauan|avaliação|triagem|осмотр|скрининг|зөвлөгөө|үнэлгээ|评估|初诊|会诊|复核|检查|分期|诊断|复诊|复查|咨询|筛查|检测|assessment|(?:first|initial|specialist) (?:general )?(?:outpatient )?visit|review|consult|work.?up|staging|diagnos|evaluation|avalia|penilaian|pemeriksaan|konsultasi|обследован|консультац|онош|үзлэг/i
@@ -12,13 +12,13 @@ export function lungScope(disease: string, request: string) {
   const evaluation = /(?:只|仅)(?:想|要|咨询|做|需|了解)*(?:初诊|评估|复核|会诊)|(?:consultation|assessment) only/i.test(request) ||
     (!intervention.test(positive) && !treatmentBudgetRequested(positive))
   const note =
-    '肺癌应先结合病理类型、分期、可切除性、既往治疗与分子检测明确决策条件。解释哪些条件影响手术、放疗或系统治疗（化疗、靶向、免疫等）的选择，不能把收费目录、既往治疗、否定描述或病名当作当前方案。未定方案不默认放疗，也不默认手术。只按已知就医目标列支，使用国际门诊自费口径，不套普通部。'
+    '区分肺结节评估与确诊后的决定。解释已有影像、病理、分期或既往治疗如何影响当前选择。病名、收费目录、既往治疗或否定描述不能证明本次治疗已确定。'
   return {
     evaluation,
     radiationRequested: /放疗|放射治疗|照射|IMRT|SBRT|SABR|radiother|radioter|radiation/i.test(positive),
     instruction: note + (evaluation
-      ? '本次仅估初诊评估，standard为专科初诊与已有资料复核，alternative为需补充检查时的进一步分期评估；若只询初诊则备选为会诊。medical仅列初诊和已有资料复核，就诊按一次国际初诊计，问诊、查体、已有资料复核写在该项说明里，不另列重复或已含项目，不得含新检查、会诊或治疗费。仅在alternative注明假设与补充检查成本，两栏各自独立，不重复相加，诊疗时间线不能预选某种治疗。初诊只回答现有资料能否判断病情，还缺什么，怎样影响下一步；补查以医生判断为前提。不要要求患者带齐全部检查才能初诊。'
-      : '询问治疗总费用但尚未定方案时，按病史列明不同条件下的独立费用示例，明确每一例的适用前提，不以放疗方案之间的比较代替不同路径。'),
+      ? '本次仅估初诊评估。standard为一次专科初诊与已有资料复核，问诊、查体、讨论已有报告写在同一项。alternative为医生认为需要时的补充检查评估，写清假设与范围。初诊说明已有资料能否回答当前问题、还缺什么、如何影响下一步，不要求先做检查。'
+      : scopeInstruction(request) + '未定治疗方式时，不用两个放疗项目代替不同路径的比较。'),
   }
 }
 
@@ -35,10 +35,22 @@ export function evaluationOnly(standard: string) {
   return !intervention.test(opinion)
 }
 
+const opinionService = /第二(?:诊疗|诊断|医疗)?意见|二次诊疗意见|second[- ](?:medical )?opinion|segunda opini[ãa]o|(?:pendapat|opini|pandangan) (?:medis |perubatan )?kedua/i
+export function requestedOpinion(request:string, need?:string|null) {
+  if (treatmentBudgetRequested(request) || /(?:不想|不需要|不要|不考虑|不用|no |without )(?:听取|获取|an? )?(?:第二(?:诊疗)?意见|second[- ]opinion)/i.test(request)) return false
+  return need==='second_opinion' || positiveRequests(request).some(clause =>
+    opinionService.test(clause) && !/已(?:有|经得到|经获得|经取得)|already (?:got|have|received)/i.test(clause))
+}
+
 export function intakeScope(disease: string, input: ReportSubmissionInput) {
   const p = input.basicInfo
-  if (separateVisitAndTreatment(p.chiefComplaint)) return
-  const request = consultationTopic([p.chiefComplaint, p.careNeedOther].join(' ').trim())
+  const submitted=[p.chiefComplaint,p.careNeedOther].filter(Boolean).join(' ').trim()
+  if (separateVisitAndTreatment(submitted)) return
+  if (requestedOpinion(submitted,p.careNeed)) return {
+    evaluation:true, radiationRequested:false, opinion:true,
+    instruction:'本次需要第二诊疗意见。standard和medical都点明第二意见服务，说明医生可根据现有资料复核什么、会影响哪项选择。只按明确的服务范围估价。一次初诊不能代替第二意见，不假定包含书面报告、切片重阅、远程服务、多学科会诊、新检查或治疗。alternative只比较另一种适用的评估方式，保留其适用条件。',
+  }
+  const request = consultationTopic(submitted)
   if (p.careNeed && !['other', 'second_opinion'].includes(p.careNeed)) return
   if (input.uploadedFiles.length || input.parsedFiles.length) return
   const lung = lungScope(disease, request)
@@ -68,6 +80,12 @@ export function scopeConflict(scope: ReturnType<typeof intakeScope>, budget: {
     return !scope.radiationRequested && [budget.standard, budget.alternative].every(s =>
       /放疗|放射治疗|IMRT|SBRT|SABR|radiother|radioter|radiation/i.test(s))
 
+  if ('opinion' in scope && scope.opinion) {
+    const covered = (s:string) => opinionService.test(s) && !includesTreatment(s)
+    return !covered(budget.standard) || !budget.medical.some(r=>covered(r.item)) ||
+      budget.medical.some(r=> !covered(r.item) && intervention.test(withoutDepartment(r.item))) ||
+      (!covered(budget.alternative) && !evaluationOnly(budget.alternative))
+  }
   return [budget.standard, budget.alternative].some(s => !evaluationOnly(s)) ||
     budget.medical.some(({ item }) => intervention.test(withoutDepartment(item)) ||
       (!('screening' in scope && scope.screening) &&
@@ -106,7 +124,7 @@ export function budgetScope(b: EstimateScope): 'planning'|'consultation'|'treatm
       b.medical.some(r=>!r.cny && !assessmentLine.test(r.item) &&
         (delivered.test(r.item) || /照射|irradiation|beam delivery|irradiação|penyinaran/i.test(r.item)) &&
         !/评估|计划|咨询|适用|可行性|assessment|evaluation|planning|consultation|avaliação|penilaian|evaluasi/i.test(r.item))) return 'treatment'
-  const assessment = evaluationOnly(b.standard) || limitedAssessment.test(note) ||
+  const assessment = assessmentLinesOnly(b) || evaluationOnly(b.standard) || limitedAssessment.test(note) ||
     /体检|健康筛查|check[- ]?up|health screen|pemeriksaan (?:kesehatan|kesihatan|asas)|saringan kesihatan/i.test(b.standard) ||
     (workup.test(b.standard) && /不含手术|不含治疗|excludes surgery|without treatment|sem cirurgia|tidak termasuk (?:operasi|pembedahan)/i.test(note))
   if (planningNote.test(note) || (assessment && charged.some(r => planningLine.test(r.item)))) return 'planning'

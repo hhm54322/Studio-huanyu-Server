@@ -36,11 +36,20 @@ export function parseExchange({doc,checkedAt,digest}:Awaited<ReturnType<typeof p
   }
   return exchangeSchema.parse({source:exchangeSource,day:days[0][1],checkedAt,digest,perEuro})
 }
-const store=new SourceStore<Exchange>()
-export async function refreshExchange(){
-  const fresh=await store.get('ecb-daily',async()=>parseExchange(await publicDocument(exchangeSource)),true)
-  if(!fresh || fresh.day<latest.day)return null
-  latest=fresh
+const store = new SourceStore<Exchange>(undefined, undefined, undefined, (id, row) =>
+  id === 'ecb-daily' && exchangeSchema.safeParse(row).success && row.day >= latest.day &&
+  Date.now() - Date.parse(row.day) <= 8 * 86400000, 8 * 86400000)
+
+export async function restoreExchange() {
+  if (process.env.REPORT_PRICE_LOOKUP === 'false') return
+  const saved = await store.get('ecb-daily')
+  if (saved && saved.day >= latest.day) latest = saved
+}
+
+export async function refreshExchange() {
+  const fresh = await store.refresh('ecb-daily', async () => parseExchange(await publicDocument(exchangeSource)))
+  if (!fresh || fresh.day < latest.day) return null
+  latest = fresh
   return fresh
 }
 export function reportExchange(saved?:Exchange){

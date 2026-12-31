@@ -84,8 +84,8 @@ function consultationGuidance(a:ReportContent,lang:PatientLanguage,home:Row) {
     'Di '+facility+', '+price+' mencakup satu konsultasi spesialis. Bawa laporan jika ada. Tes, pendapat tambahan, dan pengobatan dihitung terpisah.',
     'Di '+facility+', '+price+' meliputi satu konsultasi pakar. Bawa laporan jika ada. Ujian, pendapat tambahan dan rawatan dicaj berasingan.')
   if(b.guide)b.guide.faq[1][1]=one
-  b.costAdvice=tx('如果你已有检查结果，先问接诊医生哪些可以直接参考。需要重新检查或请其他专科会诊，费用会相应增加。',
-    'Ask which existing results the doctor can use. Repeat tests and additional specialist opinions will increase the cost.',
+  b.costAdvice=tx('如果你已有检查结果，先问接诊医生哪些可以直接参考。如需复查或其他专科会诊，再确认这些项目怎么收费。',
+    'Ask which existing results the doctor can use. If you need repeat tests or another specialist’s opinion, ask how much these services cost.',
     'Pergunte quais resultados podem ser aproveitados. Repetir exames e consultar outros especialistas aumenta o custo.',
     'Tanyakan hasil yang bisa digunakan. Tes ulang dan konsultasi dengan spesialis lain menambah biaya.',
     'Tanya keputusan yang boleh digunakan. Ujian semula dan konsultasi pakar lain menambah kos.')

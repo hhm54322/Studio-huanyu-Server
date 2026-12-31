@@ -1,4 +1,4 @@
-import { assessment, planning } from '../billingNotes.js'
+import { outsideGeneralClinic } from './selfPay.js'
 import { consultationTopic } from '../consultationTopics.js'
 import { evaluationOnly } from '../comparisonScope.js'
 import { isConsultationDepartment, isVisitListing } from './internationalVisits.js'
@@ -7,7 +7,7 @@ import { departmental, dentalDirectory } from './departmentProfiles.js'
 import { ensureCellProduct } from './stageBudget.js'
 import { applies, methods } from './projects.js'
 import { isProfile, isScheduleExample, matchesReference } from './references.js'
-import { sources, type Evidence, type Tariff } from './catalog.js'
+import type { Evidence, Tariff } from './catalog.js'
 import type { aningSchema } from '../aningSchema.js'
 import type { z } from 'zod'
 type Report = z.infer<typeof aningSchema>
@@ -15,7 +15,6 @@ type PriceRow = Report['budget']['medical'][number]
 const imrt = /\bIMRT\b|IMRT|调强放射治疗|调强放疗/i
 const proton = /质子|proton|протон/i
 const carbon = /重离子|carbon[ -]?ion|heavy[ -]?ion|ion berat|íons pesados/i
-const number = (v: number) => v.toLocaleString('en-US')
 export function charge(t: Tariff, count: number) {
   if (!Number.isSafeInteger(count) || count < 1 || count > 365) throw Error('Invalid billing count')
   const units = Math.min(count, t.maxUnits ?? count)
@@ -53,97 +52,10 @@ export function checkLine(row: PriceRow, count: number | undefined, e: Evidence)
     .filter((r) => r !== null)
   return results
 }
-export function references(e: Evidence) {
-  // Supply only the primitive for which we can independently verify calculations.
-  return e.records
-    .map((r) => ({
-      issuer: r.issuer,
-      scope: r.scope,
-      date: r.date,
-      items: r.items.filter((i) => i.method === 'imrt'),
-    }))
-    .filter((r) => r.items.length)
-}
-export const guidance =
-  'publicTariffs仅用于核对单项费用。各地各算，公立普通部指导价不代表国际患者实付，不能外推到全国、其他国家或未核实的医院。session为单次，amount为首次，后续用next或amount，maxUnits为计费上限，cap为单项疗程上限。北京调强仅限常规分割。质子和重离子不可互换。禁止以单项代替总价或按报价反推治疗次数。若已有明确常规IMRT预算次数，imrtSessions用整数注明照射预算计价假设，未知、非常规或无此项填null，不能据此建议治疗次数。IMRT基础照射单独一行，不含定位计划或任何加收，其他加收单列，note解释预算依据。没有匹配来源时明确为模型估算。禁止声称检索过其他来源，不输出网址。IMRT基础照射note仅写服务内容、除外项和差异原因，不自行写单价、计费次数与封顶价，由程序分地区计算。不能把北京计费上限用于其他地区。质子与重离子只有单项价，不能当作备选全疗程费用，缺乏独立全疗程依据则总价填null。'
-export function reviewTariffs(rows: PriceRow[], count: number | undefined, e: Evidence) {
-  const problems: string[] = []
-  for (const row of rows) {
-    const refs = checkLine(row, count, e)
-    if (refs.some((r) => r.above || r.below))
-      problems.push(
-        '基础照射与地方公示价有差异，请核对计费次数、封顶和加收是否混入，说明差异，不能编造或强行贴价。' +
-          JSON.stringify(refs),
-      )
-  }
-  return problems
-}
-function describe(i: Tariff, zh: boolean) {
-  if (i.method in methods) {
-    const title = methods[i.method as keyof typeof methods][zh ? 0 : 1]
-    return title + ' (' + i.code + ') ' + i.currency + ' ' + number(i.amount)
-  }
-  if (i.method === 'archPlacement' || i.method === 'fixedReconstruction') {
-    const surgery = i.method === 'archPlacement'
-    const title = surgery
-      ? zh
-        ? '全牙弓植入'
-        : 'Full arch placement'
-      : zh
-        ? '固定咬合重建'
-        : 'Fixed reconstruction'
-    return (
-      title +
-      ' (' +
-      i.code +
-      ') CNY ' +
-      number(i.amount) +
-      (surgery ? (zh ? '/例' : '/case') : zh ? '/件' : '/piece')
-    )
-  }
-  const label =
-    i.method === 'imrt'
-      ? 'IMRT'
-      : i.method === 'proton'
-        ? zh
-          ? '质子'
-          : 'Proton'
-        : zh
-          ? '重离子'
-          : 'Carbon ion'
-  const terms = [
-    label +
-      ' ' +
-      i.currency +
-      ' ' +
-      number(i.amount) +
-      (i.unit === 'course'
-        ? zh
-          ? '/疗程'
-          : '/course'
-        : i.next
-          ? zh
-            ? ' 首次'
-            : ' first'
-          : zh
-            ? '/次'
-            : '/session'),
-  ]
-  if (i.next) terms.push((zh ? '此后每次 ' : 'subsequent ') + number(i.next))
-  if (i.maxUnits)
-    terms.push(
-      (zh ? '最高计费 ' : 'max billed ') +
-        i.maxUnits +
-        (zh ? ' 次，基本项上限 ' : ' sessions, base cap ') +
-        number(charge(i, i.maxUnits)),
-    )
-  if (i.cap)
-    terms.push((zh ? '同一适应症每疗程上限 ' : 'cap per indication per course ') + number(i.cap))
-  return terms.join(zh ? '，' : ', ')
-}
-export function attachEvidence(report: Report, raw: Evidence, locale: string, request = '', disease = '') {
+// Evidence and data-quality flags stay structured. Never append a second
+// set of instructions, URLs or historical tariffs to the patient's reminders.
+export function attachEvidence(report: Report, raw: Evidence, request = '', disease = '') {
   const b = report.budget
-  const zh = locale === 'zh'
   const china = [b.standard, b.alternative, ...b.medical.map((r) => r.item)].join(' ')
   // Never infer an implant plan by joining e.g. a full-mouth cleaning
   // and a hypothetical alternative mentioning implant assessment.
@@ -237,54 +149,6 @@ export function attachEvidence(report: Report, raw: Evidence, locale: string, re
         : raw.status,
   }
   report.pricing = e
-  const notes: string[] = []
-  const visitRates = e.references?.flatMap(r => isVisitListing(r.id) ? r.visitRates ?? [] : []) ?? []
-  if (visitRates.length) {
-    const fees = [...new Set(visitRates.map(v => v.cny))].sort((a, b) => a - b).join(' / ')
-    notes.push(zh
-      ? '北京协和医院国际门诊公示诊查费样本（元/次）' + fees + '。不含检查或治疗，实际费用请向接诊医院核实。'
-      : 'PUMCH international consultation fee samples (CNY per visit) ' + fees + '. Tests and treatment excluded. Confirm the fee with the hospital.')
-  }
-  if (!records.length && !visitRates.length) {
-    notes.push(
-      zh
-        ? '未取得适用的公开价格，金额为情景估算，请向接诊医院索取分项自费报价。'
-        : 'No applicable public tariff verified. Ask the hospital for an itemised self-pay quote.',
-    )
-  } else if (records.length) {
-    notes.push(
-      zh
-        ? '费用核对 · 以下按咨询项目及预算方案列示单项、套餐或历史账单参考，各地区、机构及支付口径分别列示，请勿直接相加。报告总额为模型估算，国际患者实际收费需另行确认。'
-        : 'References for requested or planned services, limited packages or historical bills. Do not combine sources. Totals are model estimates. Verify international self-pay eligibility and pricing.',
-    )
-    for (const r of records) {
-      const s = sources[r.id]
-      notes.push(
-        [
-          (zh ? s.name : s.en) + ' · ' + (zh ? s.scope : s.scopeEn),
-          r.items.map((i) => describe(i, zh)).join(' / '),
-          ...(r.validThrough ? [(zh ? '有效至 ' : 'Valid through ') + r.validThrough] : []),
-          (s.date ? (zh ? '适用或资料日期 ' : 'Source date ') + s.date + ' · ' : '') +
-            (zh ? '核对 ' : 'Checked ') +
-            r.checkedAt.slice(0, 10),
-          r.url,
-        ].join(' · '),
-      )
-    }
-    if (records.some((r) => r.id === 'sz' || r.id === 'sh')) {
-      notes.push(
-        zh
-          ? '公立分项仅作历史参照，不能按植体枚数乘算全牙弓服务，不替代民营机构报价。植体、基台、修复材料、临时牙和额外治疗需分项核对。未将这些价格叠加到预算。'
-          : 'Historical public service charges only. Do not multiply arch fees by implant count. Verify materials, temporaries and additional treatment separately. These charges are not added to the budget.',
-      )
-    }
-    if (e.missing.length)
-      notes.push(
-        zh
-          ? '部分来源未能核对，以上只列出核对成功的项目。'
-          : 'Some sources unavailable. Only checked items shown.',
-      )
-  }
   for (const row of b.medical) {
     const refs = checkLine(row, b.imrtSessions ?? undefined, e)
     if (!refs.length) continue
@@ -295,36 +159,14 @@ export function attachEvidence(report: Report, raw: Evidence, locale: string, re
   const drugRecords = records.filter((r) =>
     r.items.some((i) => i.method === 'axi' || i.method === 'relma'),
   )
-  if (drugRecords.length) {
-    for (const r of drugRecords) e.flags.push('historical_drug_only:' + r.id)
-    notes.push(
-      zh
-        ? '药品公示为历史参考。请先确认产品、现价及预算是否包含药品本身，不能将采集、制备或住院费用当作药品价。'
-        : 'Historical listing only. Confirm the product, current price and whether the budget includes the drug itself. Processing and admission charges are separate.',
-    )
-  }
-  for (const ref of e.references ?? []) {
-    notes.push(
-      [
-        zh ? '公开资料，接诊另核' : 'Public reference, confirm availability',
-        zh ? ref.summary : ref.summaryEn,
-        ref.checkedAt.slice(0, 10),
-        ref.url,
-      ].join(' · '),
-    )
-  }
-  if (e.flags.some((f) => f.startsWith('missing_reference:')))
-    notes.push(
-      zh ? '部分机构或目录资料未能核对。' : 'Some public references could not be verified.',
-    )
-  b.reminders.push(...notes)
+  for (const r of drugRecords) e.flags.push('historical_drug_only:' + r.id)
   return report
 }
 
 function sameService(t:Tariff, scope:string, item:string) {
   if (!Object.hasOwn(serviceMethods,t.method)) return true
   const active=scope.replace(/(?:排除|不含|不包括|excludes?|excluding|não inclui|tidak termasuk)[^。；;.]*|非(?:常规)?(?:特需|国际部)/gi,'')
-  if (/特需|国际部|国际门诊|私立|国际医疗|\bVIP\b|international (?:clinic|channel|department|service)|private (?:clinic|hospital)|internacional|internasional|antarabangsa/i.test(active)) return false
+  if (outsideGeneralClinic(active, item)) return false
   if (/[+＋、]|联合|含其他|连同|组合|套餐|多学科|方案讨论|病理|第二意见|(?:\band\b|\bor\b|\bou\b|\bdan\b|\batau\b|\bcom\b)|combined|multidisciplin|second opinion|pendapat kedua|opini kedua|segunda opinião/i.test(item)) return false
   switch (t.source) {
     case 'bjVisit':
@@ -509,16 +351,4 @@ export function guardTotals(b: Report['budget'], w: Report['world'], e: Evidence
         : 'Compare like treatment scopes in the table and confirm all exclusions.'
       : s,
   )
-}
-
-// Hospital recommendations are not quotations. The budget is independent.
-export function removeUnquotedHospitalFees(team: Pick<Report['team'], 'hospitals'>, locale: string) {
-  const request:Record<string,string> = {
-    zh:'请向医院索取分项自费报价',en:'Ask the hospital for an itemised quote',
-    id:'Minta rincian biaya dari rumah sakit',ms:'Minta pecahan kos daripada hospital',
-    pt:'Peça um orçamento detalhado ao hospital',
-  }
-  for (const h of team.hospitals) {
-    if (/[0-9０-９￥$¥]/.test(h.fee)) h.fee = request[locale] ?? request.en
-  }
 }

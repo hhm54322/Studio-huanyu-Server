@@ -135,6 +135,10 @@ test('charge notes, chart order and cost FAQ follow the ledger, without changing
   reconcileScenarios(b,'en')
   reconcileBillingNotes(a,'en')
   assert.deepEqual(total(b.medical),[3100,8000])
+  assert.equal(b.costAdvice,'Ask about the visit.')
+  b.medical[0].cny=[2600,3500]
+  b.costAdvice='The largest charge is the interpreter. Ask about the visit.'
+  reconcileBillingNotes(a,'en')
   assert.match(b.costAdvice,/Consultation\. Ask about the visit/)
   assert.ok(b.standardNote.includes(billing.en.separate))
   assert.doesNotMatch(b.standardNote,/2,300–6,000/)
@@ -267,5 +271,21 @@ test('a separate eligibility assessment remains visible alongside the course eve
     b.planComparison='alternatives'
     reconcileBillingNotes(a,lang)
     assert.doesNotMatch(b.planComparison!,/6,500/)
+  }
+})
+
+test('legacy rankings do not discard the adjoining question or invent a largest medical item',()=>{
+  for (const [locale,copy,question] of [
+    ['en','The largest likely medical costs are implants; ask whether scans cost extra.','Ask whether scans cost extra.'],
+    ['en','The largest controllable medical item is imaging, so ask which scans can be reused.','Ask which scans can be reused.'],
+    ['zh','这笔钱的大头在手术费；选机器人辅助时，先问清材料是否另收费。','选机器人辅助时，先问清材料是否另收费。'],
+  ] as const){
+    const a=fixture()
+    a.budget.medical=[row('A','',[800,1000]),row('B','',[900,1400])]
+    a.budget.costAdvice=copy
+    reconcileBillingNotes(a,locale)
+    assert.equal(a.budget.costAdvice,question)
+    reconcileBillingNotes(a,locale)
+    assert.equal(a.budget.costAdvice,question)
   }
 })

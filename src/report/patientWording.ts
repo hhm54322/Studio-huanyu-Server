@@ -1,5 +1,6 @@
-import { alignCostCaption, patientCostText } from './patientCostText.js'
-import { withoutInstructions } from './editorial.js'
+import { alignCostCaption, patientChargeName, patientCostText, patientEstimate } from './patientCostText.js'
+import { alignPlanExplanation } from './patientComparison.js'
+import { comparisonWording, withoutInstructions } from './editorial.js'
 import { hospitalInChinese, shanghaiCentre, shanghaiHospital } from './pricing/centreIdentity.js'
 import { copyMetadata } from './reportCopy.js'
 import { patientCopy, patientLanguage, type PatientLanguage, type Budget } from './patientContext.js'
@@ -9,6 +10,46 @@ import type { GeneratedReport } from './types.js'
 // uncertainty. Provenance and the mechanics of building the estimate belong
 // in pricing evidence, not in the patient's plan.
 const processPrefix=/^(?:与公示单项口径或金额有差异，须核对加收与接诊渠道。|Differs from public service rates\. Confirm inclusions and payer\.|Berbeda (?:dengan|dari) tarif (?:layanan )?publik\. (?:Konfirmasi|Konfirmasikan) [^.]{1,80}\.|Berbeza (?:daripada|dengan) kadar (?:perkhidmatan )?awam\. Sahkan [^.]{1,80}\.|Difere das (?:taxas|tarifas) (?:(?:do|dos|de) )?(?:serviços? públicos?|públicas)\. Confirme [^.]{1,96}\.)\s*/i
+// The "price reminder" answers what would change this estimate. Remove a
+// complete qualification only. Matching a suffix inside a sentence used to
+// leave its subject behind, and could also erase a real provider condition.
+function priceConditions(note:string, field:string|undefined) {
+  const reminder=field==='quoteNote' || field==='costFactors'
+  if(!reminder && !/报价|自费建模|自费区间建模/.test(note))return note
+  const copy = note
+    .replace(/未(?:做检查|确诊)前，?任何(?:金额|总价)都只能(?:算|是)(?:情景)?假设(?:情景)?(?=。|；|$)/g,'检查结果和诊断明确后，可以再核对治疗预算')
+    .replace(/未确诊前只能做检查预算假设，不能把单项检查价当成完整治疗价/g,'这里估的是检查费用，治疗费用要等诊断和方案明确后才能估算')
+    .replace(/做(?:情景)?预算假设/g,'估算费用')
+    .replace(/目前没有检查结果和医院报价，无法给出可靠金额/g,'检查后可以请医生说明哪些项目需要另付费')
+    .replace(/目前资料不足，无法给出可靠估算/g,'可以请医生结合已有资料判断还需要哪些检查')
+  const parts = copy.split(/([。，；、])/u)
+  let result = '', boundary = ''
+  for (let i=0; i<parts.length; i+=2) {
+    const clause = parts[i].trim()
+    const label = clause.replace(/^(?:估算范围|估算依据)[：:]/, '').replace(/(?:模型化?|情景(?:假设)?)/g, '')
+    const redundant = /^(?:以上|以下|费用|本次)?(?:仅为?|为|作)?(?:估算|预算|假设)$/.test(label) && parts.length>3 ||
+      (reminder && /^(?:以上|以下)(?:仅)?为自费(?:估算|预算|假设)?$/.test(label) && parts.length>3) ||
+      (reminder && /^(?:本(?:初评|报告|评估|次(?:评估)?)|这份(?:报告|评估)|当前(?:金额|数字)|目前|以上|现阶段|本页)?(?:只[有作]|仅[为作]|只能做|仅供)?(?:自费)?(?:预算|估算|估价|参考|预算参考|参考价)?$/.test(label)) ||
+      /^(?:本(?:初评|报告|评估|次(?:评估)?)|当前(?:金额|数字)|目前|现阶段|我们)?(?:未(?:给出|取得|收到|拿到|获得)|没有(?:可核实的)?|不提供|不承诺|不是|不能当作?|非|并非|不作为)(?:院方|医院|个人)?(?:的)?(?:正式|书面|实际)?(?:承诺|金额|价格|报价单?)(?:与排期)?$/.test(label) ||
+      /^未取得(?:医院|院方)报价前(?:仅作预算|不承诺金额(?:与排期)?)$/.test(label) ||
+      /^(?:以上|以下|本|当前|这|金额|费用|参考区间)?(?:仅|只)?(?:为|作)?(?:自费)?(?:估算|预算|估价)?(?:而非|并非|非|不是|不代表|不能当作?)(?:院方|医院|该院)?(?:正式|书面)?报价(?:或保证)?$/.test(label) ||
+      /^(?:以上为)?未取得(?:医院|院方)(?:正式)?报价的(?:自费)?估算$/.test(label) ||
+      /^未取得(?:医院|院方)报价$/.test(label) && /^(?:仅为|以上为|以下为)/.test(parts[i+2] || '')
+    if (clause && !redundant) {
+      if (result) result+=boundary
+      result+=parts[i]
+      boundary=''
+    }
+    const end=parts[i+1]
+    if (end && boundary!=='。' && (boundary!=='；' || end==='。')) boundary=end
+  }
+  if(!result)return reminder || field==='patientReminders'||field==='reminders' ? '' : note
+  return (result+(/。$/.test(copy) || boundary==='。' ? '。' : ''))
+    .replace(/(^|。)(?=会随.{1,85}(?:浮动|变动|变化))/g,'$1费用')
+    .replace(/自费建模/g,'自费估算')
+    .replace(/依据公开常规自费区间建模/g,'按常规自费估算')
+}
+
 function zhText(value:string) {
   const clean=value
     .replace(/^(?:本|该)情景列明/g,'本次预算包括')
@@ -35,20 +76,25 @@ function zhText(value:string) {
     .replace(/(义齿、|假牙或|方案设计与)模型/g,'$1牙模')
     .replace(/^(?:估算依据|估价依据)(?:为|[：:])(?:公开|各地医保|未取得适用的公开价格)[^。；]+[。；]?/,'')
     .replace(/^(?:以上|本次|以下)为(?:未取得医院报价的)?(?:模型化?)?情景估算[，；]?(?:未取得|不是|并非|不是个人|非)(?:医院|院方)?(?:的)?(?:正式)?报价[。；，]?/,'')
+    .replace(/^也不能当作个人治疗方案(?=。|$)/,'这份预算不能代替医生为你制定的治疗方案')
     .replace(/(?:医疗|大语言|语言|智能|生成式|AI\s*)?模型(?:化)?(?:给出|提供|生成|推算|测算|估计|预测|认为|显示|建议|判断|分析)?(?:的)?/gi,'')
     .replace(/^(?:人工智能|AI|系统|根据公开资料|根据公开数据|根据现有数据)(?:估算|分析|建议|认为|生成|显示|测算)(?:的|为|结果)?[：:，]?\s*/i,'')
     .replace(/(?:政府|公立|公开|单次)?指导价|公示(?:收费)?(?:价格?|标准)|公开价目表|目录价|公示示例/g, '参考费用')
     .replace(/仅为基础照射的北京参考费用示例，其余项目为估算/g,'按北京的基础照射费用估算')
-    .replace(/按区间中点计算，主要开支为/g,'主要开支预计是')
+    .replace(/按区间中点计算，主要开支为/g,'本次费用包括')
     .replace(/按本次区间询价/g,'确认个人费用')
+    .replace(/^(估算范围[：:][^。；，]+)的情景(?=[，。；]|$)/,'$1')
+    .replace(/(适用于[^。；，]+的)情景(?=[。；，]|$)/g,'$1情况')
     .replace(/(?:假设性|假设的)(?=初治|评估|治疗)|(?:评估|就医)?情景(?:假设)?/g,(s)=>s.startsWith('评估')?'评估':'')
     .replace(/(?:可比|标准|本次|常规)?自费(?:估算)?(?:的)?预算(?:估算)?/g,'自费预算')
     .replace(/(?:假设性|仅为假设，|仅作假设，|基准为|本基准)/g,'')
     .replace(/估算(?:估算|为估算)|估价为估算|预算估算|按估算估算/g,'估算')
-    .replace(/^(?:估价为|估算依据为|费用依据为|估算依据[：:]|估价依据[：:]|机构口径为|口径为)/,'')
+    .replace(/^(?:估价为|估价依据为|估算依据为|费用依据为|估算依据[：:]|估价依据[：:]|机构口径为|口径为)/,'')
     .replace(/在基准上|基准基础上/g,'在常规方案上')
     .replace(/基准(?:方案|路径)?/g,'常规方案')
+    .replace(/常规([A-Z][A-Z0-9+-]{1,15})常规方案/g,'常规$1方案')
     .replace(/常规常规方案/g,'常规方案')
+    .replace(/评估（不是推荐）/g,'适用性评估')
     .replace(/常规方案按常规/g,'常规方案按')
     .replace(/分口径/g,'分别')
     .replace(/(?:价格|费用|收费|预算|计价|估算)口径/g,'收费范围')
@@ -59,7 +105,7 @@ function zhText(value:string) {
     .replace(/口径/g,'范围')
     .replace(/核价与受理/g,'核对费用和受理条件')
     .replace(/核价/g,'确认费用')
-    .replace(/(?:[，；]?(?:也|但|仍|且|目前)?(?:(?:仅供|仅为|仅作)?(?:自费)?(?:估算|预算|参考|估价|费用估计))?[，；]?)(?:(?:暂未|尚未|未)(?:获得|取得|收到|获取|拿到)|而非|不是|并非|不等于|非|不代表)(?:院方|医院|任何医院|该院)?(?:的)?(?:正式|实际|书面|最终)?报价(?:单)?(?=[，。；]|$)/g,'')
+    .replace(/(^|[，；。])(?:也|但|仍|且|目前)?(?:暂未|尚未|未)(?:获得|取得|收到|获取|拿到)(?:院方|医院|任何医院|该院)?(?:的)?(?:正式|实际|书面|最终)?报价(?:单)?(?=[，。；]|$)/g,'$1')
     .replace(/(^|[。；，])(?:费用|以上|以下)(?:仅)?为预算而(?=[，。；]|$)/g,'$1')
     .replace(/，(?:仅供|仅作)预算(?:决策)?参考/g,'')
     .replace(/(^|[，；。])(?:仅为|仅作|以上为|费用为|以下为|以上为未取得医院报价的|本次为|按|含|可比|预估为|为|本次按|估算依据为)(?=[，；。]|$)/g,'$1')
@@ -67,6 +113,7 @@ function zhText(value:string) {
     .replace(/(?:[、；，]|\s)*(?:以下|以上|仅|这是|仅为|且|费用|估算|估价|仅供预算|仅作预算)(?=。|；|$)/gu,(part,idx,all)=>
       idx===0||/^[，；、]/.test(part)||/[，；。：]/.test(all[idx-1])?'':part)
     .replace(/[：:][，；]/g,'：').replace(/；。/g,'。').replace(/；；/g,'；')
+    .replace(/[，、]属于(?=[，；。])/g,'').replace(/(^|[。；])(?:它|这份估算|这是|仅为)[，；](?=具体金额|实际费用|是否)/g,'$1')
     .replace(/^[；，。]+/,'').replace(/[，；]$/,'。')
     .replace(/“”|（ ）|（）|[。][。]+/gu,m=>m.startsWith('。')?'。':'')
     .trim()
@@ -104,13 +151,15 @@ function plainText(text:string, lang:PatientLanguage) {
     .replace(/\bbrand(,| and) model\b/gi,'brand$1 type')
     .replace(/\b(?:scenario )?model (?:scenario )?(?:estimates?|budgets?)/gi,x=>x.endsWith('s')?'estimates':'estimate')
     .replace(/\bmodel scenario only\b/gi,'Budget estimate')
+    .replace(/\b(?:model scenario|planning estimate) for budget planning\b/gi,'budget estimate')
+    .replace(/\bEstimates are (?:model|estimate) (?:options|scenarios) for /gi,'These estimates assume ')
     .replace(/\bmodel scenario\b/gi,'planning estimate')
     .replace(/\bis model(?:l)?ed only if\b/gi,'is considered only if')
     .replace(/\b(?:planning |self-pay |budget )?scenario (estimate|budget)s?\b/gi,x=>x.replace(/scenario /i,''))
     .replace(/\bmodel(?:l)?ed\b/gi,'estimated')
     .replace(/\bmodels?\b/gi,'estimate')
     .replace(/(?:planning |budget )?estimate (?:is a |of a )?(?:planning )?estimate\b/gi,'Estimate')
-    .replace(/\bBy the midpoint of each range, a leading expense is\b/gi,'One of the main costs is')
+    .replace(/\bBy the midpoint of each range, a leading expense is\b/gi,'The estimate includes')
     .replace(/^(?:This is a |These are |All amounts are )?(?:self[- ]pay )?(?:estimate|estimates|scenario|budget)(?:s| only)?[, ]+(?:not (?:a )?(?:formal |hospital )?quote|for planning only)[.,]?\s*/i,'')
     .replace(/\ba estimate\b/gi,'an estimate')
     .replace(/\bself-pay scenario\b/gi,'self-pay estimate')
@@ -162,8 +211,8 @@ function budgetNote(b:Budget,lang:PatientLanguage) {
   return b.standardNote || b.standard
 }
 
-const emptyEstimate=(s:string)=>!s.replace(/[。；，\s]|估算|估价|费用|自费|仅供|仅作|参考|非正式报价|预算|以上|按次|以医院账单为准|实际以医院为准|元|本次/gu,'')
-const derived=/模型|情景|口径|公开价|目录价|公示|指导价|估算依据|估价依据|费用示例|门诊示例|估算示例|照射示例|封顶示例|示例估算|常规方案按常规|按区间中点|基准|核价|非正式报价|未取得|资料链|系统估算|人工智能|\b(?:models?|mod[èe]l[oa]s?|model(?:l)?ed|modelad[oa]s?|scenario|ai|llm|machine[- ]generated|midpoint of each range|ponto médio dos intervalos|titik tengah (?:kisaran|julat))\b/i
+const emptyEstimate=(s:string)=>!s.replace(/[。；，\s]|估算|估价|费用|自费|仅供|仅作|参考|决策|非正式报价|预算|以上|以下|这[是份]|为|仅为|建模|按常规|按次|以医院账单为准|实际以医院为准|元|本次/gu,'')
+const derived=/模型|情景|口径|公开价|目录价|公示|指导价|估算依据|估价依据|费用示例|门诊示例|估算示例|照射示例|封顶示例|示例估算|常规方案按常规|常规[A-Z][A-Z0-9+-]{1,15}常规方案|评估（不是推荐）|按区间中点|基准|核价|非正式报价|未取得|资料链|系统估算|人工智能|\b(?:models?|mod[èe]l[oa]s?|model(?:l)?ed|modelad[oa]s?|scenario|ai|llm|machine[- ]generated|midpoint of each range|ponto médio dos intervalos|titik tengah (?:kisaran|julat))\b/i
 
 // A case label is not a clinical conclusion. Some early drafts put a whole
 // assessment under "condition". Keep the complete, qualified noun phrase.
@@ -176,12 +225,16 @@ function caseLabel(raw:string, lang:PatientLanguage) {
       .replace(/^(?:你|患者)?自述(?:\d{1,3}岁(?:男性|女性|男|女)?[、 ]?)?(?:刚确诊|新确诊)?/,'自述')
       .replace(/^(?:你患有?|你目前记录为|你被诊断为)/,'自述')
     if(topic.length<2||topic.length>32||/^(?:患者|你|自述$)|\d+岁|[\d.]{5}|(?:和|与|或|待)$/.test(topic))return full
+    const qualify = (term:string) => topic.endsWith('）')
+      ? topic.replace(/（([^（）]+)）$/,(_, prior:string) =>
+          prior==='待确认' && term==='待明确诊断' ? '（'+term+'）' : '（'+prior+'，'+term+'）')
+      : topic+'（'+term+'）'
     if(/疑似|可能|考虑|待排|尚未确诊|未确诊|待确诊|不能排除/.test(full) && !/疑似|可能|考虑|待排|尚未确诊|未确诊|待确诊|不能排除/.test(topic))
-      return topic+'（待明确诊断）'
+      return qualify('待明确诊断')
     const history=full.replace(/[，；](?:需|应|要)(?:先)?(?:确认|排除|核实|判断|评估)[^。；]*/g,'')
     if(/(?:复发|转移|耐药|术后|既往治疗)/.test(history) && !/(?:复发|转移|耐药|术后|既往治疗)/.test(topic) &&
       !/(?:既往治疗|复发|转移|耐药).{0,5}(?:不详|未知|待确认|未提供)/.test(full))return full
-    if(!/分期/.test(topic)&&/分期.{0,10}(?:待|未)|未.{0,5}分期/.test(full))return topic+'（分期未明）'
+    if(!/分期/.test(topic)&&/分期.{0,10}(?:待|未)|未.{0,5}分期/.test(full))return qualify('分期未明')
     if(/自述|初诊|疑似|待|考虑|可能|待排|未确诊/.test(topic))return topic
     return topic+'（咨询）'
   }
@@ -192,6 +245,104 @@ function caseLabel(raw:string, lang:PatientLanguage) {
   if(/^(?:reported|possible|suspected|self-reported|suspeita de|sugestivo de|relato de|dugaan|riwayat|disyaki|kemungkinan)\s/i.test(subject))return subject
   return full
 }
+// The heading already asks the reader what is still unclear. Earlier
+// reports echoed a writing instruction about "eliminating the unknown".
+// Keep the individual finding, its consequences and how it can be assessed.
+function decisionText(text:string,locale:string) {
+  if (locale === 'en') {
+    const content = text.replace(/^(?:the )?(?:biggest|main|key|largest) (?:unknown|uncertainty|variable)(?: is |: )/i,'')
+    return content && content !== text ? content[0].toUpperCase()+content.slice(1) : text
+  }
+  if (locale !== 'zh') return text
+  const content=text.replace(/^(?:现在|目前|当前)?(?:最大|主要)的?(?:变数|未知(?:项|因素)?|不确定性)(?:是|为|在于|[：:])\s*/,'')
+  if (!content || content===text) return text
+  // Match only a detached statement of what resolves the question. Keep
+  // clinical phrases such as "消除疼痛" and "无法消除风险" untouched.
+  const question = content
+    .replace(/^([^，；。]{1,22}?(?:不足|不够|异常|不稳|不佳))需(?:要)?([^，；。]{2,32})(?=[，；。]|$)/u,'如果$1，是否需要$2')
+    .replace(/([。；])谁能确认[：:]/g,'$1')
+  return question.replace(/([；。，])(?:请)?(?:需(?:用|凭|以)?|用|通过)([^；。]{2,74}?)(?:后可|后|来|可)?消除(?:大部分不确定性)?(后)?(?=[,，。；]|$)/gu,
+    (all,_sep:string,raw:string,then?:string)=>{
+      if (!/影像|结果|评估|确认|复核|面诊|测量|检查|查体|化验|会诊|诊断|资料|病理|分期|检测|病历|片子|超声|[A-Z]{2}/.test(raw) ||
+        /(?:不|未|不能|无法|未必|难以|有望|可以|能够|能否|逐步|尽量|尽快|避免|如何|彻底)$/.test(raw)) return all
+      const source = raw
+        .replace(/([和、与])医生(面诊|检查|测量)/g,'$1$2')
+        .replace(/骨(?:宽度高度|高度宽度)/g,'骨高度和宽度')
+        .replace(/影像加(当面)?查体/g,'影像和$1查体')
+        .replace(/在国内复核$/,'的复核结果')
+      if (then) return '。医生结合'+source+'作出判断后'
+      if (/^由.{1,12}复核$/.test(source)) return '。这需要'+source
+      if (/，由[^，；。]{2,18}复核$/.test(source)) return '。可结合'+source+'判断'
+      if (/书面|正式评估|询价|排期/.test(source))
+        return '。可参考'+source.replace('自费询价','的自费报价')+'进一步了解'
+      if (source.indexOf('确认')>0 && !source.endsWith('确认'))
+        return '。医生可结合'+source
+      return '。医生可结合'+source+'进一步判断'
+    })
+}
+
+function decisionCopy(b: Budget, locale: PatientLanguage) {
+  if (locale !== 'zh') return
+  if (b.planComparison)b.planComparison=b.planComparison.replace(/后台服务与设备费更高/g,'可能增加设备使用和配套服务费')
+  for (const row of b.guide?.faq ?? []) {
+    if (/^(?:如果|哪些)?检查结果变化(?:后)?[，,]?(?:为什么)?(?:费用)?(?:会|可能|可能会)多花钱[？?]$/.test(row[0]))
+      row[0]='检查结果不同，哪些情况可能需要另付费？'
+  }
+  const feeHint=budgetNote(b,locale)
+  for (const lines of [b.reminders, b.patientReminders]) {
+    if (!lines) continue
+    for (let i=0;i<lines.length;i++) {
+      lines[i]=lines[i]
+        .replace(/^(?:(?:以上为|估算是|费用为)?自费(?:估算|预算)?，)?依据(?:是)?主诉[与和、][与和、主诉常规口腔种植收费结构项目参考价科室单元假设条件区间]{2,24}(?:估算|推导|拆分)?。?$/,feeHint)
+        .replace(/^(?:这是同一服务范围下的估算|仅作预算(?:决策参考|比较)|仅用于预算决策|自费与主诉拆分|估算基于自费与(?:公开参考|参考价)|项目按公开常规自费拆分|不能(?:作为|当作?)(?:个人)?(?:治疗|付款)?(?:承诺(?:价格)?|依据|方案))。?$/,feeHint)
+        .replace(/^不能当作国际患者实付或保证。?$/,'预约前可以问医院，国际患者选择普通门诊或国际门诊，费用有哪些差别。')
+        .replace(/^以上为未获医院正式报价的自费估算，仅用于比较预算，不构成治疗建议或排期承诺。?$/,'请先和医生讨论方案，再向医院确认费用和可预约的日期。')
+        .replace(/^以上为未确诊资料下的评估估算。?$/,'目前按初步评估估算，诊断明确后再看后续治疗费用。')
+        .replace(/^估价依据当前主诉和牙科常规，资料不足时只作评估预算。?$/,'这次先按你描述的情况估算口腔评估费用。医生检查后，可以再了解修复方案和费用。')
+        .replace(/^依据是([^，。；]+自费)，不能当作个人方案或承诺。?$/,'按$1估算。适合你的方案还要与医生讨论。')
+        .replace(/^(?:估算仅按自费合作机构|按自费合作机构(?:估算)?)。?$/,'这里按合作机构的自费方案估算，预约前可以请对方列明包含的服务。')
+        .replace(/^(?:本估算是自费预算|以上为估算|仅为自费预算)[，；](?=.)/,'')
+        .replace(/^(?:估算仅?按|估算(?:仅)?基于)(?:合作机构)?自费(?:合作机构)?[和与]([^，。；]{2,36}?)的?假设(?=[，。；]|$)/,(_,item:string)=>item==='主诉'?'按你描述的情况估算自费支出':'按'+item+'估算自费支出')
+        .replace(/^自费与([^。，；]{2,24})参考。$/,'按$1估算自费支出。')
+        .replace(/，仅为假设(?=。|$)/g,'')
+        .replace(/资料复用由接诊方决定/g,'已有资料能否沿用，由接诊医生判断')
+        .replace(/资料未上传(?=。|$)/g,'如果有检查资料，可以发来一起评估')
+        .replace(/^估算基于自费与公开参考，未核实时仅作预算范围。?$/,feeHint)
+        .replace(/；未核实医院不能外推到全国。/g,'。各医院的收费可能不同。')
+        .replace(/仅作评估备选且无可靠全疗程总价/g,'可作为备选方案先做评估，疗程费用取决于评估后的治疗计划')
+        .replace(/不能外推到全国或未核实医院/g,'其他医院的收费可能不同')
+    }
+  }
+}
+
+// Use the same service name in its heading, the price comparison and any
+// quotation in the explanation. Keep self-pay status without a second verb.
+function serviceTitle(text:string, field?:string) {
+  const asTitle=(s:string)=>s.replace(/[。；]+$/,'').replace(/，自费估算$/,'（自费）')
+  if(field==='standard'||field==='alternative'||field==='method'||field==='label')return asTitle(text)
+  return text.includes('。”') ? text.replace(/“([^“”\n]{1,138}。)”(?=估算|计算|比较|的费用|方案)/g,(_,name:string)=>'“'+asTitle(name)+'”') : text
+}
+
+// A pending internal check is not a useful instruction. State who can
+// answer it and what decision depends on it. Clinical uncertainty stays.
+function patientDecisionText(value:string,field:string|undefined,locale:string) {
+  if(locale==='en')return value.replace(
+    /The key difference is that this option covers ([^,.]+) only, while a treatment option would add confirmed diagnosis, therapy and follow-up and cannot be priced from current materials\./ig,
+    'This estimate covers $1 only. Once the diagnosis is clear, ask which treatments and follow-up visits you might need and what they would cost.')
+  if(locale!=='zh')return value
+  let s=value.replace(/参考参考费用/g,'参考费用')
+    .replace(/，待核资料(?=[。；]|$)/g,'（需结合病历复核）')
+    .replace(/列出手术指征待核点/g,'判断还需要哪些信息才能决定是否手术')
+    .replace(/^(骨量与[^。；，]+)待核(?=[。；]|$)/g,'可请医生评估$1')
+    .replace(/；非正式估算(?=[。；]|$)/g,'')
+    .replace(/为参考非报价/g,'为估算费用')
+    .replace(/影像和医院书面确认进一步了解，未核实前不承诺排期或疗效/g,'影像了解可选方案，具体时间请以医院回复为准')
+    .replace(/未核实你适合哪种术式/g,'需要医生评估哪种术式适合你')
+  if(field==='timingLabels')s=s.replace(/分段居住待定/g,'按每次到院安排住宿')
+    .replace(/停留时长待(?:评估|定)/g,'停留时间视就诊安排而定')
+  return s
+}
+
 export function patientWording(report:GeneratedReport, locale:string) {
   if(!patientLanguage(locale))return
   const clinics=report.aning?.team?.hospitals
@@ -207,17 +358,36 @@ export function patientWording(report:GeneratedReport, locale:string) {
       const field=Array.isArray(value)?parent:pricedNote?'medicalNote':k
       if(typeof v!=='string'){walk(v,field);continue}
       if(/^https?:\/\//i.test(v))continue
-      const text=localizeSite?hospitalInChinese(v):v
+      // Keep the patient ledger and its summary in sync. A cost increment
+      // is not a clinical term such as bone or soft tissue augmentation.
+      const charge=locale==='zh' && (parent==='medical'||parent==='breakdown') && k==='item' ? patientChargeName(v) : v
+      const localized=localizeSite?hospitalInChinese(charge):charge
+      const text=locale==='zh' ? priceConditions(comparisonWording(localized.replace(/覆盖义疹/g,'覆盖义齿')),field) : localized
       const stripped=contingentCosts(withoutInstructions(text.replace(processPrefix,'')),locale)
       const plain=stripped===v&&!derived.test(v) ? v : plainText(stripped,locale)
-      const revised=patientCostText(plain,field,locale)
+      const clean=patientCostText(plain,field,locale)
+      const caption=locale==='en' ? patientEstimate(clean,field)
+        : locale==='zh' ? serviceTitle(clean,field) : clean
+      // Resolve the service and the remaining question before polishing the
+      // final sentence. An archived view must not need a second render.
+      const decision=field==='uncertainty' ? decisionText(caption,locale) : caption
+      const revised=patientDecisionText(decision,field,locale)
       if(revised!==v)Object.assign(value,{[k]:revised})
     }
   }
   walk(report)
   report.disease=caseLabel(report.disease,locale)
   const b=report.aning?.budget
-  if(b)alignCostCaption(b,locale)
+  if(b) {
+    const team=report.aning?.team
+    if(locale==='zh' && team && team.quoteNote==='' && !team.costFactors)
+      team.quoteNote='确定方案后，可以请医院分别列出已包含的项目、另收费的条件和你需要自付的金额。'
+    decisionCopy(b,locale)
+    // Align the final sentences, after legacy field names and editorial
+    // labels have been resolved, in both restored and newly generated views.
+    if(locale==='zh' || locale==='en')alignPlanExplanation(b)
+    alignCostCaption(b,locale)
+  }
   if(!b?.standard || !b.patientReminders?.length)return
   if(!b.patientReminders[0]||emptyEstimate(b.patientReminders[0]) ||
     b.patientReminders[0]===b.standardNote || b.patientReminders[0]===b.patientReminders[1]) {

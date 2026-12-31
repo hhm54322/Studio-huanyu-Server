@@ -1,8 +1,10 @@
 import type { GeneratedReport } from '../types.js'
 import type { Evidence } from './catalog.js'
 import { hip, knee, projects } from './projects.js'
+import { insuredAmount } from './selfPay.js'
+import { approvedUrl, validPackageTerm } from './directory.js'
 import { currentReference, hasOtherSite } from './providerSheet.js'
-import { productItem } from './benchmarks.js'
+import { describeHospitalCost } from '../hospitalCosts.js'
 
 type Budget = GeneratedReport['aning']['budget']
 export type Episode = Pick<Budget,'standard'|'alternative'|'standardNote'|'alternativeNote'|'alternativeCny'|'alternativeBasis'|'medical'|'costAdvice'|'extras'|'planComparison'> &
@@ -131,20 +133,26 @@ export function reconcileJointEpisode(b:Episode,lang:Language,e:EpisodeEvidence,
   const name=hip.test(b.standard)?'hip':knee.test(b.standard)?'knee':undefined
   if(!name || robot.test(b.standard))return false
   const issuer=name==='hip'?'zjuHip':'zjuKnee'
-  const records=e.records?.filter(r=>r.id===issuer && r.url===projects[issuer].url) ?? []
+  const records=e.records?.filter(r=>r.id===issuer) ?? []
   const source=records.length===1 ? records[0] : undefined
-  const oldBase=name==='hip'?39000:36000
-  const packageRow=b.medical.find(r=>pack.test(r.item) && same(r.cny,[oldBase,oldBase]))
   const requested=site.test(need)
-  if(!packageRow)return false
-  const packageText=[packageRow.item,packageRow.note,b.standardNote].join(' ')
+  const named=site.test(b.standard+' '+b.standardNote)
+  // A legacy amount is useful only for identifying which old copy to remove.
+  // It must never authorise a price or determine the year of a new offer.
+  const oldBase=name==='hip'?39000:36000
   const historicTerms=/standard preoperative tests, routine nursing and a standard ward(?: stay)?\. The implant is separate|five standard ward nights|four standard ward nights|含术前常规检查、常规护理和普通病房/i
-  if(!(site.test(packageText) || (source && (requested || historicTerms.test(packageText)))))return false
+  const packages=b.medical.filter(r=>pack.test(r.item) && !robot.test(r.item) &&
+    (named || requested || site.test(r.item+' '+r.note) ||
+      (same(r.cny,[oldBase,oldBase]) && historicTerms.test(r.note+' '+b.standardNote))))
+  if(!packages.length)return false
+  const packageRow=packages[0]
+  const packageText=[packageRow.item,packageRow.note,b.standardNote].join(' ')
   const implant=b.medical.find(r=>r!==packageRow && jointImplant.test(r.item))
   const t=words[lang]
   const request=need.replace(/one hospital stay|one hospital admission|one hospitalisation|inpatient hospital stay|hospital stay|hospital admission/gi,'')
-  const anonymous=!requested && !hasOtherSite(request) && !targeted.test(request)
-  const canUseWhole=anonymous && name==='hip' && hip.test(need) && primary.test(need) && implant &&
+  const anonymous=packages.length===1 && !requested && !named && !site.test(packageText) && !hasOtherSite(request) && !targeted.test(request)
+  const payerMismatch=insuredAmount(need,b.standard,b.standardNote,packageRow.item,packageRow.note)
+  const canUseWhole=!payerMismatch && anonymous && name==='hip' && hip.test(need) && primary.test(need) && implant &&
     !unsuitable.test(need+' '+b.standard) && !differentStay(need+' '+packageText,5) &&
     !/普通部|普通门诊|特需|VIP|医保|domestic|ordinary department|general department|children|pediatric|儿童/i.test(need+' '+b.standardNote) &&
     !site.test(b.standard+' '+packageRow.item) &&
@@ -171,11 +179,17 @@ export function reconcileJointEpisode(b:Episode,lang:Language,e:EpisodeEvidence,
   // A package excluding prostheses has no full-patient total. Expiry of the
   // publication also invalidates its *partial* amount. Never infer the issuer
   // from a matching number, a recommended hospital, or a competitor.
-  const verified=requested && !hasOtherSite(request.replace(site,'')) && source &&
-    currentReference(source,projects[issuer].url) && source.validThrough &&
-    source.validThrough>=new Date(Date.now()+8*3600000).toISOString().slice(0,10) &&
-    source.validThrough==='2026-12-31' && source.items.filter(x=>x.source===issuer &&
-      x.method===name && x.code==='Standard' && x.currency==='CNY' && x.unit==='case' && x.amount===oldBase).length===1 &&
+  const standards=source?.items.filter(x=>x.source===issuer && x.method===name && x.code==='Standard') ?? []
+  const tariff=standards.length===1?standards[0]:undefined
+  const meta=projects[issuer]
+  const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10)
+  const verified=packages.length===1 && requested && !hasOtherSite(request.replace(site,'')) && source &&
+    approvedUrl(issuer,source.url) && source.issuer===meta.name && source.scope===meta.scope && source.date===meta.date &&
+    currentReference(source,source.url) && Date.now()-Date.parse(source.checkedAt)<6*3600000 &&
+    validPackageTerm(source.validThrough,today) && tariff && tariff.currency==='CNY' && tariff.unit==='case' &&
+    Number.isSafeInteger(tariff.amount) && tariff.amount>0 && same(packageRow.cny,[tariff.amount,tariff.amount]) &&
+    !payerMismatch && !/普通部|普通门诊|ordinary department|general department/i.test(need+' '+b.standardNote) &&
+    !hasOtherSite(packageRow.item.replace(site,'')) &&
     primary.test(need) && !unsuitable.test(need+' '+b.standard) && !differentStay(need+' '+packageText,name==='hip'?5:4) && !!implant
   for (const r of b.medical) {
     if(r===packageRow && verified)continue
@@ -191,13 +205,12 @@ export function reconcileJointEpisode(b:Episode,lang:Language,e:EpisodeEvidence,
 }
 
 const captions = {
-  zh:['一次普通门诊和单眼检查','含标准假体和住院康复','询价重点','单眼初诊参考','普通门诊一次和单眼检查，先向眼科确认是否需要加做检查。'],
-  en:['One visit and single-eye tests','Includes a standard implant and inpatient rehab','Ask for a quote for','Single-eye visit','One general consultation and tests of one eye. Ask which additional tests you need.'],
-  ms:['Satu lawatan dan ujian sebelah mata','Termasuk implan standard dan pemulihan di wad','Minta sebut harga','Lawatan sebelah mata','Satu konsultasi biasa dan ujian sebelah mata. Semak ujian tambahan yang perlu.'],
-  id:['Satu kunjungan dan tes satu mata','Termasuk implan standar dan rehabilitasi rawat inap','Tanyakan biaya','Kunjungan satu mata','Satu konsultasi umum dan tes satu mata. Tanyakan tes tambahan yang diperlukan.'],
-  pt:['Uma consulta e exames de um olho','Inclui prótese padrão e reabilitação na internação','Solicite o preço de','Consulta para um olho','Uma consulta geral e exames de um olho. Confirme quais exames adicionais serão necessários.'],
+  zh:['一次普通门诊和单眼检查','含标准假体和住院康复','普通门诊一次和单眼检查，先向眼科确认是否需要加做检查。'],
+  en:['One visit and single-eye tests','Includes a standard implant and inpatient rehab','One general consultation and tests of one eye. Ask which additional tests you need.'],
+  ms:['Satu lawatan dan ujian sebelah mata','Termasuk implan standard dan pemulihan di wad','Satu konsultasi biasa dan ujian sebelah mata. Semak ujian tambahan yang perlu.'],
+  id:['Satu kunjungan dan tes satu mata','Termasuk implan standar dan rehabilitasi rawat inap','Satu konsultasi umum dan tes satu mata. Tanyakan tes tambahan yang diperlukan.'],
+  pt:['Uma consulta e exames de um olho','Inclui prótese padrão e reabilitação na internação','Uma consulta geral e exames de um olho. Confirme quais exames adicionais serão necessários.'],
 }
-const enquiry=/^(?:向院方索取分项报价|请向医院索取分项自费报价|Request an itemised hospital quote|Ask the hospital for an itemised quote|Minta rincian biaya dari rumah sakit|Minta (?:pecahan kos|sebut harga terperinci) daripada hospital|Peça um orçamento detalhado ao hospital|Solicite um orçamento detalhado ao hospital|—)$/i
 const includesQuestion=/包含|包括|含哪些|怎么估|估价能|估价依据|估价可靠|估价.{0,8}程度|what (?:would i pay|is included|does .+ (?:include|cover))|o que (?:inclui|está incluído)|apa (?:saja )?yang (?:termasuk|disertakan|tercakup)/i
 const additional=/额外|另计|extra|additional|tambahan|adiciona/i
 
@@ -210,7 +223,7 @@ export function alignEpisodeCopy(a:GeneratedReport['aning'],lang:Language){
   const basis=a.pricing?.budgetBasis
   const eye=!!basis?.source && ['bjVision','xhVision'].includes(basis.source) && basis.kind==='posted' && b.medical.length>1 && b.medical.every(r=>r.cny)
   const joint=basis?.source===primaryHip.code && basis.kind==='self-pay'
-  const [visit,included,ask,visitScope,check]=captions[lang]
+  const [visit,included,check]=captions[lang]
   if(b.guide?.captions && (eye || joint))b.guide.captions[0]=eye?visit:included
   if(eye)b.costAdvice=check
   for(const qa of b.guide?.faq??[]){
@@ -221,20 +234,5 @@ export function alignEpisodeCopy(a:GeneratedReport['aning'],lang:Language){
         qa[1]=words[lang].exclusion
     }
   }
-  const high=b.medical.filter(x=>!!x.cny).sort((x,y)=>y.cny![0]+y.cny![1]-x.cny![0]-x.cny![1])[0]
-  const product=basis?.source==='product-required' && b.medical.find(x=>!x.cny && productItem.test(x.item))
-  const request=product || b.medical.find(x=>!x.cny) || high
-  for(const h of a.team?.hospitals??[]){
-    if(!enquiry.test(h.fee||'') && !/待(?:医院)?核实|数万元|几万元|同城可转诊|pending verification|to be verified|a confirmar|perlu (?:disahkan|dikonfirmasi)/i.test(h.fee||'') &&
-        h.feeLabel!==ask && h.feeLabel!==visitScope)continue
-    if(eye && basis?.source==='xhVision' && /^(?:上海(?:交通大学医学院附属)?新华医院|Xinhua Hospital(?:, Shanghai)?)$/i.test(h.name.trim()) &&
-        /上海|Shanghai/i.test(h.city)){
-      h.feeLabel=visitScope
-      h.fee='CNY '+b.medical.reduce((n,r)=>n+r.cny![0],0)
-      continue
-    }
-    if(!request)continue
-    h.feeLabel=ask
-    h.fee=product?product.item:(request.chartLabel||request.item)
-  }
+  for (const h of a.team?.hospitals ?? []) describeHospitalCost(h, a, lang)
 }

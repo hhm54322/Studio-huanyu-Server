@@ -82,39 +82,39 @@ export function timingLabelIssue(index: number, text: string, locale: string, ha
       'Explain how the first visit is scheduled. Do not repeat the heading.',
       'Say what determines the next step or the pace of care. Do not repeat the heading.',
     ][index]
+  if (/^(?:(?:停留|初诊|周期|治疗|费用|日期|时间|排期|安排|时长|疗程)*待(?:定|确认|核实|安排)|(?:to be |not yet )?(?:determined|confirmed)|tbc|tbd|pending|unknown|pending confirmation)$/i.test(label))
+    return locale === 'zh' ? '说明由谁或根据什么安排，不使用空缺标记。' : 'Give the deciding factor or who confirms it.'
   if (locale !== 'zh') return ''
   const limit = index === 2 && hasPeriod ? 10 : 7
   const length = Array.from(text).length
   const topic = ['停留', '初诊预约', '治疗节奏'][index]
-  if (index === 1 && length > limit)
-    return '用四个字表达初诊按预约安排，必须含预约或按约。只写答案。'
   if (length > limit)
     return (
       '当前' +
       length +
-      '字，过长。用四个汉字回答' +
+      '字，过长。用不超过' + limit + '字直接回答' +
       topic +
-      '由什么决定。只要答案，禁止问句、数字、标点。'
+      '由什么决定。保留必要条件。'
     )
   if (/如何|怎么|多久|几时|[？?]/.test(text))
-    return '只回答' + topic + '的安排，限四个字，禁止问句。'
+    return '只回答' + topic + '的安排，写简短的答案。'
   if (index === 0 && /(?:分|多|一|两|单|数)次(?:来华|入境|赴华|往返)|多趟|往返/.test(text))
-    return '来华次数未定。只写何时能确定停留安排，用四字短语，不猜入境次数。'
+    return '来华次数未定。只写何时能确定停留安排，不猜入境次数。'
   if (index === 0 && /看诊|见医生|到院就诊|预约初诊|按约到院|门诊时间|挂号|每日照射/.test(text))
     return '这里只说明停留安排如何确定，不写初诊时间。'
   if (
     index === 0 &&
-    !/停留|按|分段|阶段|就诊|后定|待定|预留|确认|决定|视|确定|再定|而定|依|安排|(?:医生|医院|院方|团队|医师)(?:来|再)?定$/.test(
+    !/停留|按|分段|阶段|就诊|后定|取决于|根据|预留|确认|决定|视|确定|再定|而定|依|安排|(?:医生|医院|院方|团队|医师)(?:来|再)?定$/.test(
       text,
     )
   )
-    return '用短语回答何时确定在华停留，含“定”字。不能只写治疗项目或影响因素。'
+    return '说明何时或根据什么确定在华停留安排。'
   if (
     index === 1 &&
-    (!/预约|按约|号源|挂号|约诊|约定|门诊排期|初诊排期/.test(text) ||
+    (!/预约|按约|号源|挂号|约诊|约定|门诊排期|初诊排期|(?:医院|院方|接诊方)(?:确认|通知|安排)/.test(text) ||
       /治疗|停留|照射|疗程|复诊|方案|初诊后|再约|每周|到初诊/.test(text))
   )
-    return '只写抵达后按预约看初诊，含预约或按约。严禁写停留、治疗或复诊安排。'
+    return '说明初诊如何预约或由谁确认日期，避免写成复诊或治疗安排。'
   return ''
 }
 

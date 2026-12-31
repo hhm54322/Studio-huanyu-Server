@@ -1,7 +1,7 @@
-import { interventionAtVisit } from './visitStageCheck.js'
+import { addedToVisit, interventionAtVisit } from './visitStageCheck.js'
 import { consultationFollowUp } from './consultationFollowUp.js'
 import { withoutInstructions } from './editorial.js'
-import { receiptClaim } from './knowledgeScope.js'
+import { consultationLabel, consultationTerms, receiptClaim } from './knowledgeScope.js'
 import { visitOpening } from './visitOpening.js'
 import { dentalDecision, preservationVisit } from './dentalVisit.js'
 import { recoverPurpose } from './clinicalPurpose.js'
@@ -9,7 +9,7 @@ import { careDirection } from './careDirection.js'
 import {
   conditional, copiedDraft, emptyCopy, forcesTests, keyItem, precondition, quotedTime, unsuitableAdvice,
 } from './guideReview.js'
-import { patientCopy, phaseCopy, triageOnly, visitStage, type PatientLanguage, type ReportContent } from './patientContext.js'
+import { patientCopy, phaseCopy, triageOnly, treatmentStage, visitStage, type PatientLanguage, type ReportContent } from './patientContext.js'
 import type { GeneratedReport } from './types.js'
 
 type Team=ReportContent['team']
@@ -155,7 +155,152 @@ function teamRoles(focus:string,lang:PatientLanguage):Material[]{
   ].map(([title,description])=>({title,description}))
 }
 
-function completeTeam(t:Team,focus:string,lang:PatientLanguage,review:boolean){
+// A team description is visible even when the doctor profiles are locked.
+// Use the visit and clinical responsibilities to name the decision the patient
+// can discuss. A role is not proof of a booked consultation or hospital service.
+function teamIntroduction(a:ReportContent,lang:PatientLanguage,topic?:string) {
+  const b=a.budget
+  const tx=patientCopy(lang)
+  const direction=careDirection(b,lang) || (topic && careDirection({standard:'',disease:topic},lang))
+  const stage=visitStage(b)
+  const matched=topic&&consultationTerms(topic)
+  const subject=[consultationTerms(b.disease)||b.disease,consultationTerms(b.standard)||b.standard,matched].join(' ')
+  const purpose=matched ? treatmentStage(matched) : stage
+  const duties=a.team.roles.map(r=>r.title+' '+r.description).join(' ')
+  if(lang==='zh'||lang==='en'){
+    const zh=lang==='zh'
+    const lead=direction?.replace(/多学科评估$/,'专科').replace(/评估$/,'')
+    const service=lead?.replace(/^[A-Z](?=[a-z])/,s=>s.toLowerCase())
+    if(stage==='consultation'||stage==='planning'){
+      // Roles alone cannot establish a joint service. An optional service
+      // or an exclusion in a fee label is not an appointment either.
+      const conditionalItem=/不含|未含|不包括|不包含|不计入|另计|另收|另约|除外|可选|按需|\b(?:excluding|excludes?|without|not includ\w*|not covered|billed separately|optional)\b/i
+      const billed=b.medical.filter(row=>row.cny && row.cny[1]>0 && (!row.billing||row.billing==='separate') &&
+        !conditionalItem.test(row.item)).map(row=>row.item).join(' ')
+      if(/风湿|rheumatolog/i.test(billed) && /骨科|orthop[ae]+dic/i.test(billed))
+        return zh?'可请风湿免疫科医生看炎症是否仍在活动，再请骨科医生说明关节结构和功能的变化分别适合怎样处理。':
+          'Ask the rheumatologist about signs of active inflammation and the orthopaedic specialist how changes in the joint affect movement and your options.'
+      if(/神经外科|neurosurg/i.test(billed) && /MRI|磁共振|影像|imaging/i.test(billed))
+        return zh?'可请神经外科医生对照影像和症状，解释哪些发现会改变原有建议、还需评估哪些风险。':
+          'Ask the neurosurgeon to compare the scans with your symptoms and explain which findings could change the original recommendation or the risks to consider.'
+      if(/多学科|\bMDT\b|multidisciplinary|tumou?r board/i.test(billed)){
+        if(/心(?:脏|血管|房)|cardiac|atrial mass/i.test(subject+' '+billed))
+          return zh?'可以先问心血管专科医生，影像和心功能结果说明了什么。再请会诊团队比较不同选择的风险。':
+            'Ask the heart specialist to explain the imaging and heart function results. The review team can then compare the risks of the options under discussion.'
+        if(/甲状腺结节|thyroid nodule/i.test(subject))
+          return zh?'可先问甲状腺专科医生，超声能帮助判断什么。会诊时，再请医生解释哪些发现会影响是否需要进一步检查。':
+            'Ask a thyroid specialist what ultrasound can clarify. At the joint review, ask which findings would warrant further tests.'
+        const clinician=lead&&/科$/.test(lead)?lead+'医生':'主诊医生'
+        return zh?'可先告诉'+clinician+'你最希望会诊解决的问题，再请医生说明各科意见是否一致、哪些结果会改变建议。':
+          'Tell the '+(service?service+' team':'lead clinician')+' what you want the joint review to clarify. Ask where the specialists agree and what might change their advice.'
+      }
+      if(/^(?:全科医学科|general medicine)$/i.test(lead||'') || /全科门诊|general outpatient consultation/i.test(billed))
+        return zh?'可先请全科医生对照症状变化、用药和检查结果，解释哪些发现值得追查、何时需要转专科。':
+          'A general physician can review symptoms, medicines and test results with you and explain which findings warrant further investigation or a specialist referral.'
+    }
+    if(/无法手术|不宜手术|inoperable|not (?:a candidate|suitable) for surgery/i.test(subject))
+      return zh?'可以请专科医生说明哪些因素限制了手术、还有哪些非手术选择，以及各自的适用条件。':
+        'Ask the specialist why surgery may not be suitable, which non-surgical options are available and what would make each a good fit.'
+    if(/术后复发监测|治疗效果评估|放化疗效果评估|response assessment|monitoring for recurrence/i.test(subject))
+      return zh?'可以先请随访医生对照治疗前后的检查，说明哪些变化要继续观察、哪些需要调整复查安排。':
+        'Ask the follow-up clinician to compare results before and after treatment and explain which changes call for monitoring or a different review schedule.'
+    // A broad topic does not identify an organ or an appropriate specialty.
+    // Give the intake team the information that actually changes routing.
+    if(!lead && /创伤|血管瘤|injury|trauma|vascular malformation|ha?emangioma/i.test(subject))
+      return zh?'先说明受影响的部位、出现时间和目前最困扰你的变化。如有影像或手术记录，可请分诊医生据此判断先看哪个科。':
+        'Tell us which part of the body is affected, when the problem began and what has changed. Any scans or surgery notes can help a triage clinician identify the right specialist.'
+    if(!lead && /罕见病|rare disease/i.test(subject))
+      return zh?'可以先按时间说说症状和看过的科室。有检查或遗传检测报告时，可请分诊医生结合已有结果，判断先找哪类专科。':
+        'A brief timeline of symptoms and previous consultations can help a triage clinician choose the right specialist. Include any test or genetic reports you already have.'
+    if(!lead && /衰老干预|慢病调理|chronic disease|healthy ageing/i.test(subject))
+      return zh?'可先告诉全科医生你希望改善什么、正在用哪些药，再讨论哪些检查或专科咨询对你有帮助。':
+        'Tell a general physician what you would like to improve and which medicines you take. Ask which tests or specialist reviews would be useful for your goals.'
+    if(preservationVisit(subject))
+      return zh?'可先问牙体牙髓科医生，患牙还剩多少健康牙体、能否保留，以及修复后能否正常咀嚼。':
+        'Ask an endodontist how much healthy tooth remains, whether the tooth can be saved and how it could be restored for chewing.'
+    if(purpose==='cell')
+      return zh?'先请血液科医生结合分型和既往治疗判断是否适合做 CAR-T 评估，再和细胞治疗团队讨论采集和回输条件。':
+        'Ask a haematologist whether your diagnosis and previous treatment warrant a CAR-T assessment. The cell therapy team can then explain what collection and infusion would involve.'
+    if(purpose==='implant' || (lead && /口腔|dental/i.test(lead) &&
+      /缺牙|牙缺失|牙列缺损|种植评估|种植牙|牙种植|missing teeth|dental implants?/i.test(subject) &&
+      !/不(?:想|考虑|做|接受|适合)种植|no implants?|without (?:dental )?implants?/i.test(subject)))
+      return zh?'可以先问口腔种植医生，缺牙处的骨量能否支持种植。修复医生可以帮你比较咬合、外观和复诊次数。':
+        'An implant dentist can assess the bone where teeth are missing. A restorative dentist can compare the options for your bite, appearance and follow-up visits.'
+    if(purpose==='radiation')
+      return zh?'可先请放疗科医生结合病理和影像判断是否适合放疗，再比较照射范围和对周围组织的影响。':
+        'Ask a radiation oncologist whether radiation is an option in light of your pathology and scans, which area it would target and how nearby tissues might be affected.'
+    if(/甲状腺结节|thyroid nodule/i.test(subject))
+      return zh?'可以先问甲状腺专科医生，超声能看出哪些特征、哪些情况需要进一步检查。':
+        'A thyroid specialist can explain what an ultrasound can show and which findings would warrant further tests.'
+    if(purpose==='surgery' && /脊柱|腰椎|颈椎|椎间|spine|spinal|lumbar/i.test(subject))
+      return zh?'先请脊柱专科医生对照影像、症状和查体，判断手术可能改善哪些不适、还有哪些选择。':
+        'A spine specialist can compare your symptoms and examination with your scans to explain what surgery might improve and what other options you have.'
+    if(purpose==='surgery' || (stage==='treatment' && /手术指征|术式选择|手术风险|surgical options/i.test(duties))){
+      const who=lead && /外科|专科|骨科|眼科/.test(lead)?lead+'医生':'外科医生'
+      return zh?'可以先请'+who+'比较手术与其他选择的预期改善、风险和恢复时间。':
+        'Ask a surgeon to compare the likely benefits, risks and recovery time of surgery with your other options.'
+    }
+    if(lead && /乳腺|breast/i.test(lead))
+      return zh?'可先请乳腺专科医生对照影像和已有病理结果，说明哪些发现会影响下一步选择。若结果不一致，再讨论是否需要复阅。':
+        'Ask a breast specialist which findings on scans or existing pathology reports could change your options. If the findings disagree, ask whether a second review would help.'
+    if(lead && /血液|haematolog/i.test(lead))
+      return zh?'可先请血液科医生看已有化验和病理结果，判断能否明确分型、还缺哪些会影响治疗选择的资料。':
+        'A haematologist can check whether existing laboratory and pathology results clarify the subtype and what else could affect treatment choices.'
+    if(lead && /肿瘤|肉瘤|oncolo|sarcoma/i.test(lead)){
+      const who=lead+(/科$/.test(lead)?'医生':'专科医生')
+      return zh?'可先请'+who+'说明哪些检查结果会影响方案。若病理结论有分歧，再问是否需要病理科复阅切片。':
+        'Ask the '+service+' team which findings could change your options. If pathology opinions differ, ask whether a pathologist should review the slides.'
+    }
+    if(lead && /风湿|rheumatolog/i.test(lead))
+      return zh?'可先请风湿免疫科医生结合关节肿痛的变化和已有检查，判断炎症是否仍在活动、怎样安排复查。':
+        'Ask a rheumatologist what changes in joint pain or swelling and any test results suggest about inflammation, and when to follow up.'
+    if(lead && /骨科|脊柱|orthopaedic|spine/i.test(lead))
+      return zh?'可请'+lead+'医生对照查体和影像，解释哪些变化能说明你的不适、哪些情况可以先考虑非手术治疗。':
+        'Ask the '+service+' team which findings on examination or imaging could explain your symptoms and when non-surgical care might be an option.'
+    if(lead && /神经外科|neurosurg/i.test(lead))
+      return zh?'神经外科医生可以结合症状和影像，说明哪些情况适合随访观察、哪些需要进一步评估。':
+        'A neurosurgeon can review symptoms and scans with you and explain when monitoring or further evaluation may be appropriate.'
+    if(lead && /眼科|ophthalmolog/i.test(lead))
+      return zh?'可先请眼科医生根据视力变化和既往检查，说明需要重点看眼睛的哪些部位、结果会怎样影响处理。':
+        'An ophthalmologist can discuss which parts of the eye to examine based on changes in your vision and how the findings might affect care.'
+    if(lead){
+      const who=lead+(/科$|中心$/.test(lead)?'医生':'专科医生')
+      return zh?'可先请'+who+'对照症状和已有检查，说明哪些问题能在初诊解决，哪些需要复诊。':
+        'Ask the '+service+' team what your symptoms and any existing results can clarify at the first visit, and what may need a follow-up.'
+    }
+    if(matched && topic)return zh?'预约时可说明你想咨询“'+topic+'”，请门诊帮你找有相关接诊经验的医生，问清初诊能判断哪些问题。':
+      'When booking, mention your question about '+topic+'. Ask for a doctor experienced in this area and check what the first visit can clarify.'
+  }
+  return tx('不确定挂哪个科时，可先告诉门诊最困扰你的症状、出现时间和变化，请分诊人员帮你选择首诊医生。',
+    'If you are unsure which clinic to choose, tell the triage team what concerns you most, when it began and how it has changed. They can help identify whom to see first.',
+    'Informe a queixa principal e quando começou para escolher o médico da primeira consulta. Pergunte quais resultados podem mudar a decisão.',
+    'Sampaikan keluhan utama dan kapan mulai terasa agar klinik dapat membantu memilih dokter pertama. Tanyakan hasil mana yang dapat mengubah pilihan.',
+    'Nyatakan masalah utama dan bila ia bermula supaya klinik dapat membantu memilih doktor pertama. Tanya keputusan mana yang boleh mengubah pilihan.')
+}
+
+// A department can explain what another review would add. A routine
+// appointment does not mean a group will jointly treat or examine the patient.
+function needsClinicalLead(value:string, review:boolean) {
+  if(/先找哪类医生、能帮你判断什么|先咨询.{0,45}再按需要请相关专科参与|Ask which other specialists would help|岗位协作|核算可行性|初诊医生汇总，专科医生分别核对|leads the question|(?:翻译|协调员)(?:向你)?(?:决定|制定|解释|解读)(?:可行|治疗|诊疗|检查)|(?:interpreter|coordinator) (?:decides|determines|selects) (?:your |the )?(?:therapy|treatment)/i.test(value))return true
+  if(!review)return false
+  if(interventionAtVisit(value)||addedToVisit(value)||/^(?:the )?coordinator (?:confirms the pathway|opens your file)/i.test(value))return true
+  return value.split(/[。；;.!?！？]/).some(part=>
+    !/是否|需不需要|如需|若需|必要时|可以|建议|可请|考虑|是否需要|\b(?:ask|could|may|if|whether|might|consider|when needed)\b/i.test(part) &&
+    /一同|一起(?:确认|制定|定方案)|联合会诊|多学科讨论|复核证据|并行复核|制作牙冠|制作假牙|牙周科(?:先|负责)控制|(?:翻译|费用顾问).{0,20}(?:解释|衔接|治疗|方案)|\b(?:coordinator|triage) (?:confirms|opens|arranges|gathers)|\b(?:joint opinion|review (?:you |your (?:records|case) )?together|before a plan is chosen|the lab completes|pathologists? re-read|coordination (?:turns|and billing)|then judge whether|coordinators? keep|each answers?)\b/i.test(part))
+}
+
+export function clinicalLead(a:ReportContent,lang:PatientLanguage,topic?:string){
+  const value=a.team.teamOverview
+  const stage=visitStage(a.budget)
+  const review=stage==='consultation'||stage==='planning'
+  if(!value || notReady(value,review) || needsClinicalLead(value,review) ||
+    /保证|保障|必备|都要看|一同会诊|同步教|负责.{0,6}(?:翻译|陪同)|给过渡期建议|快速|全程|承诺|每位|一定|强强|[一二三四五]人团队/.test(value))
+    return teamIntroduction(a,lang,topic && consultationLabel(topic,lang))
+  return value
+}
+
+function completeTeam(a:ReportContent,focus:string,lang:PatientLanguage,review:boolean,topic?:string){
+  const t=a.team
   const tx=patientCopy(lang)
   const roles=teamRoles(focus,lang)
   const titles=new Set<string>()
@@ -169,13 +314,7 @@ function completeTeam(t:Team,focus:string,lang:PatientLanguage,review:boolean){
     titles.add(slot.title)
   }
   t.roles=roles
-  if(notReady(t.teamOverview,review) || /保证|保障|必备|都要看|一同会诊|同步教|负责.{0,6}(?:翻译|陪同)|给过渡期建议|快速|全程|承诺|每位|一定|强强|[一二三四五]人团队/.test(t.teamOverview||'')){
-    t.teamOverview=tx('先咨询'+focus+'，再按需要请相关专科参与。',
-      'Start with '+focus+'. Ask which other specialists would help with your decision.',
-      'Comece por '+focus+'. Pergunte quais outras especialidades podem ajudar na decisão.',
-      'Mulai dari '+focus+'. Tanyakan spesialis lain yang dapat membantu keputusan Anda.',
-      'Mulakan dengan '+focus+'. Tanya pakar lain yang boleh membantu anda membuat keputusan.')
-  }
+  t.teamOverview=clinicalLead(a,lang,topic)
   if(notReady(t.teamCaption,review) || t.teamCaption===t.teamOverview)delete t.teamCaption
   if(notReady(t.rolesHeading,review))t.rolesHeading=tx('就诊时，哪些问题可以问谁','Who can help with each question','Com quem falar sobre cada dúvida','Kepada siapa Anda dapat bertanya','Siapa yang boleh menjawab soalan anda')
   if(notReady(t.coordination,review))t.coordination=tx('一位专科医生能回答主要问题时，可先预约单科门诊。不同意见会改变选择时，再讨论是否需要多学科会诊。',
@@ -280,7 +419,14 @@ export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,reques
   const stage=visitStage(b)
   const review=stage==='consultation'||stage==='planning'
   const {existing:records,evidence}=reviewMaterials(t,lang,review)
-  const heading=careDirection(b,lang)
+  // A stand-alone intake topic clarifies a generic archived heading. It does
+  // not change the diagnosis, what was priced or the clinical record.
+  const catalog=review && request ? consultationLabel(request,lang) : undefined
+  const own=careDirection(b,lang)
+  const requested=catalog && careDirection({standard:'',disease:catalog},lang)
+  const topic=catalog && (/^(?:综合医学评估|general medical (?:assessment|evaluation))$/i.test(b.disease) ||
+    (requested && requested===own && /^(?:牙科|脊柱外科|神经外科|心内科与心胸外科|Dentistry|Spine surgery|Neurosurgery|Cardiology and cardiothoracic surgery)$/i.test(b.disease))) ? catalog:undefined
+  const heading=own || (topic && requested)
   const focus=heading || tx('相关专科','the relevant specialty','a especialidade indicada','spesialis terkait','pakar yang berkaitan')
   const concern=decisionPoint(a,lang)
   const item=keyItem(b,lang)
@@ -306,7 +452,7 @@ export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,reques
     } else if(decision) {
       b.message=[decision,value].filter(Boolean).join(sep)
     } else {
-      const {intro,priority}=visitOpening(b,stage,focus,lang,request)
+      const {intro,priority}=visitOpening(topic?{...b,disease:topic}:b,stage,focus,lang,request)
       b.message=[intro,value].filter(Boolean).join(sep)+'\n'+priority
     }
   }
@@ -347,7 +493,7 @@ export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,reques
     'Depois de definir o plano, peça um orçamento escrito com os itens incluídos, os possíveis acréscimos e quanto você pagará.',
     'Setelah rencana disepakati, minta rincian tertulis mengenai cakupan, syarat biaya tambahan, dan jumlah yang Anda bayar.',
     'Selepas pelan dipersetujui, minta sebut harga bertulis dengan perkara yang disertakan, syarat caj tambahan dan jumlah bayaran anda.')
-  completeTeam(t,focus,lang,review)
+  completeTeam(a,focus,lang,review,topic)
   visitSteps(a,lang,focus,records)
   if(t.family && (notReady(t.family,review)||t.family.length>310))t.family=b.guide?.family[1][1]||available
   if(report.disclaimer)report.disclaimer=b.uncertainty

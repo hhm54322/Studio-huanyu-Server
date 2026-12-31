@@ -14,6 +14,7 @@ export type ArchiveIntake = {
   dateOfBirth?: string | null
   visitPurpose?: string | null
   chiefComplaint?: string | null
+  careNeed?: string | null
   careNeedOther?: string | null
 }
 
@@ -22,6 +23,9 @@ export type ArchiveIntake = {
 export function scoreRequest(raw: unknown, input?: ArchiveIntake) {
   const r = raw as GeneratedReport | undefined
   const b = r?.aning?.budget
+  // The old form could preselect an oncology specialty for a symptom-
+  // only enquiry. Its list of facilities cannot support a treatment score.
+  if (b?.score == null && /^症状评估（[^）]+咨询）$/.test(b?.disease || '')) return
   const basis = b?.scoreBasis
   if (!b?.standard || r?.aning?.alert || (basis && 'status' in basis &&
       (basis.status==='urgent'||basis.status==='mismatch'))) return

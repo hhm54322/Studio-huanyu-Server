@@ -99,6 +99,20 @@ test('reject an extra numeral and request stricter placeholder preservation', as
     [strict ? 'One companion, [[N0]] days' : '1 companion, 2 days'])
   assert.equal(out, 'One companion, 2 days')
 })
+test('masked retries require each slot in order even for equal amounts', async () => {
+  for (const bad of ['[[N1]] and [[N0]]', '[[N0]] and [[N0]]', '[[N0]] and 5', '5 and 5',
+    '[[N0]] and [[N1]], ６', '[[N00]] and [[N1]]']) {
+    let calls=0
+    const result = await localizeStrings('初诊 5，复诊 5', 'en', async (_,__,masked)=>{
+      calls++
+      if (!masked) return ['The visit costs 9']
+      return [calls===2 ? bad : 'First visit [[N0]], follow-up [[N1]]']
+    })
+    assert.equal(result,'First visit 5, follow-up 5')
+    assert.equal(calls,3,bad)
+  }
+})
+
 test('internal score evidence stays verbatim in every locale',async()=>{
   const scoreBasis={version:4,spans:[{quote:'复诊4至6次'}],audit:{price:'partner'}}
   for(const locale of ['en','pt','ms','id'] as const){

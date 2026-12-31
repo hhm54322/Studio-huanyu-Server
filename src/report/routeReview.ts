@@ -1,3 +1,4 @@
+import { insuredAmount } from './pricing/selfPay.js'
 import type { GeneratedReport } from './types.js'
 import { cnyPerUsd, convertUsd, type Exchange } from './pricing/exchange.js'
 
@@ -51,7 +52,7 @@ export function matchedSelfPay(row:Route) {
   const currency=marketCurrency(row.country)
   const method=row.method
   if(!/^[A-Z]{3}$/.test(row.currency) || row.currency==='CNY' || (currency && currency!==row.currency))return false
-  if(insurance.test(method) || separatePaths.test(method) || mixedCharges(method) ||
+  if(insuredAmount(method,row.tech) || insurance.test(method) || separatePaths.test(method) || mixedCharges(method) ||
     (publicOnly.test(method) && !privateRate.test(method)))return false
   if((proton.test(method) && carbon.test(method)) ||
       (chemotherapy.test(method) && conditionalChemotherapy.test(method)))return false

@@ -2,27 +2,39 @@ import { refreshClinicGuides } from './clinicPublication.js'
 import { bAll } from "./benchmarks.js"
 import {refreshDiscovery} from './discovery.js'
 import { eligible, serviceGroups, type Group } from './departmentFees.js'
-import { resolvePackage } from './directory.js'
-import { SourceStore, schedule, dataDir, refreshInterval } from './refresh.js'
+import { approvedUrl, resolvePackage, validPackageTerm } from './directory.js'
+import { SourceStore, schedule, scheduleRecovery, dataDir, refreshInterval } from './refresh.js'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { lookupReferences, qdDocument, warmVisitDirectories } from './references.js'
+import { refreshReferences, qdDocument } from './references.js'
 import { annualExpiry, visible, hip, knee, spine, cart, dental, radiation } from './projects.js'
-import { lookupVolumes, centreIds } from './centres.js'
+import { refreshVolumes, centreIds } from './centres.js'
 import { publicDocument } from './publicDocument.js'
 import { refreshExchange } from './exchange.js'
-import { sources, sourceIds, readTariffs, type SourceId, type Evidence } from './catalog.js'
+import { evidence, sources, sourceIds, readTariffs, type SourceId, type Evidence } from './catalog.js'
 type RecordRow = Evidence['records'][number]
-const store = new SourceStore<RecordRow>()
+const store = new SourceStore<RecordRow>(undefined, undefined, undefined, (id, row) => {
+  if (row.id !== id || !sourceIds.includes(row.id) || !evidence.shape.records.element.safeParse(row).success) return false
+  const source = sources[row.id]
+  return approvedUrl(row.id, row.url) && row.date === source.date && row.scope === source.scope &&
+    row.issuer === source.name && valid(row.id, undefined, row.validThrough) &&
+    complete(row.id, row) && plausible(row)
+})
+const localDate = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+// An expired offer must disappear from reports but the collector must still
+// check the official index for renewals.
+function canCollect(id: SourceId, today = localDate()) {
+  return sources[id].date <= today && !(['cd', 'yy'].includes(id) && today >= '2030-08-01')
+}
 export function valid(
   id: SourceId,
-  today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10),
+  today = localDate(),
   validThrough?: string,
 ) {
   return (
-    sources[id].date <= today &&
-    !(['cd', 'yy'].includes(id) && today >= '2030-08-01') &&
-    (!validThrough || today <= validThrough)
+    canCollect(id,today) &&
+    (id === 'zjuHip' || id === 'zjuKnee' ? validPackageTerm(validThrough,today) :
+      !validThrough || today <= validThrough)
   )
 }
 export function complete(id: SourceId, row: RecordRow) {
@@ -87,14 +99,10 @@ export async function download(id: SourceId): Promise<RecordRow | null> {
     items,
   }
 }
-function cached(id: SourceId, force = false) {
-  return store.get(
+function refreshTariff(id: SourceId) {
+  return store.refresh(
     id,
-    async () => {
-      const row = valid(id) ? await download(id) : null
-      return row && complete(id, row) && plausible(row) ? row : null
-    },
-    force,
+    async () => canCollect(id) ? download(id) : null,
     (r) => JSON.stringify([r.url, r.validThrough, r.items]),
   )
 }
@@ -181,7 +189,7 @@ export function selectSources(text: string, japan: boolean, regions: string[] = 
 }
 export async function retrieve(
   ids: SourceId[],
-  loader: (id: SourceId) => Promise<RecordRow | null> = cached,
+  loader: (id: SourceId) => Promise<RecordRow | null> = (id) => store.get(id),
 ): Promise<Evidence> {
   const result: Evidence = {
     status: 'no_match',
@@ -193,7 +201,7 @@ export async function retrieve(
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return { ...result, status: 'disabled' }
   const rows = await Promise.all(
     ids.map(async (id) => {
-      if (!valid(id)) return null
+      if (!canCollect(id)) return null
       try {
         const row = await loader(id)
         return valid(id, undefined, row?.validThrough) ? row : null
@@ -214,26 +222,15 @@ export async function retrieve(
   return result
 }
 
-// An initial lookup is time-limited. By the time the clinical evidence is
-// ready, some tariffs may have completed. Recheck their validity without I/O.
-export async function includeArrivedTariffs(evidence: Evidence): Promise<Evidence> {
-  if (!evidence.missing.length) return evidence
-  const ids = [...new Set([...evidence.records.map(r => r.id), ...evidence.missing])]
-  const fresh = await retrieve(ids, async (id) =>
-    evidence.records.find(row => row.id === id) ?? store.current(id),
-  )
-  return { ...evidence, records: fresh.records, missing: fresh.missing, status: fresh.status }
-}
-
 export async function refreshAll() {
   if (process.env.REPORT_PRICE_LOOKUP === 'false')
     return { fees: await retrieve(sourceIds), counts: [], refs: { references: [], flags: [] }, exchange:null }
   // Expiry must be recorded even if no report requests this source.
-  await Promise.all(sourceIds.filter((id) => !valid(id)).map((id) => cached(id, true)))
+  await Promise.all(sourceIds.filter((id) => !canCollect(id)).map(refreshTariff))
   const [fees, counts, refs, exchange] = await Promise.all([
-    retrieve(sourceIds, (id) => cached(id, true)),
-    lookupVolumes(true),
-    lookupReferences('', true),
+    retrieve(sourceIds, refreshTariff),
+    refreshVolumes(),
+    refreshReferences(),
     refreshExchange().catch(()=>null),
   ])
   if (counts.length !== centreIds.length || fees.missing.length || refs.flags.length)
@@ -248,14 +245,14 @@ export async function refreshAll() {
 export function startPriceRefresh() {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return () => {}
   let stopped = false
-  let retry: NodeJS.Timeout | undefined
+  let cancelRecovery: (() => void) | undefined
   const processStartedAt = new Date().toISOString()
   let lastStartedAt: string | undefined
   const stop = schedule(async () => {
+    cancelRecovery?.()
     const startedAt = new Date().toISOString()
     const previousStartedAt = lastStartedAt
     lastStartedAt = startedAt
-    void warmVisitDirectories(!previousStartedAt).catch(()=>console.warn('Clinic directory refresh unavailable'))
     void refreshClinicGuides().catch(()=>console.warn('Clinic guide refresh unavailable'))
     void refreshDiscovery().catch(()=>console.warn('Literature discovery unavailable'))
     const { fees, counts, refs, exchange } = await refreshAll()
@@ -298,28 +295,24 @@ export function startPriceRefresh() {
     }
     if (
       stopped ||
-      (!fees.missing.length && counts.length === centreIds.length && !refs.flags.length)
+      (!fees.missing.length && counts.length === centreIds.length && !refs.flags.length && exchange)
     )
       return
-    // Recheck after transient public-site outages even if nobody requests a report.
-    // Successful sources are still cached. Never replace a failed region with another.
-    retry = setTimeout(
-      () => {
-        if (stopped) return
-        const remaining = fees.missing.filter((id) => valid(id))
-        void Promise.all([
-          retrieve(remaining, (id) => cached(id, true)),
-          counts.length === centreIds.length ? [] : lookupVolumes(true),
-          refs.flags.length ? lookupReferences('', true) : [],
-        ]).catch(() => console.warn('Report source retry failed'))
+    cancelRecovery = scheduleRecovery(
+      missing.map(id => id.replace(/^missing_reference:/, '')),
+      async ids => {
+        await Promise.all([
+          retrieve(fees.missing.filter(id => ids.includes(id) && canCollect(id)), refreshTariff),
+          refreshVolumes(centreIds.filter(id => ids.includes(id))),
+          refreshReferences(ids),
+          ids.includes('ecb-daily') ? refreshExchange() : null,
+        ])
       },
-      5 * 60 * 1000,
     )
-    retry.unref()
   })
   return () => {
     stopped = true
     stop()
-    if (retry) clearTimeout(retry)
+    cancelRecovery?.()
   }
 }

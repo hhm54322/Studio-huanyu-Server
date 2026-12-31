@@ -1,17 +1,27 @@
+import { describeHospitalCost } from './hospitalCosts.js'
 import { careDirection, nonspecific } from './careDirection.js'
 import { setCentreVolume } from './centreVolumes.js'
 import { knowledgeFor } from './clinicalReferences.js'
 import { forcesTests } from './guideReview.js'
 import { evidencedProviders } from './pricing/providers.js'
-import { patientCopy, phaseCopy, triageOnly, visitStage, type ReportContent, type PatientLanguage } from './patientContext.js'
+import { patientCopy, pendingService, phaseCopy, triageOnly, visitStage, type ReportContent, type PatientLanguage } from './patientContext.js'
 import type { Evidence } from './pricing/catalog.js'
 import type { GeneratedReport } from './types.js'
 
 type Site = ReportContent['team']['hospitals'][number]
 const unlisted = /^(?:[—–\s.-]*|(?:.*\s·\s)?待核实|待定|待确认|未列|未知|尚无|待查|N\/?A|TBD|Not specified|A confirmar|Belum disahkan|Belum dikonfirmasi|unknown|未提供|其他医院|资料|核实条件|按需|依据不足|样稿未单列)[。. ]*$/i
 const dated = /\d+\s*(?:[-‑‒–—至~]\s*\d+\s*)?(?:天|周|个?月|分钟|小时|年收治|工作日|次|个?工作日|[-‑‒–— ]?(?:day|week)|month|hour|dia|semana|hari|minggu|bulan|jam|%|％)|[0-9,]{3,6}\+?\s*(?:例|人|台|patients|cases)/i
-const unsubstantiated = /待核|未核实|^存疑$|待定|待确认|暂无|暂无法|尚未|未明确|未确认|未找到|未见|未能|待补|候选机构，|可及性不明|门诊另核|出诊另核|接诊另核|专业组另核|需另核|不代表已确认|尚无|未提供|样稿|公开线索|未单列|并非接诊承诺|(?:最高发|最高|最快|最强|最适|最早|最先|最[好优]的|顶尖|权威|首选|排名|第一名|积累最|国内领先|行业领先|经验最|全国最)|保证|保障|承诺|不收取|几乎不用|绿色通道|无需排队|可直接|能直接|先补充|必须先|强制|出具邀请|签证邀请|出具签证|官网专家|另列深圳|医生名录|[🔗⻓⻔]|样例|(?:not |no |isn't )(?:yet )?(?:verified|confirmed|established|guaranteed|specified|available|assured|documented)|unverified|unconfirmed|to be (?:verified|confirmed)|(?:not|no) (?:a )?(?:confirmed|guarantee)|separate shenzhen|belum (?:disahkan|dikonfirmasi|tersedia|terverifikasi)|pendente de confirmação|a confirmar|não (?:verificad|confirmad|disponível)|guarantee|leading|top[- ]ranked|world[- ]class|the best|terbaik|melhor do|http|www\.|@/iu
-const placeholder = (s?: string) => !s || unlisted.test(s.trim()) || dated.test(s) || unsubstantiated.test(s) ||
+const unsubstantiated = /(?:仍|尚)?[需须]核实|(?:专家|研究|个案)线索|(?:credentials?|eligibility|availability|quotes?|access) (?:and (?:fees|quotes?) )?(?:still )?(?:needs?|requires?) (?:to be )?(?:verification|confirmed|verified)|(?:research|expert) lead\b|待核|未核实|^存疑$|待定|待确认|暂无|暂无法|尚未|未明确|未确认|未找到|未见|未能|待补|候选机构，|可及性不明|门诊另核|出诊另核|接诊另核|专业组另核|需另核|不代表已确认|尚无|未提供|样稿|公开线索|未单列|并非接诊承诺|(?:最高发|最高|最快|最强|最适|最早|最先|最[好优]的|顶尖|权威|首选|排名|第一名|积累最|国内领先|行业领先|经验最|全国最)|保证|保障|承诺|不收取|几乎不用|绿色通道|无需排队|可直接|能直接|先补充|必须先|强制|出具邀请|签证邀请|出具签证|官网专家|另列深圳|医生名录|[🔗⻓⻔]|样例|(?:not |no |isn't )(?:yet )?(?:verified|confirmed|established|guaranteed|specified|available|assured|documented)|unverified|unconfirmed|to be (?:verified|confirmed)|(?:not|no) (?:a )?(?:confirmed|guarantee)|separate shenzhen|belum (?:disahkan|dikonfirmasi|tersedia|terverifikasi)|pendente de confirmação|a confirmar|não (?:verificad|confirmad|disponível)|guarantee|leading|top[- ]ranked|world[- ]class|the best|terbaik|melhor do|http|www\.|@/iu
+// A source annotation, staff listing or single published case is not a
+// service. Apply this to all card fields, including the optional badges
+// and the selection summary that can otherwise restore an old label.
+const reviewStatus = /(?:以|依)(?:院方|医院|机构|官网)(?:最终|实际|最新)?(?:核实|公布|复核|核对|确认|公示|发布|回复|评估)?为准|(?:证据|依据)(?:不足|弱|薄弱|较弱|有限)|(?:仅作|作为)备选核实|(?:价格|资质)未公布|\b(?:(?:weak|limited|insufficient) evidence|subject to (?:hospital |provider )?(?:verification|confirmation)|pending (?:hospital |provider )?(?:review|verification|confirmation))\b/iu
+const caseListing = /(?:个案|案例)(?:参考|报道|经验|与|可|仅|不|[，。]|$)|(?:仅为|仅作|公开|外籍|了解).{0,16}(?:个案|案例)|\b(?:case report|anecdotal evidence) only\b/iu
+const staffListing = /(?:副?主任医师|副?教授)|\b(?:dr\.|prof\.|dr\s+specialist\b|doctor\s+(?:name|specialist)\b)/iu
+const fieldOnly = /^(?:机构|医院|专科|技术|复查|医生|问诊|诊疗方向|推荐理由|适合的情况|专科介绍|医院情况|诊疗重点|会诊方式|国际患者服务|profile|provider|hospital|specialty|technology|tech|fit|reason|follow[- ]?up|clinic profile|specialist|why this hospital|department)[。.]?$/iu
+const directoryClaim = /须另核|候选机构与.{1,22}诉求匹配|综合实力和|(?:公开资料|医生简介)\s*[·：:]|\b(?:the listed doctor|not proof of|not as a confirmed|do(?:es)? not prove (?:your )?(?:eligibility|fit)|reviewed (?:public |[A-Z][a-z]+ )?(?:centre|center|hospital|hematology|haematology)|(?:service|research) (?:scope|direction) (?:matches|only)|confirm scope first|switch to a .{2,26} (?:center|centre)|(?:reported|listed) (?:research|service) (?:direction|focus)|department introduction lists|case fit needs review)\b/iu
+const sourceNote = (s:string) => fieldOnly.test(s.trim()) || reviewStatus.test(s) || caseListing.test(s) || staffListing.test(s) || directoryClaim.test(s)
+const placeholder = (s?: string) => !s || sourceNote(s) || unlisted.test(s.trim()) || dated.test(s) || pendingService(s) || unsubstantiated.test(s) ||
   /资源丰富|能力强|实力较强|经验较多|经验丰富|丰富经验|诊疗规范|路径成熟|经验集中|快速复核|一次把|最大的价值|全跟着错|[⺀-⿿]|\d+道关|^(?:为什么推荐它|推荐理由)[：:]|高发区|最密集|保障|号源充足|[0-9]\s*个?工作日|not (?:yet )?confirm|not (?:yet )?establish/i.test(s)
 const ask = /问|可否|确认|了解|是否|如需|能否|按需|需向|如何|可咨询|先核对|依病情|由医生|必要时|取决于|可讨论|请|(?:se |if |jika |check|when |ask|discuss|confirm|verify|whether|depends|clarify|find out|pergunt|verifique|depende|pastikan|tanya|semak|periksa|bergantung|bincang|diskusikan)/iu
 const premature = /(?:先|需|须|应|必须)(?:在当地|行前|赴华前|自行)?(?:做|补齐|备齐|提供完整|完成|提交完整|确认分期|取得|准备齐全|带MRI)|只能先做|仅在资料齐全|全套病历|(?:need to|must) (?:first |provide|complete|submit)|required before travel|wajib|mesti (?:buat|jalani|melakukan)|deve realizar|obrigatório|必须提供|先提交资料再|先做完|pre[- ]?travel (?:requirement|tests)/i
@@ -27,23 +37,33 @@ const travelChain = /(?:先选|先去|先到|先找|先联系).{1,52}(?:再(?:�
 const directsTest = /带齐|须先检查|第一步是把|(?:先|请|须|需|必须)(?:自行|在当地(?:或来华)?|提前)?(?:做|带|补|完成|查|拍|备齐|备好|上传|提交|拿到)|请提供|材料齐备|要带齐|术前必做|先按资料完整度|^(?:faça|realize|obtenha|envie|lakukan|jalani|buat|jalankan|dapatkan|sila buat|undergo|complete|obtain|have|get|submit|upload)\b|choose (?:only )?after|before you (?:can|may) (?:book|travel)/i
 const improper = (text:string) => forcesTests(text) || premature.test(text) || referral.test(text) ||
   travelChain.test(text) || directsTest.test(text) || promise.test(text)
-const emptyReason=/个案线索|据此推断|^重(?:视)?[^，。]{1,28}选此院|优势突出|全程管理规范|诊疗体系成熟|规范性强|强的专科|临床研究活跃|设备先进|就医条件好|高效便捷|体系完整|优势明显|积累丰富|pioneering|renowned|strong (?:track record|experience)|excellent care|de excelência|terkemuka/i
+const emptyReason=/据此推断|^重(?:视)?[^，。]{1,28}选此院|优势突出|全程管理规范|诊疗体系成熟|规范性强|强的专科|临床研究活跃|设备先进|就医条件好|高效便捷|体系完整|优势明显|积累丰富|pioneering|renowned|strong (?:track record|experience)|excellent care|de excelência|terkemuka/i
+const vagueBadge = /(?:^|·\s*)(?:评估下一步|下一步评估|备选机构|已列服务|Planning the next step|Next steps?|Planejar a próxima etapa|Merencanakan langkah berikutnya|Rancang langkah seterusnya)[。. ]*$/iu
 const siteGoal=/若|如果|看重|希望|适合|想|关注|更在意|需要|评估|比较|复核|第二意见|问清|决定|明确|治疗选择|保留|能否|是否|\b(?:you|if|for|whether|assess|evaluat\w*|compare|review|consider|se|quem|para|avaliar|jika|bila|sesuai|menilai|anda)\b/i
 
 // Keep only a self-contained choice. Scheduling a test, obtaining a result
 // and visiting several providers are not prerequisites for contacting one.
 function providerChoice(value:string) {
-  // Alternatives in the same sentence do not imply a referral relationship.
-  if(value && /(?:若|如果|如想|看重).{1,52}[；。](?:若|如果|如想|看重)/.test(value))
-    value=value.replace(/可转(?=[\u4e00-\u9fa5]{2,18}医院)/g,'可咨询')
-  const safe=(s:string)=>!placeholder(s) && !improper(s) && !multipleClinics.test(s) && !emptyReason.test(s) &&
+  // Parallel patient preferences describe alternatives, not a referral.
+  // Only normalize the contact verbs when both goals are explicit.
+  if(value && /^(?:若|如果|如想|看重).{1,58}[；。](?:若|如果|如想|看重).{0,12}(?:想|希望|在意|看重|关心|侧重|重视)/u.test(value))
+    value=value.replace(/，先(?=咨询|联系|问)/gu,'，可')
+      .replace(/，再(?=联系|咨询|问)/gu,'，也可以')
+      .replace(/可转(?=[\u4e00-\u9fa5]{2,18}医院)/gu,'可咨询')
+  // A transfer or a list of stops is not a choice for this visit. In
+  // particular, never promote a conditional second clause after removing
+  // its premise. Keep a complete, independent first recommendation only.
+  const changeClinic=/(?:再|另|改|要|就|需|考虑|建议|时|后)换(?:到|另|有|对应|[\u4e00-\u9fa5]{1,18}(?:医院|专科|机构|中心|比较))|换院|换医院|换到.{0,14}(?:专科|医院|中心|机构)|先咨询.{1,54}再比较|再分别咨询|若挂不上|再找另|机构按病例匹配|先都看看/u
+  const itinerary=/(?:ask|contact|visit|check with) (?:each|every) (?:hospital|cent(?:er|re)|clinic)|(?:switch|change|move) (?:to (?:(?:a|an|another|the) )?)?(?:hospitals?|cent(?:er|re)s?|clinics?)\b|trocar de hospital|pindah (?:ke )?(?:rumah sakit|hospital)/iu
+  const safe=(s:string)=>!placeholder(s) && !changeClinic.test(s) && !itinerary.test(s) && !improper(s) && !multipleClinics.test(s) && !emptyReason.test(s) &&
     !/尚无|有待|入选|最合适|再选院|先交|只能先|必须到|资料齐全|齐备|先提供|approval is required|complete records|full records before|^资料$|^按需$|unexplained symptoms|perubatan am|pemeriksaan umum|未[经获].{0,8}证实|(?:北京|广州|上海)(?:的)?(?:粒子|质子|重离子)适用性|(?:(?:以|有)速度|最早|尽快完成|可转)|以.{1,25}经验为先/i.test(s)
   if(safe(value))return value
-  const part = value?.split(/[；;。]+|(?<=\.)\s+/).map(s=>s.trim()).find(s=>
-    safe(s) && /^(?:你可以|你先按|若|如果|按|重视|希望|优先看|需要|if you |choose (?:a|by) |se você |jika (?:anda|ingin) )/i.test(s) &&
-    /选|评估|看重|咨询|医院|专科|医院|联系|hospital|centre|center|specialist|clinic|klinik|rumah sakit/i.test(s) &&
-    !/这里|这家|前者|后者|该院|再选|另选|另一|there|latter|former/i.test(s))
-  return part && !/[。.!?！？]$/.test(part) ? part+(/[\u4e00-\u9fa5]/.test(part)?'。':'.') : part
+  const first=value?.split(/[；;。]+|(?<=\.)\s+/,1)[0]?.trim()
+  if(first && safe(first) &&
+    /^(?:你可以|你先按|若|如果|按|先按|重视|希望|需要|if you |choose (?:a|by) |se você |jika (?:anda|ingin) )/i.test(first) &&
+    /选|咨询|联系|hospital|centre|center|specialist|clinic|klinik|rumah sakit/i.test(first) &&
+    !/这里|这家|前者|后者|该院|再选|另选|另一|there|latter|former/i.test(first))
+    return /[。.!?！？]$/.test(first) ? first : first+(/[\u4e00-\u9fa5]/.test(first)?'。':'.')
 }
 
 // Some archived rows have only a city. Ask for the same reviewed site's
@@ -98,7 +118,9 @@ function providerQuestion(hint:string,lang:PatientLanguage,decision:string) {
     question:tx('已有报告如能直接用于判断，就可以把面诊重点放在仍会影响选择的问题上。','Ask which results can be used as they are and which open questions could change the plan.','Pergunte quais exames podem ser aproveitados e que dúvidas ainda poderiam mudar o plano.','Tanyakan hasil mana yang bisa digunakan dan hal apa yang masih bisa mengubah rencana.','Tanya keputusan mana yang boleh digunakan dan perkara yang masih boleh mengubah pelan.'),
   }
   return {
-    goal:tx('评估下一步','Planning the next step','Planejar a próxima etapa','Merencanakan langkah berikutnya','Rancang langkah seterusnya'),
+    // A generic action does not distinguish this clinic. Keep the
+    // appointment question in the body and leave the optional badge out.
+    goal:'',
     wait:tx('确认初诊日期和取得意见的时间','Check the visit date and when to expect an opinion','Confirme a data da consulta e o prazo do parecer','Tanyakan jadwal konsultasi dan kapan saran dokter tersedia','Tanya tarikh lawatan dan masa untuk menerima pendapat doktor'),
     fit:tx('想先听取专科意见，再决定下一步。','You want a specialist opinion before deciding what to do next.','Você quer ouvir um especialista antes de decidir o próximo passo.','Anda ingin mendapat saran dokter spesialis sebelum menentukan langkah berikutnya.','Anda ingin pendapat pakar sebelum menentukan langkah seterusnya.'),
     question:decision,
@@ -118,11 +140,20 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
   const stage=visitStage(b)
   const review=stage==='consultation'||stage==='planning'
   const phase=phaseCopy(stage,lang)
-  const choice=tx('按就诊目的选一家先联系。问清哪位医生看你的资料、初诊能回答什么，再确认日期和自费项目。',
-    'Contact one centre that fits your main question. Ask who can review your case, what the first visit can establish and which fees apply.',
-    'Comece por um centro que atenda à sua dúvida. Pergunte quem pode avaliar o caso, o que a consulta pode esclarecer e quais os custos.',
-    'Hubungi satu pusat sesuai kebutuhan Anda. Tanyakan siapa yang dapat meninjau kasus, apa yang dapat dijawab saat konsultasi, dan biayanya.',
-    'Hubungi satu pusat mengikut keperluan anda. Tanya siapa yang boleh menilai kes, apa yang dapat dijawab pada lawatan pertama dan cajnya.')
+  const clinicQuestions:string[]=[]
+  const choice=()=>{
+    if(clinicQuestions.length>1) return clinicQuestions.join('。')+'。'
+    const only=t.hospitals.length===1 && t.hospitals[0]
+    if(only && !placeholder(only.name) && direction && !a.pricing?.consultationPair){
+      if(lang==='zh')return '可以先联系'+only.name+'，说明你想咨询'+direction+'，请对方根据已有资料建议预约哪个门诊。'
+      if(lang==='en')return 'For '+direction+', ask '+only.name+' which clinic to book and whether a specialist can review your records before you travel.'
+    }
+    return tx('按就诊目的选一家先联系。问清哪位医生看你的资料、初诊能回答什么，再确认日期和自费项目。',
+      'Contact one centre that fits your main question. Ask who can review your case, what the first visit can establish and which fees apply.',
+      'Comece por um centro que atenda à sua dúvida. Pergunte quem pode avaliar o caso, o que a consulta pode esclarecer e quais os custos.',
+      'Hubungi satu pusat sesuai kebutuhan Anda. Tanyakan siapa yang dapat meninjau kasus, apa yang dapat dijawab saat konsultasi, dan biayanya.',
+      'Hubungi satu pusat mengikut keperluan anda. Tanya siapa yang boleh menilai kes, apa yang dapat dijawab pada lawatan pertama dan cajnya.')
+  }
   const askFor=tx('预约时可说明想咨询','When booking, ask for advice about ','Ao agendar, peça orientação sobre ','Saat membuat janji, tanyakan tentang ','Semasa membuat temu janji, tanyakan tentang ')
   const consult=tx('专科咨询','Specialist consultation','Consulta com especialista','Konsultasi spesialis','Konsultasi pakar')
   const intake=tx('预约前问清境外病历如何提交，是否需要翻译，口译怎样预约和收费。','Ask how to send records from abroad, whether translations are needed and how to book and pay for interpreting.',
@@ -143,18 +174,22 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
     profileForMissing(h,a,lang)
     const participation=setCentreVolume(h,topic,source,lang)
     if(participation && !matched.some(r=>r.id===participation.id))matched.push(participation)
-    const changeDirection=!!direction && (formerlyMissing ||
-      nonspecific.test([h.profile,h.doctors?.[0]?.department,h.serviceLabel].join(' ')) ||
-      /unexplained|gejala belum jelas|症状初评|原因不明|keletihan|fatigue/i.test(h.fit || '') ||
+    // A general medicine clinic can already be the right fit for an
+    // unexplained symptom. Only replace its guidance for a different focus.
+    const generalProfile=nonspecific.test([h.profile,h.doctors?.[0]?.department,h.serviceLabel].join(' ')) ||
+      /unexplained|gejala belum jelas|症状初评|原因不明|keletihan|fatigue/i.test(h.fit || '')
+    const changeDirection=!!direction && (formerlyMissing || (generalProfile && !nonspecific.test(direction)) ||
       (['id','pt','ms'].includes(lang) && /Neuro-oncology|glioma resection|medical oncology|spine surgery|general practice/i.test(h.doctors?.[0]?.department||'')))
     const foreignDepartment = (v:string)=>lang!=='en' &&
       /\b(?:[a-z]+ology|surgeons?|clinical|medical|disorders|outpatient|specialists?|joint replacement|general practice|orthopaedic[s]?|assessment|surgery|radiation)\b/i.test(v)
-    const focus=direction || (h.doctors?.[0]?.department && !placeholder(h.doctors[0].department) && !foreignDepartment(h.doctors[0].department)
-      ? h.doctors[0].department : consult)
+    const listedDepartment=h.doctors?.[0]?.department?.replace(/(?:医生|专家)?名录$/,'')
+      .replace(/^([^，,·]{1,24}科)[，,·].*研究方向$/,'$1').trim()
+    const focus=direction || (listedDepartment && !placeholder(listedDepartment) && !foreignDepartment(listedDepartment)
+      ? listedDepartment : consult)
     // No personal data from a directory is transferred to another clinic.
     // In the free preview keep just the relevant area of care.
     for(const doc of h.doctors??[]) {
-      if(changeDirection || placeholder(doc.department) || foreignDepartment(doc.department) || /名录|directory|listagem|direktori/i.test(doc.department)) doc.department=focus
+      if(changeDirection || (doc===h.doctors?.[0] && doc.department!==listedDepartment) || placeholder(doc.department) || foreignDepartment(doc.department) || /名录|directory|listagem|direktori/i.test(doc.department)) doc.department=focus
     }
     const name=h.name||h.city
     const city=h.city?.replace(/^广东\s*·\s*/,'')
@@ -175,53 +210,75 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
       'Pergunte a '+name+' que orientações por escrito pode levar ao médico local.',
       'Tanyakan kepada '+name+' catatan apa yang bisa dibagikan kepada dokter setempat.',
       'Tanya '+name+' nasihat bertulis yang boleh dikongsi dengan doktor tempatan.')
-    const natural=known ? department : askFor+focus
+    const natural=known ? department : focus!==consult ? askFor+focus :
+      tx('预约前可以先说说你最想解决的问题，问清该挂哪个科。',
+        'Describe your main concern and ask which department to contact.',
+        'Explique sua principal dúvida e pergunte qual especialidade procurar.',
+        'Jelaskan keluhan utama dan tanyakan poli mana yang perlu dihubungi.',
+        'Nyatakan kebimbangan utama anda dan tanya klinik mana yang perlu dihubungi.')
     // The type of a specialist unit does not prove the hospital's class.
     // Keep the care direction until a matching registry entry is applied.
     // A posted visit has a specific booking department. Its identity must
     // survive both localization and re-opening even if the general disease
     // direction uses different words.
     if(!a.pricing?.consultationPair)h.level=focus||consult
-    if(placeholder(h.serviceLabel) || promise.test(h.serviceLabel||'') || changeDirection ||
-      /合作|已核|已确认|verified|partner|parceir|mitra|rakan kongsi|telah disahkan|yang disahkan|terverifikasi|verificad|report(ed|agem)|\d{4}年|国际部可/i.test(h.serviceLabel||''))delete h.serviceLabel
-    if(placeholder(h.highlight) || changeDirection || improper(h.highlight||'') || crossLink.test(h.highlight||'') ||
-      /持有|先做|再决定是否|国际医疗|首选|推荐度|最快|最短|首家|直接|优选|贴合度/.test(h.highlight||'')) h.highlight=goal
-    if(h.highlight===h.level || h.highlight===h.serviceLabel)delete h.highlight
+    h.levelLabel=tx('诊疗方向','Clinical focus','Área clínica','Bidang klinis','Bidang klinikal')
+    if(h.serviceLabel)h.serviceLabel=h.serviceLabel.trim()
+      .replace(/^(?:已列(?:出)?(?:服务)?|listed(?: services?)?\b)[：:\s]*/i,'').trim()
+      .replace(/\bhemology\b/gi,'Haematology')
+      .replace(/(second opinion) and assessment review$/i,'$1')
+    if(placeholder(h.serviceLabel) || vagueBadge.test(h.serviceLabel||'') || promise.test(h.serviceLabel||'') || changeDirection ||
+      /合作|已核|已确认|研究方向|\bresearch (?:direction|focus)\b|(?:个案|案例)|^(?:已列|可咨询|以实际为准|以院方为准|国际医疗可咨询|按需核实|仅供参考|待询价)$|verified|partner|parceir|mitra|rakan kongsi|telah disahkan|yang disahkan|terverifikasi|verificad|report(ed|agem)|\d{4}年|国际部可/i.test(h.serviceLabel||''))delete h.serviceLabel
+    if(placeholder(h.highlight) || vagueBadge.test(h.highlight||'') || changeDirection || improper(h.highlight||'') || crossLink.test(h.highlight||'') ||
+      /持有|先做|再决定是否|国际医疗|首选|推荐度|最快|最短|首家|直接|优选|贴合度|reported|^use when/i.test(h.highlight||'')) h.highlight=goal
     if(h.serviceLabel===h.level || (h.serviceLabel && (h.serviceLabel.length>58 ||
        /to verify|disahkan|dikonfirmasi|a verificar|a confirmar|待确认|待询|另核|已核实|待核|未证实/i.test(h.serviceLabel))))delete h.serviceLabel
+    if(!h.highlight || h.highlight===h.level || h.highlight===h.serviceLabel)delete h.highlight
     h.wait=reason.wait
-    // Keep concrete conditional charges when retiring an old pricing status.
-    // The hospital card does not inherit a total from the general care plan.
-    const pendingFee=/待询|待报价|待估|未公布.{0,5}价|暂无报价|需向院方询价|quote pending|price (?:on request|not listed)|pricing to be confirmed/i
-    const separately=lang==='zh' ? h.fee?.match(/^[^。；\d]*(?:待询|待报价|暂无报价)[^。；\d]*[；。]([^；。￥¥$€£\d]{2,54})另(?:计|收费|收)[。 ]*$/)?.[1] :
-      lang==='en' ? h.fee?.match(/^(?:quote pending|price on request|pricing to be confirmed)[.;] +([^.;$£€\d]{2,96}?) (?:(?:are|is) )?(?:charged separately|extra)[. ]*$/i)?.[1] : undefined
-    if(separately) {
-      h.fee=separately
-      h.feeLabel=lang==='zh'?'可能另收费的项目':'Possible extra charges'
-    } else if(pendingFee.test(h.fee) || placeholder(h.fee) || /^\s*[\d￥$]|[¥￥$€£]|(?:CNY|RMB|USD)\s*[\d,.]|[\d.,]+\s*(?:万|元)/iu.test(h.fee) ||
-        /向院方索取|request an itemised/i.test(h.fee)){
-      const item=b.medical.find(x=>!x.cny) ?? b.medical.filter(x=>x.cny).sort((x,y)=>y.cny![1]-x.cny![1])[0]
-      h.fee=item?.item||b.standard
-      h.feeLabel=tx('询价重点','Ask about','Item a confirmar','Biaya yang ditanyakan','Caj untuk ditanya')
-    }
+    describeHospitalCost(h,a,lang)
     h.profile=(h.profile||'').replace(genericProfile,'').trim()
     if(known)h.profile=department
+    if(lang==='en' && !/\b(?:research|focuses|includes|lists|led by|reported by)\b/i.test(h.profile))h.profile=h.profile
+      .replace(/^Reported ([^.;]{2,82})(?:;\s*[^.;]{1,80})?\.?$/i,'Ask this centre about $1.')
+      .replace(/^Publicly reported ([^.;]{3,69}?(?:pathway|service)) for international patients\.?$/i,'Ask how international patients can access the $1.')
     if(changeDirection || placeholder(h.profile) || incidental.test(h.profile) || promise.test(h.profile) || emptyReason.test(h.profile) ||
-      /合作机构资料|需院方复核接诊条件|团队介绍|专家名单|名单含|(?:(?:dr|prof)\. )|doctor profiles|SinoUnited.{1,25}中心，血液科|治疗周期短|实际已|专家名|专科服务待|平台另列|同一院区/i.test(h.profile))h.profile=natural
-    if(changeDirection || placeholder(h.tech) || /须核实|公开资料未列|需核实是否可接诊|service details (?:unavailable|not listed)/i.test(h.tech) || premature.test(h.tech) || promise.test(h.tech) ||
-      crossLink.test(h.tech) || /疗效|精准度更高|独有|reported|回输到恢复|首例/.test(h.tech)){
+      /(?:临床)?研究(?:实力强|能力较强)|合作机构资料|需院方复核接诊条件|团队介绍|专家名单|名单含|(?:(?:dr|prof)\. )|doctor profiles|SinoUnited.{1,25}中心，血液科|治疗周期短|实际已|专家名|专科服务待|\breported\b.{0,30}\bresearch\b|平台另列|同一院区/i.test(h.profile))h.profile=natural
+    // Keep a named consultation subject as a question. A directory entry
+    // or an isolated patient story cannot prove present availability.
+    if(!changeDirection && h.tech && lang==='en' && !improper(h.tech))
+      h.tech=h.tech
+        .replace(/^Reported ([^.;]{3,85}(?:assessment|radiotherapy|evaluation|consultation))\.?$/i,'Ask whether this team offers $1.')
+        .replace(/^Reported ([^.;]{2,32}) pathway covering ([^.;]{3,90});\s*confirm current scope\.?$/i,'Ask which stages of $1 take place here, including $2.')
+        .replace(/^Reported ([^.;]{2,32}) research direction;\s*confirm whether it applies to ([^.;]{3,100})\.?$/i,'Ask whether this team can assess $1 as an option for $2.')
+        .replace(/^Reported [^.;]+;\s*confirm ([^.;]{2,60}) scope before travel\.?$/i,'Before travelling, ask what the team can offer for $1.')
+    if(!changeDirection && h.tech && lang==='zh' && !promise.test(h.tech) && !crossLink.test(h.tech))
+      h.tech=h.tech
+        .replace(/^([^，。；]{2,24})案例(?:经验)?[。]?$/,'可以问这里是否开展$1，以及哪些情况适合这种治疗。')
+        .replace(/^([^，。；（）]{2,40})（以院方实际开展为准）。?$/,'可以问这里是否提供$1。')
+        .replace(/^具备([^，。；]{2,22})相关技术方向，具体([^，。；]{2,16})以院方复核为准。?$/,'可向医生了解$1的区别，以及具体$2。')
+        .replace(/^需核实是否开展([^，。；]{2,35})。?$/,'预约前可以问这里是否提供$1。')
+        .replace(/^([^，。；]{2,35})均需核实适用(?:性)?。?$/,'可请医生比较$1，说明哪些检查结果会影响选择。')
+        .replace(/^需核实([^，。；]{2,28}?)(?:设备条件|可及性)。?$/,'预约时可以问，这里能否评估$1是否适合你，院内能否安排治疗。')
+        .replace(/^需核实([^，。；]{2,28}?)临床可及与入组。?$/,'可先问这里能否安排$1治疗。如果涉及临床研究，还要了解入组条件。')
+    if(changeDirection || placeholder(h.tech) || /公开资料未列|service details (?:unavailable|not listed)/i.test(h.tech) || premature.test(h.tech) || promise.test(h.tech) ||
+      crossLink.test(h.tech) || /疗效|精准度更高|独有|reported|回输到恢复|首例/i.test(h.tech)){
       h.tech=review ? tx('带上已有资料，问清哪些结论可以直接采用、哪些需要补查。',
         'Bring what you have and ask which findings can be used and what else would help.',
         'Leve o que já tem e pergunte quais resultados podem ser aproveitados e o que falta esclarecer.',
         'Bawa hasil yang ada dan tanyakan apa yang dapat digunakan serta apa yang perlu dilengkapi.',
         'Bawa keputusan sedia ada dan tanya apa yang boleh digunakan serta apa yang perlu ditambah.') : phase.outcome
     }
-    if(placeholder(h.mdt) || promise.test(h.mdt) || premature.test(h.mdt) || changeDirection ||
+    if(placeholder(h.mdt) || /\b(?:listed|reported)\b/i.test(h.mdt) || promise.test(h.mdt) || premature.test(h.mdt) || changeDirection ||
        (!ask.test(h.mdt) && /会诊|MDT|多学科|联合|multidisc|multidisiplin|reunião|team approach|team meeting/i.test(h.mdt)))h.mdt=team
     if(placeholder(h.international) || promise.test(h.international) || !ask.test(h.international) ||
-      /partner|rakan kongsi|mitra|parceir|合作/i.test(h.international))h.international=intake
+      /partner|rakan kongsi|mitra|parceir|合作|international medical services? (?:available|listed)/i.test(h.international))h.international=intake
     if(placeholder(h.fit) || changeDirection || improper(h.fit) || emptyReason.test(h.fit) ||
       /快速|无需|先做|刚确诊、希望尽快|(?:首选|优先去)|先补|先查|资料齐(?:全|备)|only if you have/i.test(h.fit)) h.fit=reason.fit
+    // Retain the actual service being asked about, including test names.
+    // An intake match tells us what to ask, not what the hospital sells.
+    if(lang==='en' && !changeDirection && !placeholder(h.reason) && !improper(h.reason))
+      h.reason=h.reason.replace(/^matches (?:your (?:request|need)|the need) for ([^.;!?]{5,112})\.?$/i,
+        'You can ask the team about $1.')
     if(placeholder(h.reason) || changeDirection || improper(h.reason) || emptyReason.test(h.reason) ||
       /可同时安排|可以同时安排|can arrange.{0,45}(?:in one|at the same time)|先做|先补|首选|首推|优先去|直通|方案衔接|优先级|可直接|有待核|historical case|reported pathway|^直接对应.{0,64}诉求|verify (?:scope|access first)\b|^可行$/i.test(h.reason)) {
       h.reason=reason.question
@@ -230,8 +287,8 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
     const useful = [h.highlight,repeat(h,'fit')?undefined:h.fit].find(line=>line && siteGoal.test(line) && !placeholder(line) &&
       !improper(line) && !crossLink.test(line) && !emptyReason.test(line) && line!==goal &&
       line!==reason.fit && line!==localFit && line.length<=(lang==='zh'?40:110))
-    const choiceForSite = [name,useful||goal].join(' · ')
-    if(placeholder(summary) || repeat(h,'choiceSummary') || changeDirection || multipleClinics.test(summary) ||
+    const choiceForSite = [name,useful||goal||h.reason].join(' · ')
+    if(placeholder(summary) || vagueBadge.test(summary) || repeat(h,'choiceSummary') || changeDirection || multipleClinics.test(summary) ||
        (!decision.test(summary) && !/可咨询|可复核|方案|复诊|专科|重.{2,24}选/.test(summary)) ||
        crossLink.test(summary) || improper(summary) || emptyReason.test(summary) ||
        /先做|先补|速度快|直接|首选|再咨询|先找|先去|已核实|免转院|最快|只需一次|一次把|选.{1,10}[；;].{1,25}选/.test(summary)) {
@@ -240,6 +297,7 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
     // Use only the receiving department's documented remit for condition-specific examples.
     if(known && known.guidance) {
       const {fit:purpose,question,goal:label}=known.guidance
+      clinicQuestions.push(known.guidance.consultFor+'，可咨询'+name)
       h.fit=purpose
       h.reason=question
       h.highlight=label
@@ -250,5 +308,5 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
     for (const key of ['reason','fit','choiceSummary'] as const) seen.add(key+h[key]?.trim())
   }
   if(a.pricing) a.pricing.volumes=matched
-  t.selection=providerChoice(t.selection) || choice
+  t.selection=providerChoice(t.selection) || choice()
 }

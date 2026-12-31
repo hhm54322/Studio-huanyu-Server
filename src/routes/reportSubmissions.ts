@@ -223,6 +223,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
         dateOfBirth: row.date_of_birth,
         visitPurpose: row.visit_purpose,
         chiefComplaint: row.chief_complaint,
+        careNeed: row.care_need,
         careNeedOther: row.care_need_other,
       }),
     })

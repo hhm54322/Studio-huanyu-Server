@@ -9,7 +9,6 @@ import { generateAning } from './aning.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 import { withExpertKnowledge } from '../expert/knowledge.js'
 import { matchProfile } from '../expert/profile.js'
-import { getKnowledgeForFreeReport, type DocumentKnowledgeBlock } from './documentKnowledge.js'
 import { defaultDisease, diseases, type KnowledgeDisease } from './knowledgeBase.js'
 import { collectMedicalFactBundle, summarizeMedicalFactBundle, type MedicalDocumentFact, type MedicalFactBundle } from './medicalFactExtractor.js'
 import { getCareNeedLabel, getExpectedTreatmentTimeLabel, getPatientIntentSummary } from './patientIntent.js'
@@ -39,33 +38,14 @@ type DiseaseMatch = {
   requestedKey: string
   requestedDisease: KnowledgeDisease
   mismatch: boolean
-  weakMatch?: boolean
-  mismatchReason?: string
-  possibleDirections?: string[]
   secondaryDirections?: string[]
-  selectedEvidence?: string[]
-  detectedSignals?: SymptomSignalMatch[]
 }
 
 type CasePersonalization = {
-  complaint: string
-  caseSummary: string
   mismatch: boolean
-  weakMatch: boolean
-  mismatchReason?: string
-  possibleDirections: string[]
-  secondaryDirections: string[]
-  selectedEvidence: string[]
-  detectedSignals: string[]
-  reportDiseaseLabel: string
-  requestedDepartment: string
   urgentRisk: boolean
-  urgencyNote: string
-  decisionPoints: string[]
-  requiredMaterials: string[]
+  availableMaterials: string[]
   planPriorities: string[]
-  costGuidance: string
-  countryGuidance: string
   specialtyRules: string[]
 }
 
@@ -73,7 +53,6 @@ type ReportContext = {
   input: ReportSubmissionInput
   diseaseKey: string
   personalization: CasePersonalization
-  documentKnowledge: DocumentKnowledgeBlock[]
   medicalFacts: MedicalFactBundle
 }
 
@@ -160,90 +139,6 @@ const getComplaintForReport = (input: ReportSubmissionInput, fallbackLabel?: str
   const complaint = getSubmittedComplaint(input)
   if (complaint) return complaint
   return `用户暂未填写症状及病史，本次仅基于“${fallbackLabel || input.basicInfo.visitPurpose || '就医目的'}”进行初步可行性预审。`
-}
-
-const parseCostValues = (cost: string, pattern: RegExp, divisor = 1) => {
-  const matches = [...cost.replace(/,/g, '').matchAll(pattern)]
-  return matches.map((match) => {
-    const unit = match[2]
-    const value = Number(match[1])
-    const normalized = unit === 'k' || unit === 'K' || unit === '千'
-      ? value * 1000
-      : unit === '万'
-        ? value * 10000
-        : value
-    return normalized / divisor
-  }).filter((value) => Number.isFinite(value) && value > 0)
-}
-
-const parseUsdRange = (cost: string) => {
-  const usdValues = parseCostValues(cost, /\$\s*(\d+(?:\.\d+)?)(?:\s*(k|K|千|万))?/g)
-  const values = usdValues.length
-    ? usdValues
-    : parseCostValues(cost, /(?:¥|￥|人民币|RMB)\s*(\d+(?:\.\d+)?)(?:\s*(k|K|千|万))?/gi, 7.2)
-  const fallbackValues = values.length
-    ? values
-    : parseCostValues(cost, /\$?\s*(\d+(?:\.\d+)?)(?:\s*(k|K|千|万))?/g)
-
-  if (!fallbackValues.length) return null
-  return {
-    min: Math.min(...fallbackValues),
-    max: Math.max(...fallbackValues),
-  }
-}
-
-const formatUsdRange = ({ min, max }: { min: number; max: number }) => {
-  const formatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
-  if (min === max) return `$${formatter.format(min)}`
-  return `$${formatter.format(min)} - $${formatter.format(max)}`
-}
-
-const getBreakdownTotalCost = (breakdown: GeneratedReport['plan']['breakdown']) => {
-  const ranges = breakdown.map((item) => parseUsdRange(item.cost))
-  if (!ranges.length || ranges.some((range) => !range)) return null
-
-  let min = 0
-  let max = 0
-  for (const range of ranges) {
-    if (!range) return null
-    min += range.min
-    max += range.max
-  }
-
-  return formatUsdRange({ min, max })
-}
-
-const isMainland = (name: string) => /^(?:中国(?:大陆|内地)?|中华人民共和国|china|mainlandchina|中国china)$/i.test(
-  name.replace(/[（）()\s]/g, '').replace(/推荐|recommended/ig, ''),
-)
-
-// The comparison is medical-only. Never copy the patient's home quote into a
-// destination, or use a recommendation flag as a country identifier.
-export function normalizeReportCosts(report: GeneratedReport): GeneratedReport {
-  const costs = report.plan.costBreakdown
-  const totalCost = costs?.summary.chinaTotal || getBreakdownTotalCost(report.plan.breakdown) || report.plan.totalCost
-  const key = (fee: string) => {
-    const range = parseMoneyPair(fee).usd
-    return range ? [Math.round(range.min), Math.round(range.max)].join('/') : ''
-  }
-  const frequencies = new Map<string, number>()
-  for (const row of report.countries) {
-    const amount = key(row.fee)
-    if (!isMainland(row.name) && amount) frequencies.set(amount, (frequencies.get(amount) || 0) + 1)
-  }
-  const duplicate = (fee: string) => (frequencies.get(key(fee)) || 0) > 1
-  const countries = report.countries.map(row => {
-    if (isMainland(row.name)) return { ...row, fee: costs?.coreMedical.subtotal || row.fee }
-    return duplicate(row.fee) ? { ...row, fee: '待核实', feeReview: true } : row
-  })
-  // Independently generated summary and comparison must agree on both country and price.
-  const confirmed = costs && countries.some(row => !isMainland(row.name) &&
-    row.name.trim() === costs.summary.referenceCountry.trim() &&
-    key(row.fee) && key(row.fee) === key(costs.summary.referenceCost))
-  const costBreakdown = costs && key(costs.summary.referenceCost) && !confirmed
-    ? { ...costs, summary: { ...costs.summary, referenceCost: '待核实', savingsPercent: 0, savingsText: '待核实' } }
-    : costs
-  return { ...report, countries, plan: { ...report.plan, totalCost, costBreakdown } }
 }
 
 const cleanEvidenceSnippet = (text: string, maxLength = 220) => {
@@ -473,8 +368,6 @@ const getDiseaseMatch = (input: ReportSubmissionInput): DiseaseMatch => {
 
   if (direct) {
     const selectedSignalKeys = getSelectedSignalKeys(input.basicInfo.visitPurpose)
-    const selectedSignals = selectedSignalKeys.flatMap((key) => symptomSignalGroups[key]?.keywords || [])
-    const selectedEvidence = getPositiveKeywordHits(complaintText, selectedSignals.length ? selectedSignals : direct.keywords)
     const otherSignalMatches = getOtherSignalMatches(input.basicInfo.visitPurpose, selectedSignalKeys, complaintText, matchedSignals)
     const otherSignals = unique([
       ...getMatchedSignalLabels(otherSignalMatches),
@@ -486,11 +379,7 @@ const getDiseaseMatch = (input: ReportSubmissionInput): DiseaseMatch => {
       requestedKey,
       requestedDisease,
       mismatch: false,
-      weakMatch: false,
-      possibleDirections: [],
       secondaryDirections: otherSignals,
-      selectedEvidence,
-      detectedSignals: matchedSignals,
     }
   }
 
@@ -500,19 +389,14 @@ const getDiseaseMatch = (input: ReportSubmissionInput): DiseaseMatch => {
     requestedKey,
     requestedDisease,
     mismatch: false,
-    weakMatch: false,
-    possibleDirections: [],
     secondaryDirections: getMatchedSignalLabels(matchedSignals),
-    selectedEvidence: [],
-    detectedSignals: matchedSignals,
   }
 }
 
 const getSpecialtyRules = (diseaseKey: string) => {
   const common = [
-    '不要把科室标签直接当成诊断；必须说明仍需医生结合检查确认。',
-    '治疗建议必须体现“先评估/确认关键问题，再决定治疗”的顺序。',
-    '费用、周期和医院推荐必须围绕用户主诉，不要机械复用通用模板。',
+    '以下是专科参考方向，只选与主诉及本次阶段相关的内容。病种标签不代表诊断，备选资料有就带，不要求先检查。',
+    '治疗仅在评估适用的条件下讨论，不凭专科名称猜测治疗方式。',
   ]
 
   const rules: Record<string, string[]> = {
@@ -521,36 +405,34 @@ const getSpecialtyRules = (diseaseKey: string) => {
       '只有已缺牙或确认无法保留后才讨论替代修复，不能把种植当作牙疼的常规选择。现有牙片可帮助评估，不要求先拍片。',
     ],
     breast_cancer: [
-      '乳腺肿瘤场景需围绕病理类型、分期、受体状态、HER2、Ki-67、既往治疗和保乳/全切/系统治疗决策。',
-      '不要承诺手术或疗效；如果主诉只提到肿块或筛查异常，应以确诊流程和病理复核为主。',
+      '乳腺专科根据已有资料回答当前问题。已确诊且在比较治疗时，解释病理类型、分期、受体状态及既往治疗如何影响选择。',
+      '仅有肿块或筛查异常时，说明初诊能判断什么、哪些情况需要进一步检查，不假定已有病理或需要手术。',
     ],
     lung_cancer: [
-      '肺癌或肺结节场景需区分结节评估、确诊分期、基因检测、手术可行性、靶向/免疫/放疗路径。',
-      '咯血、呼吸困难、胸痛加重等需提示先就近急诊或专科处理。',
+      '区分肺结节评估和肺癌确诊后的问题。按患者所问说明哪些影像特征、分期或检测结果会影响下一步。',
     ],
     liver_cancer: [
       '肝脏肿瘤场景需关注增强影像、AFP、肝功能、乙肝/丙肝、Child-Pugh、是否适合手术/消融/介入/系统治疗。',
     ],
     nasopharyngeal_cancer: [
-      '鼻咽癌场景需关注鼻咽镜病理、MRI分期、EBV DNA、放化疗周期、营养和口腔管理。',
+      '鼻咽专科可说明已有病理、影像或EBV DNA结果对判断的帮助。仅在询问治疗时讨论疗程和相关支持。',
     ],
     cardiology_cardiothoracic: [
-      '心血管场景需区分慢病评估、冠脉介入、瓣膜/搭桥外科和康复；急性胸痛、呼吸困难、晕厥应先就近急诊。',
-      '费用和周期需按“门诊评估/介入/外科手术/康复”分层。',
+      '心血管场景需区分慢病评估、冠脉介入、瓣膜/搭桥外科和康复。',
+      '仅预算本次就诊阶段，区分评估、介入、手术和康复。',
     ],
     cardiovascular_tumor: [
       '心血管肿瘤需先明确肿瘤位置、良恶性可能、心功能影响和手术风险，不应直接给治疗结论。',
     ],
     neurosurgery: [
-      '神经外科场景需关注MRI/CTA、病灶位置、神经功能缺损、癫痫/头痛/意识变化和手术风险；急性偏瘫、意识障碍、抽搐应先急诊。',
+      '神经外科场景需关注MRI/CTA、病灶位置、神经功能缺损、癫痫/头痛/意识变化和手术风险。',
     ],
     spine_surgery: [
-      '脊柱场景需关注MRI/CT、神经压迫、肌力、麻木范围、大小便功能；出现马尾综合征表现应先急诊。',
-      '不要默认手术，需比较保守治疗、微创和开放手术适应证。',
+      '脊柱场景需关注MRI/CT、神经压迫、肌力、麻木范围、大小便功能。',
+      '不要默认手术，按其就医目标说明何时讨论保守治疗或手术评估。',
     ],
     endocrinology_metabolism: [
       '内分泌代谢场景需关注指标趋势、用药、并发症筛查、甲状腺/糖尿病/肥胖等具体问题。',
-      '如果有酮症、严重低血糖、意识异常等应提示先就近处理。',
     ],
     premium_checkup: [
       '高端体检需根据年龄、性别、家族史、症状和关注点组合项目，不要生成泛泛套餐。',
@@ -567,22 +449,21 @@ const getSpecialtyRules = (diseaseKey: string) => {
 
 const buildPersonalization = (input: ReportSubmissionInput, match: DiseaseMatch): CasePersonalization => {
   const complaint = getComplaintForReport(input, match.requestedDisease.label)
-  const text = `${match.key} ${match.disease.label} ${complaint}`.toLowerCase()
+  const text = complaint.toLowerCase()
   const hasUrgentSignal = !!currentSymptoms(
     [input.basicInfo.chiefComplaint,input.basicInfo.careNeedOther].filter(Boolean).join('\n'),match.key,
   )
   const hasPain = includesAny(text, ['疼', '痛', 'pain'])
-  const hasSurgery = includesAny(text, ['手术', '切除', '微创', '搭桥', '瓣膜', '拔除', '拔牙'])
+  const hasSurgery = includesAny(text, ['手术', '切除', '微创', '搭桥', '拔除', '拔牙', 'surgery', 'resection', 'bypass'])
   const oral = match.key==='dental' ? dentalVisit(complaint) : undefined
-  const hasCancer = includesAny(text, ['癌', '肿瘤', '结节', '病理', '化疗', '放疗', '靶向', '免疫'])
-  const hasCheckup = includesAny(text, ['体检', '筛查', '早筛', '风险'])
-  const careNeedLabel = getCareNeedLabel(input.basicInfo.careNeed, input.basicInfo.careNeedOther)
+  const hasCancer = includesAny(text, ['癌', '恶性肿瘤', '化疗', '放疗', 'cancer', 'malignancy', 'chemotherapy', 'radiotherapy'])
+  const hasCheckup = includesAny(text, ['体检', '筛查', '早筛', 'screening', 'checkup'])
+  const careNeedLabel = input.basicInfo.careNeed === 'other' ? '' : getCareNeedLabel(input.basicInfo.careNeed)
   const expectedTreatmentTimeLabel = getExpectedTreatmentTimeLabel(input.basicInfo.expectedTreatmentTime)
   const consultOnly = input.basicInfo.expectedTreatmentTime === 'consult_only'
   const specialtyRules = getSpecialtyRules(match.key)
-  const detectedSignals = (match.detectedSignals || []).map((item) => `${item.label}：${item.hits.slice(0, 4).join('、')}`)
 
-  const requiredByDisease: Record<string, string[]> = {
+  const materialsByDisease: Record<string, string[]> = {
     dental: ['口腔全景片或CBCT', '根尖片/牙周检查记录', '明确疼痛牙位、冷热刺激痛和夜间痛情况', '既往补牙/根管/拔牙/种植记录', '药物过敏史和正在使用药物'],
     breast_cancer: ['病理报告和免疫组化', '乳腺超声/钼靶/MRI', '分期检查资料', '既往手术、化疗、放疗和内分泌治疗记录'],
     lung_cancer: ['胸部CT原始影像', '病理报告', '基因检测/PD-L1结果', '分期检查资料', '既往治疗和用药记录'],
@@ -600,112 +481,37 @@ const buildPersonalization = (input: ReportSubmissionInput, match: DiseaseMatch)
   const decisionByDisease: Record<string, string[]> = {
     dental: oral?.goals ?? [],
     premium_checkup: ['根据用户关注点定制筛查项目', '异常结果的专科复查路径', '体检效率、解释质量和后续管理'],
-    endocrinology_metabolism: ['明确指标异常的主因和风险等级', '评估用药调整和并发症筛查', '建立可远程追踪的慢病管理方案'],
-    cardiology_cardiothoracic: ['判断是否仅需门诊评估、介入治疗或外科手术', '评估心功能和围术期风险', '制定术后/治疗后康复与复诊计划'],
-    spine_surgery: ['判断神经压迫程度和是否有手术指征', '比较保守、微创和开放手术路径', '制定术后康复和复查计划'],
-    neurosurgery: ['明确病灶性质和手术风险', '评估是否需要显微手术、放射外科或观察随访', '判断症状是否存在急性风险'],
-    other: ['识别最优先专科方向', '排除需要急诊处理的危险信号', '形成下一步检查和专家预审路径'],
+    endocrinology_metabolism: ['按患者关心的指标或症状解释如何评估', '说明已有记录怎样帮助决定复查的内容'],
+    cardiology_cardiothoracic: ['区分首次评估和已确定的治疗需求', '说明哪些情况影响检查选择与后续随访'],
+    spine_surgery: ['说明症状、功能及影像怎样帮助判断下一步', '如询问治疗，比较选择的适用条件'],
+    neurosurgery: ['按已知症状或病灶说明评估目的', '已提出治疗选择时再解释依据和风险'],
+    other: ['给出与主诉相关的国内专科方向', '说明初次咨询可以解决什么，什么条件决定下一步'],
   }
 
-  const decisionPoints = unique([
-    careNeedLabel ? `回应用户就医诉求：${careNeedLabel}` : '',
-    expectedTreatmentTimeLabel ? `按期望治疗时间“${expectedTreatmentTimeLabel}”调整预审节奏和出行建议` : '',
-    match.mismatch ? '先重新确认就诊科室和主要问题，不建议按原选择科室直接生成治疗方案' : '',
-    match.weakMatch ? `用户选择了${match.requestedDisease.label}，但主诉缺少该科室的典型关键词，需先补充诊断、检查或既往医生意见` : '',
-    match.secondaryDirections?.length ? `同时排查是否合并${match.secondaryDirections.slice(0, 2).join('、')}相关问题` : '',
-    ...(decisionByDisease[match.key] || []),
-    hasSurgery ? '判断是否真的需要手术，以及手术前还缺哪些证据' : '',
-    hasCancer ? '明确病理、分期和既往治疗后再比较治疗方案' : '',
-    hasCheckup ? '把体检项目和用户实际风险点绑定，而不是使用固定套餐' : '',
-  ]).slice(0, 5)
-
   const planPriorities = unique([
-    careNeedLabel ? `围绕“${careNeedLabel}”组织诊疗路径和专家预审问题` : '',
-    consultOnly ? '用户当前仅咨询方案，报告应以远程资料预审、第二意见和后续决策清单为主，不直接推动赴华排期' : '',
-    expectedTreatmentTimeLabel && !consultOnly ? `按“${expectedTreatmentTimeLabel}”倒排资料补全、专家预审和出行准备` : '',
-    match.mismatch ? '所选科室与症状描述不一致，先做综合分诊和危险信号排查' : '',
-    hasUrgentSignal ? '急症提示会单独展示。患者现在就可以了解中国的就诊选择、医疗预算和复诊负担，说明安全出行后可做的评估和影响治疗选择的因素。' : '',
-    match.weakMatch ? '结合现有描述给出中国初诊方向，说明初诊可能解决什么和哪项信息会改变下一步，不预设检查或资料门槛。' : '',
-    match.secondaryDirections?.length ? `症状中还出现${match.secondaryDirections.slice(0, 2).join('、')}信号，报告需避免单一科室过度推断` : '',
-    hasPain ? '说明在中国如何查找疼痛来源、可能有哪些选择和何时需要复诊' : '',
-    ...decisionPoints,
+    careNeedLabel ? '本次就医诉求为' + careNeedLabel : '',
+    consultOnly ? '现在只咨询方案。说明能先了解的选择及后续决定条件，不安排出行。' :
+      expectedTreatmentTimeLabel ? '期望就诊时间为' + expectedTreatmentTimeLabel + '，只作计划参考，不代表已有预约。' : '',
+    match.secondaryDirections?.length ? '结合主诉区分相关方向，不把其他专科关键词当作并发症或新诊断。' : '',
+    hasPain ? '说明本次就诊如何帮助查找疼痛来源、有哪些选择和复诊条件。' : '',
+    hasSurgery ? '区分既往手术和当前所问的手术，解释判断是否需要手术的条件。' : '',
+    hasCancer ? '涉及恶性疾病时，说明哪些已有结果或未知条件会改变选择，不预设确诊或分期。' : '',
+    hasCheckup ? '根据用户关注的风险说明筛查选择。' : '',
+    ...(decisionByDisease[match.key] || []),
   ]).slice(0, 5)
-
-  const urgencyNote = hasUrgentSignal
-    ? '用户描述中可能包含急性或进展性风险信号，报告需提示先排除急症，不能只给跨境就医安排。'
-    : '当前信息未显示明确急症信号，但仍需由医生结合检查确认风险等级。'
 
   return {
-    complaint,
-    caseSummary: complaint.length > 80 ? `${complaint.slice(0, 78)}...` : complaint,
     mismatch: match.mismatch,
-    weakMatch: Boolean(match.weakMatch),
-    mismatchReason: match.mismatchReason,
-    possibleDirections: match.possibleDirections || [],
-    secondaryDirections: match.secondaryDirections || [],
-    selectedEvidence: match.selectedEvidence || [],
-    detectedSignals,
-    reportDiseaseLabel: match.requestedKey === 'other' && match.key !== 'other' && !match.mismatch ? `${match.disease.label}方向` : match.disease.label,
-    requestedDepartment: match.requestedDisease.label,
     urgentRisk: hasUrgentSignal,
-    urgencyNote,
-    decisionPoints,
-    requiredMaterials: unique([...(oral?.materials || requiredByDisease[match.key] || requiredByDisease.other)]).slice(0, 6),
+    availableMaterials: unique(oral?.materials || materialsByDisease[match.key] || materialsByDisease.other).slice(0, 6),
     planPriorities,
-    costGuidance: '费用必须按用户可能发生的检查、治疗、材料、住院/住宿、翻译陪诊等项目拆分；如无法判断治疗强度，应写成分层区间而不是单一大包价。',
-    countryGuidance: '国家对比必须围绕当前主诉和专科需求；若通用地区费用不适合该科室，应改写为按项目评估或给出更审慎的项目型费用描述。',
-    specialtyRules: unique([
-      ...specialtyRules,
-      ...(oral?.rules ?? []),
-      ...(oral?.goals ?? []),
-      careNeedLabel ? `报告必须回应用户就医诉求“${careNeedLabel}”，并影响治疗目标、医院/专家匹配、费用拆分和下一步行动。` : '',
-      expectedTreatmentTimeLabel ? `报告必须按期望治疗时间“${expectedTreatmentTimeLabel}”调整时间线；如果仅咨询方案，不应写成立即赴华安排。` : '',
-    ]),
+    specialtyRules: unique([...specialtyRules, ...(oral?.rules ?? [])]),
   }
 }
 
 const truncateForPrompt = (text: string, maxLength: number) => {
   if (text.length <= maxLength) return text
   return `${text.slice(0, maxLength)}...`
-}
-
-const COST_EXCHANGE_RATE = 7.2
-
-type MoneyRange = { min: number; max: number }
-type ParsedMoney = { cny?: MoneyRange; usd?: MoneyRange }
-
-const parsePlainNumber = (value?: string) => {
-  if (!value) return undefined
-  const number = Number(value.replace(/,/g, ''))
-  return Number.isFinite(number) && number >= 0 ? number : undefined
-}
-
-const scaleMoney = ({ min, max }: MoneyRange, factor: number): MoneyRange => ({
-  min: min * factor,
-  max: max * factor,
-})
-
-const parseMoneyPair = (value?: string): ParsedMoney => {
-  const text = (value || '').replace(/¥/g, '￥').replace(/[–—－]/g, '-').replace(/\s+/g, ' ')
-  const cnySymbol = text.match(/[￥]\s*([\d,.]+)\s*(万)?(?:\s*(?:-|~|到|至)\s*[￥]?\s*([\d,.]+)\s*(万)?)?/i)
-  const cnyText = text.match(/(?:人民币|RMB|CNY)\s*([\d,.]+)\s*(万)?(?:\s*(?:-|~|到|至)\s*([\d,.]+)\s*(万)?)?/i) ||
-    text.match(/([\d,.]+)\s*(万)?\s*(?:元人民币|人民币|元|RMB|CNY)/i)
-  const usdSymbol = text.match(/(?:^|[^A-Z])\$\s*([\d,.]+)\s*(万)?(?:\s*(?:-|~|到|至)\s*\$?\s*([\d,.]+)\s*(万)?)?/i)
-  const usdText = text.match(/(?:USD|美元)\s*([\d,.]+)\s*(万)?(?:\s*(?:-|~|到|至)\s*([\d,.]+)\s*(万)?)?/i) ||
-    text.match(/([\d,.]+)\s*(万)?\s*(?:美元|USD)/i)
-  const read = (match: RegExpMatchArray | null): MoneyRange | undefined => {
-    if (!match) return undefined
-    const first = parsePlainNumber(match[1])
-    const second = parsePlainNumber(match[3])
-    if (first === undefined) return undefined
-    const a = first * (match[2] || match[4] ? 10000 : 1)
-    const b = second === undefined ? a : second * (match[4] || match[2] ? 10000 : 1)
-    return { min: Math.min(a, b), max: Math.max(a, b) }
-  }
-  const cny = read(cnySymbol) ?? read(cnyText)
-  if (cny) return { cny, usd: scaleMoney(cny, 1 / COST_EXCHANGE_RATE) }
-  const usd = read(usdSymbol) ?? read(usdText)
-  return usd ? { cny: scaleMoney(usd, COST_EXCHANGE_RATE), usd } : {}
 }
 
 const hasDentalTemplateLeak = (reportText: string, hasDentalFacts: boolean) => {
@@ -799,7 +605,6 @@ export const generateReport = async (
     input,
     diseaseKey: match.key,
     personalization: buildPersonalization(input, match),
-    documentKnowledge: getKnowledgeForFreeReport(input, match.key),
     medicalFacts,
   }
   const profile = matchProfile({ chiefComplaint: input.basicInfo.chiefComplaint, careNeed: input.basicInfo.careNeed, careNeedOther: input.basicInfo.careNeedOther, summaries: input.parsedFiles.map(f => f.summary) }, medicalFacts,
@@ -813,8 +618,7 @@ export const generateReport = async (
         uploadStatus: medicalFacts.hasActionableFacts ? 'parsed' : input.uploadedFiles.length || input.parsedFiles.length ? 'unreadable' : 'none',
         guidance: patient.specialtyRules,
         priorities: patient.planPriorities,
-        materials: patient.requiredMaterials,
-        references: context.documentKnowledge.slice(0, 3).map(({ guidance, evidenceSummary }) => ({ guidance, evidenceSummary })),
+        materials: patient.availableMaterials,
         urgent: patient.urgentRisk,
         mismatch: patient.mismatch,
       }))

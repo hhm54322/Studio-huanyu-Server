@@ -39,14 +39,14 @@ const eligibility={
 const describesPackage=/含(?:制剂|细胞|产品|制备|采集|药品)|包括|涵盖|全包|整套|打包|\b(?:includ(?:es?|ing)|covers?|covering|assumes?|all-inclusive|full course|integra|inclui|incluindo|abrange|cobre|pacote|mencakup|termasuk|meliputi|merangkumi|pake[jt])\b/i
 const copy={
   zh:{
-    review:'治疗前评估项目',assess:'只计上述评估项目，不含治疗。', separate:'如果这次只想了解是否适合治疗，先看治疗前评估的费用。医疗费小计已含这部分评估。',
+    review:'治疗前评估项目',assess:'只计上述评估项目，不含治疗。', separate:'如果先来做评估，可以按列出的检查和会诊准备预算。医生看过资料后，再决定是否安排治疗。',
     product:'CAR-T细胞制剂',combined:'CAR-T制剂与制备质控',item:'请按适应证、具体产品和一人份自费价向接诊中心询价，核对是否已含制备和质控。',
     decision:'先让接诊中心复核病理和治疗记录，确认适用产品及自费价是否已含制备和质控。',
     limit:'小计不含细胞制剂。接诊中心需根据病理和治疗记录确认适用产品与自费价。',
     subtotal:'已列费用不含制剂',conditions:'制剂的价格会影响整体预算。可以先请接诊中心根据病理和治疗记录，确认适合哪种产品、报价包括哪些服务。',
   },
   en:{
-    review:'Listed pre-treatment assessment',assess:'The listed assessment items exclude treatment.',separate:'If you are deciding whether treatment is suitable, start with the assessment estimate. The medical subtotal already includes that assessment.',
+    review:'Listed pre-treatment assessment',assess:'The listed assessment items exclude treatment.',separate:'If your first trip is for an assessment, use the estimate for the listed tests and consultations. You can discuss treatment after the specialist reviews your records.',
     product:'CAR-T cell product',combined:'CAR-T product, manufacturing and quality control',item:'Ask the centre for the eligible product and self-pay price of one dose, including whether manufacturing and quality control are covered.',
     decision:'Ask the centre to review your pathology and treatment history, confirm the eligible product and check whether its price already includes manufacturing.',
     limit:'The self-pay subtotal excludes the cell product. Its price depends on eligibility and the product confirmed by the treating centre.',
@@ -145,6 +145,74 @@ function subtotalNotice(b:Episode,lang:Language) {
   }[lang]
 }
 
+// Only a separately itemised, complete group of pre-treatment assessments
+// can have a budget of its own. Keep the original treatment subtotal and
+// unresolved service. A single registration or test is not an assessment.
+function partialTreatment(b:Episode,lang:Language,need:string){
+  const missing=b.medical.filter(row=>!row.cny)
+  if(!missing.length || missing.some(r=>r.billing==='included' || r.billing==='conditional' || r.billing==='bundlable') || !missing.every(row=>/化疗药物|用药|照射|chemotherapy|medicines?|irradiation|radiation delivery|medicamentos?|irradiação|penyinaran|ubat|obat/i.test(row.item)))return false
+  if(!/治疗|手术|放疗|放化疗|imrt|surgery|therapy|treatment|cirurgia|terapia|tratamento|operasi|terapi|pembedahan|rawatan/i.test(b.standard))return false
+  // Plan inclusions can reflect all proposed care. The note immediately
+  // above the subtotal must instead describe the services actually priced.
+  const original=b.standardNote || ''
+  if(lang==='zh'){
+    const office=original.match(/^(?:按)?(?:国际门诊|公立(?:三级|三甲)?医院普通部|国际患者)(?:全额)?自费估算/)?.[0]
+    const channel=office || (/普通部/.test(b.standard)?'按公立医院普通部自费估算':'')
+    const omitted=missing.map(r=>r.item)
+    for(const clause of original.split(/[。；;]/)){
+      if(!/^\s*(?:不含|排除|不包括|另计)/.test(clause))continue
+      for(const item of clause.trim().replace(/^(?:不含|排除|不包括|另计)/,'').split('、')){
+        const key=item.trim()
+        if(key && !omitted.some(name=>name.includes(key)))omitted.push(key)
+      }
+    }
+    if(!original.includes('小计不含'+omitted.join('、')))
+      b.standardNote=(channel?channel+'，':'')+'小计不含'+omitted.join('、')+'。'
+    if(missing.some(r=>/照射/.test(r.item)) && /完整\s*IMRT/i.test(b.standard)){
+      b.standard=b.standard.replace(/完整\s*IMRT/gi,'IMRT')
+        .replace(/（[^（）]*未假定分期[^（）]*非正式估算）/g,'')
+    }
+  }else if(lang==='en'){
+    const exclusions=original.split(/[;]|\.\s/).filter(s=>/^\s*(?:excludes?\b|not included\b)/i.test(s))
+    const omitted=new Intl.ListFormat(lang,{type:'conjunction'}).format(missing.map(r=>r.item))
+    b.standardNote='The subtotal excludes '+omitted+'.'+(exclusions.length?' '+exclusions.join('. ').replace(/\.$/,'')+'.':'')
+  }
+  const updated=original!==b.standardNote
+  return assessmentBudget(b,lang,need)||updated
+}
+
+function assessmentBudget(b:Episode,lang:Language,need:string) {
+  if(b.alternativeCny || evaluationOnly(b.standard) || quotedAlternative.test(need) ||
+     (b.alternative && need.includes(b.alternative)) ||
+     (/放化疗|chemoradi/i.test(b.alternative) && /放化疗|chemoradi/i.test(need)) ||
+     (/手术|切除|surg|resection/i.test(b.alternative) && !/手术|切除|surg|resection/i.test(b.standard) && /手术|切除|surg|resection/i.test(need)) ||
+     /(?:质子|重离子|粒子放疗|质子重离子|对照|另一个|另一种|proton|carbon[ -]ion|instead of|rather than|second option)/i.test(need))return false
+  const diagnostic=/门诊初诊|专科初诊|病理|分期(?:影像|评估|与)|(?:鼻咽|头颈|颈部).{0,8}MRI|EBV[ -]?DNA|基线化验|initial consultation|pathology|staging|baseline (?:tests|labs?)|histopatolog|estadiamento|stadium|penentuan tahap/i
+  const bundled=/已含在|含于|已计入|套餐|包价|并入|[一二两]者选一|included in|bundled|package|incluído em|termasuk dalam/i
+  const later=/治疗后|术后|照射期间|术中|治疗期间|治疗中|post[- ]?(?:op|treatment)|follow[- ]?up|after (?:treatment|surgery)/i
+  const group=b.medical.filter(row=>diagnostic.test(row.item) && !later.test(row.item))
+  if(group.length<2 || group.length===b.medical.length ||
+      !group.some(row=>/病理|patholog|patolog/i.test(row.item)) ||
+      !group.some(row=>/分期|MRI|estadiamento|staging|stadium|penentuan tahap/i.test(row.item)) ||
+      group.some(r=>!r.cny || r.cny[0]<=0 || r.cny[1]<r.cny[0] || r.billing && r.billing!=='separate' ||
+        /化疗|照射|手术费|住院|给药|surgery|chemotherapy|inpatient/i.test(r.item) ||
+        bundled.test(r.note||'')) || new Set(group.map(r=>r.item)).size!==group.length)return false
+  return useAssessment(b,lang,group)
+}
+
+function useAssessment(b:Episode,lang:Language,rows:Episode['medical']){
+  const t=copy[lang]
+  const names=rows.map(r=>r.item).join(lang==='zh'?'、':', ')
+  if(names.length>600)return false
+  b.alternative=t.review
+  b.alternativeCny=rows.reduce<[number,number]>(([x,y],r)=>[x+r.cny![0],y+r.cny![1]],[0,0])
+  b.alternativeBasis='independent'
+  b.alternativeDescription=t.assess
+  b.alternativeNote=names+(lang==='zh'?'。':'. ')
+  b.planComparison=t.separate
+  return true
+}
+
 export function reconcileStages(b:Episode,lang:Language,e:EpisodeEvidence|undefined,need:string){
   const t=copy[lang]
   let changed=false
@@ -188,7 +256,8 @@ export function reconcileStages(b:Episode,lang:Language,e:EpisodeEvidence|undefi
       changed=true
     }
   }
-  if(!cellTherapy.test(b.standard) || !need || !review.test(need) || quotedAlternative.test(need) || !b.medical.some(r=>!r.cny) ||
+  if(!cellTherapy.test(b.standard))return partialTreatment(b,lang,need) || changed
+  if(!need || !review.test(need) || quotedAlternative.test(need) || !b.medical.some(r=>!r.cny) ||
       !b.medical.some(r=>r.cny && !visitOption(r.item)) || evaluationOnly(b.standard))return changed
   if(b.alternative!==t.review && /(?:transplant|移植|transplante|替代治疗|other treatment|trial|临床试验|临床研究|免疫治疗|放化疗|terapi lain)/i.test(need))return changed
   if(b.alternative!==t.review && b.alternativeCny && visitOption(b.alternative) &&
@@ -197,15 +266,7 @@ export function reconcileStages(b:Episode,lang:Language,e:EpisodeEvidence|undefi
   const rows=b.medical.filter(r=>initial.test(r.item) && !notReview.test(r.item) &&
     !/HLA|供者|donor|doador|penderma|出院前|输注后|回输后|after infusion|post[- ]infusion/i.test(r.item+' '+r.note) && r.billing!=='conditional' && r.billing!=='included')
   if(!rows.length || rows.some(r=>!r.cny || r.billing==='bundlable'))return changed
-  const names=rows.map(r=>r.item).join(lang==='zh'?'、':', ')
-  if(names.length>600)return changed
-  b.alternative=t.review
-  b.alternativeCny=rows.reduce<[number,number]>(([x,y],r)=>[x+r.cny![0],y+r.cny![1]],[0,0])
-  b.alternativeBasis='independent'
-  b.alternativeDescription=t.assess
-  b.alternativeNote=names+(lang==='zh'?'。':'. ')+t.assess
-  b.planComparison=t.separate
-  return true
+  return useAssessment(b,lang,rows) || changed
 }
 export function alignStageCopy(a:GeneratedReport['aning'],lang:Language){
   const b=a.budget

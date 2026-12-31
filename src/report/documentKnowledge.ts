@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { ProfessionalReportSubmissionInput } from '../validators/professionalReportSubmission.js'
-import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 
 export type KnowledgeCategory =
   | 'report_structure'
@@ -108,18 +107,6 @@ export const getDocumentKnowledgeStats = () => ({
     return acc
   }, {}),
 })
-
-export const getKnowledgeForFreeReport = (input: ReportSubmissionInput, diseaseKey: string) => searchDocumentKnowledge({
-  diseaseKey,
-  visitPurpose: input.basicInfo.visitPurpose,
-  chiefComplaint: [
-    input.basicInfo.chiefComplaint,
-    input.basicInfo.careNeed,
-    input.basicInfo.careNeedOther,
-    input.basicInfo.expectedTreatmentTime,
-  ].join(' '),
-  selectedRegions: input.selectedRegions,
-}, 7)
 
 export const getKnowledgeForProfessionalReport = (
   input: ProfessionalReportSubmissionInput,

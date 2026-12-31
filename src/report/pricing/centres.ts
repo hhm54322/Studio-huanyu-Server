@@ -43,18 +43,18 @@ async function load(id: Key): Promise<Volume | null> {
   const count = parseVolume(id, doc)
   return count ? { id, count, checkedAt, digest, url: volumes[id].url } : null
 }
-const store = new SourceStore<Volume>()
-export async function lookupVolumes(force = false) {
+const store = new SourceStore<Volume>(undefined, undefined, undefined, (key, row) =>
+  row.id === key && centreIds.includes(row.id) && row.url === volumes[row.id].url &&
+  Number.isSafeInteger(row.count) && row.count > 0)
+
+export async function lookupVolumes() {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return []
-  const values = await Promise.all(
-    centreIds.map((id) =>
-      store.get(
-        id,
-        () => load(id),
-        force,
-        (v) => String(v.count),
-      ),
-    ),
-  )
+  const values = await Promise.all(centreIds.map((id) => store.get(id)))
+  return values.filter((v) => v !== null)
+}
+
+export async function refreshVolumes(ids: Key[] = centreIds) {
+  if (process.env.REPORT_PRICE_LOOKUP === 'false') return []
+  const values = await Promise.all(ids.map((id) => store.refresh(id, () => load(id), (v) => String(v.count))))
   return values.filter((v) => v !== null)
 }

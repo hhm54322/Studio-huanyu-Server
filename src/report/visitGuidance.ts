@@ -1,3 +1,4 @@
+import { definiteLargest } from './patientCostText.js'
 import type {GeneratedReport} from './types.js'
 import {visitOption} from './serviceScope.js'
 import type {Episode, Language} from './pricing/episode.js'
@@ -103,23 +104,15 @@ export function alignVisitGuidance(a:Data, locale: Language){
         !/术后随访|术后复诊|postoperative (?:review|follow)|pós-operatório|pascaoperasi|selepas pembedahan/i.test(b.standard))
       pair[1]=t.daily
   }
-  const selection = a.team?.selection
-  if(selection && a.team.hospitals?.length>1 && locale==='zh' &&
-     /先(?:到|去|咨询|联系).{2,80}[；。].{0,32}(?:，|可)再(?:咨询|联系|去|到)/.test(selection) &&
-     !/急诊|转诊|转院|会诊|多学科/.test(selection)){
-    // A choice between hospitals is not a requirement to travel to both.
-    a.team.selection=selection.replace(/先(?=到|去|咨询|联系)/,'可').replace('可可','可')
-      .replace(/，再(?=咨询|联系|去|到)/,'，也可以')
-  }
   if(!recordsVisit(b) || !b.alternativeCny)return
   const conflict=(s:string)=>repeat.test(s) && priced.test(s) && !excluded.test(s)
   if (b.message && conflict(b.message)) {
     b.message=b.message.split(/([。!?！？；;\n]|\.\s)/).map(part=>conflict(part)?t.visit.replace(/[。.]$/,''):part).join('')
   }
   if (b.costAdvice && conflict(b.costAdvice)) {
-    const top=b.medical.filter(r=>r.cny).sort((x,y)=>(y.cny![0]+y.cny![1])-(x.cny![0]+x.cny![1]))[0]
+    const top=definiteLargest(b.medical)
     b.costAdvice=t.charges
-    if(top && b.medical.length>1 && b.medical.every(r=>r.cny)){
+    if(top && b.medical.length>1){
       const enquiry={
         zh:'核对治疗费用时，先问清「'+top.item+'」包含哪些项目，按什么单位收费。',
         en:'For the treatment budget, ask what “'+top.item+'” covers and how it is billed.',

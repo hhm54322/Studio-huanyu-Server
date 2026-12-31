@@ -109,18 +109,36 @@ const fixture = () =>
     medical: Array.from({ length: 5 }, (_, i) => ({
       ...line([100, 150]),
       item: 'base' + i,
+      note: 'Covers one visit.',
     })),
     living: Array.from({ length: 4 }, (_, i) => ({
       ...line([10, 20]),
-      item: 'living' + i,
+      item: ['Accommodation', 'Local transit', 'Meals','Travel insurance'][i],
     })),
     extras: [
       { ...line([40, 60]), item: 'extra1' },
       { ...line([200, 300]), item: 'extra2' },
     ],
-    costAdvice: 'verify',
-    reminders: ['a', 'b', 'c'],
+    costAdvice: 'Ask whether a repeat visit would cost extra.',
+    reminders: ['One hospital visit.', 'Repeat tests may cost extra.', 'Travel costs are separate.'],
   })
+test('draft validation identifies blank budget copy without rejecting a medical identifier', () => {
+  const valid=fixture()
+  for(const [key,bad] of [
+    ['reminders',['一','二','三']],
+    ['reminders',['估算范围','波动因素','不含项目']],
+    ['reminders',['Check fees.','Check fees.','Check fees.']],
+    ['medical',[{...valid.medical[0],note:'示例'}]],
+    ['living',valid.living.map((row,i)=>({...row,item:'Living '+i}))],
+    ['costAdvice','Price on request.'],
+  ] as const) {
+    const result=estimate.safeParse({...valid,[key]:bad})
+    assert.equal(result.success,false,key)
+    if(!result.success)assert.deepEqual(result.error.issues.map(e=>e.path),[[key]])
+  }
+  assert.ok(estimate.safeParse({...valid,medical:[{...valid.medical[0],item:'HLA-B27'}]}).success)
+})
+
 test('model factors cannot set the score, independent extras never stack', () => {
   const x = fixture(),
     b = finalizeEstimate(x, 'zh')
@@ -212,9 +230,18 @@ import { mergeRepair } from './feeReview.js'
 import {
   knowledgeFor,
   protectNarrative,
-  sharedScope,
-  qualifyComparisons,
+  qualifyComparisons, verifyClinical,
 } from './clinicalReferences.js'
+test('clinical source checks never write dates and URLs into patient reminders',()=>{
+  for(const locale of ['zh','en']) {
+    const a=example()
+    a.team={hospitals:[],duration:'',optional:'available'} as unknown as typeof a.team
+    const before=[...a.budget.reminders]
+    verifyClinical(a,'鼻咽癌',locale)
+    assert.deepEqual(a.budget.reminders,before)
+    assert.ok(knowledgeFor('鼻咽癌').summary)
+  }
+})
 test('a field repair cannot rewrite other validated prices or the score', () => {
   assert.deepEqual(
     mergeRepair({message:'A',medical:[line([1,1000])]},['message'],{message:'B',medical:[line([3,4])]}),
@@ -239,14 +266,10 @@ test('known reference data is separate from the patient, no invented staging or 
   k.centres![0].city = 'test'
   assert.equal(knowledgeFor('鼻咽癌').centres![0].city, '广州')
   assert.equal(knowledgeFor('牙科').centres, undefined)
-  assert.doesNotMatch(
-    sharedScope('乳腺癌', '刚确诊但已发生转移'),
-    /假设经评估可手术/,
-  )
-  assert.match(sharedScope('肺癌', '未提供病理报告'), /假设/)
 })
 test('model gets a single self-pay scope, without historic or cross-site figures', async () => {
-  const { budgetPrompt } = await import('./aningBudget.js')
+  const { budgetTask } = await import('./aningBudget.js')
+  const budgetPrompt = budgetTask()
   assert.match(budgetPrompt,/同院同渠道/)
   assert.match(budgetPrompt,/自费/)
   assert.doesNotMatch(budgetPrompt,/benchmarkOnly|45,?600|170,?000|999,?000/)

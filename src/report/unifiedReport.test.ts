@@ -16,7 +16,7 @@ test('one structured pipeline for every intake, including package prices, urgenc
   const repeat = <T>(n: number, f: (index: number) => T) => Array.from({length:n}, (_, i) => f(i))
   const task = {title:'资料',description:'核实条件'}
   const doctor = {role:'专科医生',department:'专科',duty:'评估',why:'核对资料'}
-  const line = {item:'打包检查',cny:[1000,1500],note:'示例'}
+  const line = {item:'打包检查',cny:[1000,1500],note:'已含检查和结果解读。'}
   let uploadStatus = ''
   let missingDuration = false
   let incompletePathway=false
@@ -30,16 +30,18 @@ test('one structured pipeline for every intake, including package prices, urgenc
   let invalid = false
   let worldCalls = 0
   let repairWorld = false
+  let repairedWarnings = 0
   let missingGuideLines = 0
   const guideRetries: number[] = []
   let interruptComparison=false
   const routeBatches:string[][]=[]
+  const prompts: {system:string; facts:Record<string,any>}[]=[]
   t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
     const { messages } = JSON.parse(String(options.body))
     const sys = messages[0].content
     const facts = JSON.parse(messages.at(-1).content)
+    prompts.push({system:sys, facts})
     if (facts.context) uploadStatus = facts.context.uploadStatus
-    if(facts.plan && facts.standard) return Response.json({choices:[{message:{content:'{"consistent":true}'}}]})
     if(facts.reviewLines) return Response.json({choices:[{message:{content:'{"edits":[]}'}}]})
     if(facts.requiredJSON){
       const rows=(n:number)=>repeat(n,i=>['问题'+'甲乙丙丁戊己庚'[i],'解答'])
@@ -59,9 +61,13 @@ test('one structured pipeline for every intake, including package prices, urgenc
       return Response.json({choices:[{message:{content:JSON.stringify(guide)}}]})
     }
     let result
-    if (facts.correctionContext?.fields?.includes('interpretation')) {
+    if (facts.correctionContext?.fields?.includes('warning')) {
+      repairedWarnings++
+      assert.deepEqual(facts.correctionContext.fields,['warning'])
+      assert.deepEqual(facts.outputKeys.root,['warning'])
+      assert.doesNotMatch(sys,/waitSummary|interpretation/)
       assert.ok(facts.correctionContext.routes.length>=2)
-      result={interpretation:['问清检查费是否包括报告解读。','修正二','修正三'],routes:[],warning:'不可覆盖'}
+      result={interpretation:['不可覆盖'],routes:[],warning:'各地均按一次门诊计算。'}
     } else if (facts.mandatoryRows) {
       worldCalls++
       if (interruptComparison) {
@@ -69,21 +75,21 @@ test('one structured pipeline for every intake, including package prices, urgenc
         if(routeBatches.length===1)return Response.json({choices:[{finish_reason:'abort',message:{content:'{"routes":['}}]})
       }
       result = {
-        warning:'核实', interpretation:repairWorld ? null : ['一','二','三'],
+        warning:repairWorld ? undefined : '核实', interpretation:repairWorld ? null : ['一','二','三'],
         routes:facts.mandatoryRows.slice(invalid ? 1 : 0).map(({ country, method }: {country:string;method:string}) => ({
           country, method:wrongMethod ? '肺叶切除' : method, currency:'USD', local:null,usd:null,tech:'核对',wait:'预约',days:null,
           outcome:'依据不足',experience:'翻译',scores:[null,5,null,null,4],
         })),
       }
-    } else if (sys.includes('factors')) {
+    } else if (facts.requiredShape) {
       result = {
         disease:facts.disease, message:'先评估',next:'核实资料',uncertainty:'需面诊',
         schedule:{trips:[[3,3]],arrival:null,treatmentDays:[1,1],continuous:true},stay:'三天',stayDays:3,firstVisit:'按预约',course:'门诊',standard:'检查',standardNote:'含检查',standardDescription:'说明检查目的',
         alternative:'复查',alternativeNote:'按需',alternativeCny:null,medical:[line],extras:[],
         factors:{access:25,pathway:16,logistics:12,readiness:9},
-        living:repeat(4,i=>({...line,item:'生活'+i,cny:[50,80]})), costAdvice:'先询价',reminders:['一','二','三'],
+        living:repeat(4,i=>({...line,item:['住宿','交通','餐饮','签证保险'][i],cny:[50,80]})), costAdvice:'追加检查时可能另收费。',reminders:['涵盖初诊时的评估。','补充检查可能增加费用。','交通费另算。'],
       }
-    } else if (sys.includes('hospitals')) {
+    } else if (facts.outputKeys?.root?.some((key:string) => ['hospitals','selection'].includes(key))) {
       const candidates = facts.reviewedCentres ?? repeat(3,i=>({name:'医院'+i,city:'上海'}))
       result = {selection:'按需', hospitals:candidates.map(({name,city}: {name:string;city:string})=>({
         name,city,level:'专科',volume:'专科',wait:'预约',fee:'询价',profile:'机构',tech:'技术',mdt:'会诊',
@@ -103,11 +109,11 @@ test('one structured pipeline for every intake, including package prices, urgenc
         assert.equal(facts.correctionContext.medical[0].item,'打包检查')
         if (scopeMode === 'fix')
           return Response.json({choices:[{message:{content:JSON.stringify({
-            standardNote:'自费估算含打包检查，不含交通。', reminders:['一','二','不含交通。'],
+            standardNote:'自费估算含打包检查，不含交通。', reminders:['已包括打包检查。','补充检查需另收费。','不含交通。'],
             medical: [{...line,cny:[1,2]}],
           })}}]})
       }
-      result={...result,standardNote:'不含打包检查。',reminders:['一','二','不含打包检查。']}
+      result={...result,standardNote:'不含打包检查。',reminders:['已包含结果解读。','补充检查需另收费。','不含打包检查。']}
     }
     if (incompleteNotes>0 && result && 'reminders' in result) {
       incompleteNotes--
@@ -116,7 +122,7 @@ test('one structured pipeline for every intake, including package prices, urgenc
         assert.deepEqual(Object.keys(facts.requiredShape), ['reminders'])
         return Response.json({choices:[{message:{content:JSON.stringify({reminders:[],medical:[]})}}]})
       }
-      result={...result,reminders:[]}
+      result={...result,reminders:['一','二','三']}
     }
     if (incompletePathway && result && 'timeline' in result) {
       if(!facts.correctionContext) {
@@ -189,7 +195,7 @@ test('one structured pipeline for every intake, including package prices, urgenc
   incompleteNotes=3
   const fixedNotes=aningSchema.parse((await generateReport(input('dental'),'QA')).aning)
   assert.equal(incompleteNotes,0)
-  assert.ok(fixedNotes.budget.reminders.includes('三'))
+  assert.ok(fixedNotes.budget.reminders.includes('交通费另算。'))
   assert.equal(fixedNotes.budget.medical.length,1)
   missingDuration=true
   const repaired=aningSchema.parse((await generateReport(input('dental'),'QA')).aning)
@@ -217,6 +223,7 @@ test('one structured pipeline for every intake, including package prices, urgenc
   assert.equal(uploadStatus, 'unreadable')
   repairWorld = true
   const patchedWorld = (await generateReport(input('dental'),'QA')).aning!
+  assert.equal(repairedWarnings,1)
   assert.equal(patchedWorld.world.interpretation[0],'问清检查费是否包括报告解读。')
   assert.ok(patchedWorld.world.routes.length >= 2)
   assert.ok(!patchedWorld.world.warning.includes('不可覆盖'))
@@ -247,4 +254,62 @@ test('one structured pipeline for every intake, including package prices, urgenc
   worldCalls = 0
   await assert.rejects(generateReport(input('dental'),'QA'), /Invalid report section world/)
   assert.equal(worldCalls,2)
+
+  // Inspect what actually reaches the chat adapter, including retries and
+  // second batches. Match by the payload contract, never a word in the prose.
+  const passes = new Set<string>()
+  for (const {system,facts} of prompts) {
+    if(facts.context?.specialty){
+      assert.deepEqual(Object.keys(facts.context).sort(),
+        ['guidance','materials','medicalEvidence','mismatch','priorities','specialty','uploadStatus','urgent'])
+      assert.doesNotMatch(JSON.stringify(facts.context),/可参考的数值线索|按当前病种、治疗强度和资料完整度生成区间/)
+    }
+    const policy = [system,facts.comparisonScope,facts.context?.guidance,facts.context?.priorities,
+      facts.billingUnits,facts.instruction].flat().join(' ')
+    assert.doesNotMatch(policy,/待询院方|待核实|仅写询价条件|标明合作机构|常规为完整IMRT|假设经评估可手术|必须补齐资料|先补充诊断|估价能信到什么程度|为什么会多花钱|不要相加|不重复(?:计[费算]|收费)|签证保险备用金/)
+    assert.ok((system.match(/患者可见内容全部用中文/g) || []).length <= 1)
+    if (facts.requiredShape) {
+      passes.add('budget')
+      assert.equal(facts.pricingScope,undefined)
+      assert.equal(facts.appointmentScope,undefined)
+      assert.ok(facts.comparisonScope)
+      assert.doesNotMatch(system,/reviewedCentres|mandatoryRows|selection|回答三条|医院定位/)
+      if (facts.correctionContext) {
+        passes.add('budget repair')
+        assert.deepEqual(Object.keys(facts.requiredShape).sort(), [...facts.correctionContext.fields].sort())
+        assert.doesNotMatch(system,/以下键全部必填|请完整重写/)
+      }
+    } else if (facts.mandatoryRows) {
+      passes.add('world')
+      assert.doesNotMatch(system,/selection|reviewedCentres|三条结论|补写解读/)
+      if (!facts.outputKeys.root.includes('warning')) {
+        passes.add('split')
+        assert.deepEqual(facts.outputKeys.root,['routes'])
+        assert.doesNotMatch(system,/waitSummary/)
+      }
+    } else if (facts.requiredPathway) {
+      passes.add('pathway')
+      if (facts.correctionContext) {
+        passes.add('pathway repair')
+        assert.deepEqual(Object.keys(facts.requiredPathway).sort(),[...facts.correctionContext.fields].sort())
+        assert.doesNotMatch(system,/必须完整重写|roles 为5个|selection|mandatoryRows/)
+      }
+    } else if (facts.outputKeys?.hospitalFields) {
+      passes.add('hospitals')
+      assert.match(system,/临床专长/)
+      assert.doesNotMatch(system,/前后跑|按原有时间线|mandatoryRows|合计费用/)
+    } else if (facts.requiredJSON) {
+      passes.add('guide')
+      assert.deepEqual(Object.keys(facts.requiredJSON),facts.fields)
+      if (facts.round) {
+        passes.add('guide repair')
+        if (!facts.fields.includes('faq')) assert.doesNotMatch(system,/每项按question和answer/)
+      }
+    } else if (facts.reviewLines) {
+      passes.add('review')
+      assert.match(system,/edits/)
+    }
+  }
+  for (const name of ['budget','budget repair','world','split','hospitals','pathway',
+    'pathway repair','guide','guide repair','review']) assert.ok(passes.has(name),name)
 })

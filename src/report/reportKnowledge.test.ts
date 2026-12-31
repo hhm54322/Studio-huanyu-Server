@@ -318,3 +318,35 @@ test('institution names, source URLs, country labels and cities survive translat
   assert.equal(coveredByTerms('Annual volume and admission instructions','ms'),false)
   assert.equal(coveredByTerms('Source date 2025-11-30 · https://example.invalid','pt'),true)
 })
+
+test('every directory and fixed care destination has a matching name and city before a report asks for translation', async () => {
+  const { diseases } = await import('./knowledgeBase.js')
+  const { clinicalSite } = await import('./clinicalNames.js')
+  const { monitorIds } = await import('./pricing/references.js')
+  const { evidencedProviders } = await import('./pricing/providers.js')
+  const entries = [
+    ...Object.values(diseases).flatMap(x => x.hospitals),
+    ...monitorIds.flatMap(id => evidencedProviders({ records: [], references: [{
+      id, summary:'Service', summaryEn:'Service', url:'https://example.invalid', digest:'', checkedAt:'',
+    }] })),
+  ]
+  const pairs = new Set<string>()
+  const matched = new Map<string, string>()
+  for(const {name, city} of entries) {
+    if(pairs.has(name+' '+city)) continue
+    pairs.add(name+' '+city)
+    assert.deepEqual(clinicalSite(name,'zh'), {name,city}, name)
+    const site = clinicalSite(name,'en')
+    assert(site?.name && site.city, name)
+    assert.doesNotMatch(site.name+site.city,/\p{Script=Han}/u)
+    assert(!matched.has(site.name) || matched.get(site.name) === name)
+    matched.set(site.name,name)
+    const raw = {aning:{team:{hospitals:[{name,city}]},budget:{
+      next:'Ask '+name+' which records to bring to '+city+'.',
+    }}} as unknown as GeneratedReport
+    const output = clinicalNames(raw,'en')
+    assert.equal(output.aning.budget.next, 'Ask '+site.name+' which records to bring to '+site.city+'.')
+    assert.deepEqual(output.aning.team.hospitals[0],site)
+  }
+  assert(pairs.size>=30)
+})

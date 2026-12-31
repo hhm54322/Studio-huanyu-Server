@@ -3,11 +3,11 @@ import { bAll } from './pricing/benchmarks.js'
 
 type Report = GeneratedReport['aning']
 const text = {
-  zh:['出院后复查','仅供转诊联系，现有专科资料不支持推荐。','请先联系对口专科。','主要支出','不含','对比相同范围的服务','两种方案分开估算。'],
-  en:['Follow-up after discharge','Referral contact only. The specialty listed does not establish a match.','Ask for the relevant specialty team.','Main priced item','Excludes','Compare like services','The two options are priced separately.'],
-  id:['Tindak lanjut setelah pulang','Hanya kontak rujukan. Spesialisasi yang tercantum belum sesuai.','Hubungi tim spesialis terkait.','Biaya utama','Belum termasuk','Bandingkan layanan setara','Kedua pilihan dihitung terpisah.'],
-  ms:['Susulan selepas discaj','Hubungan rujukan sahaja. Kepakaran yang disenaraikan belum sepadan.','Hubungi pasukan pakar berkaitan.','Kos utama','Tidak termasuk','Bandingkan perkhidmatan setara','Kedua-dua pilihan dianggarkan berasingan.'],
-  pt:['Acompanhamento após a alta','Apenas contato para encaminhamento. A especialidade indicada não confirma a adequação.','Procure a equipe da especialidade correspondente.','Principal despesa estimada','Exclui','Compare serviços equivalentes','As duas opções são orçadas separadamente.'],
+  zh:['出院后复查','仅供转诊联系，现有专科资料不支持推荐。','请先联系对口专科。','小计未含','对比相同范围的服务','两种方案分开估算。'],
+  en:['Follow-up after discharge','Referral contact only. The specialty listed does not establish a match.','Ask for the relevant specialty team.','Not in the subtotal','Compare like services','The two options are priced separately.'],
+  id:['Tindak lanjut setelah pulang','Hanya kontak rujukan. Spesialisasi yang tercantum belum sesuai.','Hubungi tim spesialis terkait.','Belum termasuk dalam subtotal','Bandingkan layanan setara','Kedua pilihan dihitung terpisah.'],
+  ms:['Susulan selepas discaj','Hubungan rujukan sahaja. Kepakaran yang disenaraikan belum sepadan.','Hubungi pasukan pakar berkaitan.','Belum termasuk dalam subjumlah','Tidak termasuk','Bandingkan perkhidmatan setara','Kedua-dua pilihan dianggarkan berasingan.'],
+  pt:['Acompanhamento após a alta','Apenas contato para encaminhamento. A especialidade indicada não confirma a adequação.','Procure a equipe da especialidade correspondente.','Fora do subtotal','Compare serviços equivalentes','As duas opções são orçadas separadamente.'],
 }
 const referralMismatch = /(?:specialty|speciality|research|focus).{0,30}(?:does not|may not|doesn’t) match|专科.{0,14}不匹配|especialidade.{0,18}não corresponde|(?:kepakaran|spesialisasi).{0,18}tidak (?:sesuai|sepadan)/i
 const formats = /written (?:opinion|review).{0,75}video|书面.{0,15}视频|parecer escrito.{0,35}vídeo|(?:pendapat|ulasan) bertulis.{0,30}video|pendapat tertulis.{0,30}video/i
@@ -18,7 +18,7 @@ const admission = /安排住院|plan admission|admission if|internação|rencana
 // a second price calculation or a historical list in place of the service.
 export function alignAnswers(a:Report, lang:keyof typeof text, faq?:string[]) {
   const {budget:b, team, world:w} = a
-  const [home,mismatch,contact,main,excludes,compare,apart] = text[lang]
+  const [home,mismatch,contact,outside,compare,apart] = text[lang]
   // Old comparison cells often concatenate an empty label and an actual
   // finding. Keep the finding and preserve uncertainty for all estimates.
   if (lang === 'zh') for (const route of w.routes) {
@@ -45,13 +45,11 @@ export function alignAnswers(a:Report, lang:keyof typeof text, faq?:string[]) {
     b.reminders = (b.reminders ?? []).filter(t=>!/阿基仑赛|瑞基奥仑赛|axicabtagene|relmacabtagene/i.test(t))
   }
   const missing = b.medical.filter(r=>!r.cny).map(r=>r.item)
-  const dominant = b.medical.filter(r=>r.cny).sort((a,b)=>b.cny![0]+b.cny![1]-a.cny![0]-a.cny![1])[0]
   const end = lang==='zh' ? '。' : '.'
-  if (missing.length && dominant) {
-    const principal = main + ' · ' + (dominant.chartLabel || dominant.item)
-    b.costAdvice = principal + end
-    if (b.guide?.captions && principal.length <= 100) b.guide.captions[0] = principal
-    const scope = excludes + ' · ' + missing.join(' · ') + end
+  if (missing.length && b.medical.some(r=>r.cny)) {
+    const scope = outside + ' · ' + missing.join(' · ') + end
+    if (scope.length <= 380) b.costAdvice = scope
+    if (b.guide?.captions && scope.length <= 100) b.guide.captions[0] = scope
     if (faq && scope.length <= 380 && /unknown.{0,65}total|total.{0,30}planning range|estimate covers.{0,40}product|计入总额|已含全部/i.test(faq[1])) {
       const items = b.medical.filter(i=>i.cny).map(i=>i.chartLabel || i.item).join(' · ') + end
       faq[1] = items.length + scope.length < 380 ? items + ' ' + scope : scope

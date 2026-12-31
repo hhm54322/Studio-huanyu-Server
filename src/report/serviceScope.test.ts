@@ -1,9 +1,36 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkServiceScope, conflictingScopeFields, lowerArchOnly, sectionConflict } from './serviceScope.js'
+import { checkServiceScope, clarifySelfPayChannel, draftScopeIssues, conflictingScopeFields, lowerArchOnly, sectionConflict } from './serviceScope.js'
 import { parseVolume } from './pricing/centres.js'
 import { finalizeEstimate } from './aningBudget.js'
 import type { Evidence } from './pricing/catalog.js'
+
+test('a budget cannot silently mix clinic channels or infer one from nationality', () => {
+  for (const [locale,standard,item,notes,expected] of [
+    ['zh','公立三级医院普通部手术','普通部床位护理','机构口径为公立三级医院普通部/国际医疗门诊自费；不含重建。','按公立三级医院普通部自费估算；不含重建。'],
+    ['en','Surgery in the general department','General ward bed','General and international clinics self-pay. Excludes reconstruction.','Self-pay estimate for the general clinic. Excludes reconstruction.'],
+  ]) {
+    const row={item,note:'',cny:[400,800] as [number,number]}
+    const original={standard,standardNote:notes,medical:[row],reminders:[],alternativeNote:''}
+    assert.deepEqual(draftScopeIssues(original),['standardNote'])
+    const rewritten=structuredClone(original)
+    assert.ok(clarifySelfPayChannel(rewritten,locale))
+    assert.equal(rewritten.standardNote,expected)
+    assert.equal(clarifySelfPayChannel(rewritten,locale),false)
+    assert.deepEqual(rewritten.medical,[row])
+    assert.deepEqual(draftScopeIssues(rewritten),[])
+    const ambiguous={...original,medical:[{...row,item:'A'}]}
+    assert.ok(clarifySelfPayChannel(ambiguous,locale))
+    assert.match(ambiguous.standardNote,/分别|separate/)
+    assert.notEqual(ambiguous.standardNote,expected)
+  }
+  for(const standardNote of ['普通部、国际患者全额自费','普通部自费，不含国际医疗门诊','International patients in a general ward']) {
+    const plan={standard:'A',standardNote,medical:[]}
+    assert.equal(clarifySelfPayChannel(plan,'zh'),false)
+    assert.equal(clarifySelfPayChannel(plan,'en'),false)
+    assert.equal(plan.standardNote,standardNote)
+  }
+})
 
 test('distinguish treatment site from medical history and check every generated section', () => {
   const request = '上颌尚有天然牙。下颌单颌All-on-4种植'

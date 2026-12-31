@@ -187,6 +187,31 @@ const ordinary=()=>{
     digest,checkedAt:now(),items:[{source:'bj',code:'LADZ0003',method:'imrt',currency:'CNY',unit:'session',amount:1900,maxUnits:24}]}] as Evidence['records']
   return e
 }
+test('a declared fraction count takes precedence over an example and conflicts cannot price a course',()=>{
+  const course=()=>make('IMRT常规分割全疗程',line('放疗定位与计划'),line('IMRT照射',null))
+  for(const source of ['scope','row','item']){
+    const b=course()
+    if(source==='scope')b.standardNote+='，预计30次IMRT照射'
+    else if(source==='item')b.medical[1].item='30次IMRT照射'
+    else b.medical[1].note='常规分割，约30次照射，按计费24次计算'
+    reconcileCourse(b,'zh',ordinary(),'初次确诊鼻咽癌')
+    assert.deepEqual(b.medical[1].cny,[45600,45600])
+    assert.match(b.medical[1].note,/30次/)
+    assert.doesNotMatch(b.medical[1].note,/33次/)
+  }
+  for(const conflicting of ['20次','30至33次']){
+    const b=course()
+    b.standardNote+='，30次照射'
+    reconcileCourse(b,'zh',ordinary(),'初次确诊鼻咽癌，计划照射'+conflicting)
+    assert.equal(b.medical[1].cny,null)
+  }
+  const b=course()
+  b.standardNote+='，30次照射'
+  b.medical[1].note='33次照射'
+  reconcileCourse(b,'zh',ordinary(),'初次确诊鼻咽癌')
+  assert.equal(b.medical[1].cny,null)
+})
+
 test('a cap constrains charges, never the prescribed fraction count',()=>{
   const plan=()=>make('IMRT常规分割全疗程',line('放疗定位与计划'),line('IMRT照射',null))
   for(const n of [20,24,33]){
@@ -267,6 +292,38 @@ test('a matching number is not provider identity, and one ward stay is not any w
   const c=plan();c.standardNote='Self-pay'
   assert(reconcileJointEpisode(c,'en',e,'one right hip replacement and one hospital stay'))
   assert.deepEqual(total(c.medical),[59000,100000])
+})
+
+test('a renewed joint offer needs the current issuer, exact tariff, dates and implant exclusion',()=>{
+  const meta=projects.zjuHip
+  const year=Number(chinaDay(Date.now()).slice(0,4))
+  const offer:Evidence['records'][number]={
+    id:'zjuHip',url:'https://en.z2hospital.com/list/'+'b'.repeat(32)+'.html',
+    date:meta.date,issuer:meta.name,scope:meta.scope,checkedAt:now(),digest,validThrough:(year+1)+'-12-31',
+    items:[{source:'zjuHip',method:'hip',amount:40000,unit:'case',currency:'CNY',code:'Standard'},
+      {source:'zjuHip',method:'robotHip',amount:65000,unit:'case',currency:'CNY',code:'Robot'}],
+  }
+  const request='ZJU one right hip replacement'
+  const run=(records:Evidence['records'],amount=40000,need=request)=>{
+    const b=make('Primary total hip replacement',line('Hip surgery package',[amount,amount],'Five standard ward nights'),line('Standard implant',null))
+    b.standardNote='International self-pay'
+    const e=evidence(); e.records=records
+    assert(reconcileJointEpisode(b,'en',e,need))
+    assert.equal(b.medical[1].cny,null)
+    assert.equal(e.budgetBasis?.kind,'partial')
+    return b.medical[0].cny
+  }
+  assert.deepEqual(run([offer]),[40000,40000])
+  assert.equal(run([offer],39000),null)
+  assert.equal(run([offer],40000,request+' after insurance'),null)
+  assert.equal(run([offer],40000,request+' at another hospital'),null)
+  assert.equal(run([],39000),null)
+  assert.equal(run([offer,offer]),null)
+  for(const change of [
+    {url:projects.zjuKnee.url},{url:'https://example.org/x'}, {validThrough:undefined},
+    {validThrough:(year-1)+'-12-31'}, {scope:'includes implant'}, {checkedAt:old},
+    {issuer:'different'}, {items:[offer.items[1]]},
+  ]) assert.equal(run([{...offer,...change}]),null)
 })
 
 test('older multiplication can only be reversed if all billed units reconcile',()=>{
@@ -509,7 +566,11 @@ test('an unsplittable charge does not become the price of either conditioning or
     assert(b.standardDescription.includes('CAR-T'))
     const card={fee:'—',name:'Hospital'}
     alignEpisodeCopy({budget:b,team:{hospitals:[card]},pricing:e} as unknown as GeneratedReport['aning'],lang)
-    assert.equal(card.fee,'CAR-T cell product')
+    if(lang==='zh')assert.match(card.fee,/CAR-T.*制剂.*回输.*住院.*分别多少钱？$/)
+    else if(lang==='en')assert.match(card.fee,/CAR-T.*cell product.*infusion.*hospital stays.*cost\?$/)
+    else assert.equal(card.fee,'CAR-T cell product')
+    assert.doesNotMatch(card.fee,/\d|桥接|清淋|bridging|lymphodeplet/i)
+    assert.equal(b.medical[2].cny,null)
     assert.deepEqual(b.medical[3].cny,[100,200])
     assert.equal(b.extras.length,1)
     assert.equal(b.extras[0].cny,null)
@@ -730,5 +791,77 @@ test('the drug itself and preparation are both identified outside the subtotal i
     const first=structuredClone(b)
     ensureCellProduct(b,locale)
     assert.deepEqual(b,first)
+  }
+})
+
+test('a verified republication preserves the national course scope, reference identity and expiry',async()=>{
+  const {courseBulletinCopy:copy}=await import('./pricing/courseSources.js')
+  const {approvedReference,readReference}=await import('./pricing/references.js')
+  const {PublicSourceError}=await import('./pricing/publicDocument.js')
+  const primary=courseSources.nhsaProton.url
+  const fetchCopy=(text:string)=>readReference('nhsaProton',async(url,...options)=>{
+    if(url===primary){
+      assert.equal(options[4],4500)
+      throw Object.assign(new Error('timeout'),{code:'ABORT_ERR'})
+    }
+    assert.equal(url,copy.url)
+    return {doc:text,checkedAt:now(),digest}
+  })
+  const original=copy.verify.join(' ')
+  const entry=await fetchCopy(original)
+  assert.ok(entry)
+  assert.equal(entry.url,copy.url)
+  assert.ok(approvedReference('nhsaProton',entry.url))
+  assert.ok(!approvedReference('nhsaProton',entry.url+'?campaign=1'))
+  assert.ok(!approvedReference('npcStandardCourse',entry.url))
+  for(const invalid of ['来源：国家医保局','生成日期：2026-04-24','17万元','按疗程设置封顶线','20万元以内'])
+    assert.equal(await fetchCopy(original.replace(invalid,'')),null)
+  for(const withdrawn of [true,false]){
+    let calls=0
+    assert.equal(await readReference('nhsaProton',async url=>{
+      calls++
+      assert.equal(url,primary)
+      if(withdrawn)throw new PublicSourceError('http_410')
+      return {doc:'调整价格',checkedAt:now(),digest}
+    }),null)
+    assert.equal(calls,1)
+  }
+  for(const [url,checkedAt,need,eligible] of [
+    [entry.url,now(),'鼻咽癌，尚未治疗',true],
+    [entry.url,old,'鼻咽癌，尚未治疗',false],
+    [entry.url+'?campaign=1',now(),'鼻咽癌，尚未治疗',false],
+    [entry.url,now(),'上海某医院质子治疗',false],
+    [entry.url,now(),'短程质子放疗',false],
+    [entry.url,now(),'特需病房',false],
+  ] as const){
+    const e=evidence()
+    e.references![0]={...entry,url,checkedAt}
+    const b=make('质子放疗完整疗程',line('定位计划'),line('质子照射',[90000,160000],'按全疗程估算'))
+    reconcileCourse(b,'zh',e,need)
+    assert.equal(e.budgetBasis?.source==='nhsaProton',eligible,need)
+    if(eligible)assert.deepEqual(total(b.medical),[170100,170200])
+  }
+})
+
+test('a self-pay report uses the named channel, not nationality or an insurer settlement', () => {
+  for (const request of [
+    '外籍患者，普通部，全额自费，不含医保报销', '国际患者在普通部就诊',
+    'International patient, full self-pay, no insurance reimbursement',
+  ]) {
+    const b=make('质子放疗完整疗程',line('定位计划'),line('质子照射',[90000,160000],'按全疗程估算'))
+    const data=evidence()
+    assert(reconcileCourse(b,'zh',data,request), request)
+    assert.equal(data.budgetBasis?.source,'nhsaProton')
+  }
+  for (const request of [
+    '只去国际医疗中心', '国际诊疗中心', '报销后个人自付', '医保支付标准',
+    'international medical services', 'international outpatient clinic',
+    'international patient center', 'international ward', 'after insurance',
+  ]) {
+    const b=make('质子放疗完整疗程',line('定位计划'),line('质子照射',[90000,160000],'按全疗程估算'))
+    assert(!reconcileCourse(b,'zh',evidence(),request), request)
+    assert(!priceOfficeVisit(priceEye(),'zh',localEvidence(),'右眼检查 '+request), request)
+    const c=make('质子放疗完整疗程',line('定位计划',[100,200],request),line('质子照射',null))
+    assert(!reconcileCourse(c,'zh',evidence(),'鼻咽癌'), request)
   }
 })

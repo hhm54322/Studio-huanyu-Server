@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { proposedSchedule } from './patientGuide.js'
+import { resetDraftTiming, schedule } from './patientGuide.js'
 import { referencePeriod, applyVisitBasis } from './visitPlanning.js'
 import { auditGuide } from './auditGuide.js'
 import { reviewCopy } from './writePatientGuide.js'
@@ -14,13 +14,12 @@ const quote = (
 ): CourseSpan => ({ kind, id, digest, quote: text })
 const base = { trips: [[70, 98]], arrival: [1, 14], treatmentDays: [42, 49], continuous: true }
 test('reject model provenance and keep appointment, travel and treatment distinct', () => {
-  const proposed = proposedSchedule.parse({
-    ...base,
-    dailyLiving: true,
-    reference: { range: [1, 2] },
-  })
-  assert(!('dailyLiving' in proposed || 'reference' in proposed))
-  assert(!proposedSchedule.safeParse({ ...base, trips: [] }).success)
+  const draft={schedule:{...base, dailyLiving:false,reference:{range:[1,2]}},stayDays:90}
+  resetDraftTiming(draft,'zh')
+  const proposed = schedule.parse(draft.schedule)
+  assert.equal(proposed.reference,undefined)
+  assert.deepEqual(proposed.trips,[])
+  assert.equal(proposed.dailyLiving,true)
   const raw = {
     standard: '调强放疗 IMRT',
     schedule: proposed,

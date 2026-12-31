@@ -12,7 +12,6 @@ import {
   charge,
   checkLine,
   guardTotals,
-  reviewTariffs,
 } from './pricing/check.js'
 import type { aningSchema } from './aningSchema.js'
 import type { z } from 'zod'
@@ -114,8 +113,10 @@ test('partial and unavailable lookups never invent data', async () => {
   assert.equal(partial.status, 'partial')
   const unavailable = await retrieve(['cd'], async () => null)
   assert.equal(unavailable.status, 'unavailable')
-  const a = attachEvidence(report(), unavailable, 'zh')
-  assert.match(a.budget.reminders[0], /未取得/)
+  const a = attachEvidence(report(), unavailable)
+  assert.deepEqual(a.budget.reminders, [])
+  assert.equal(a.pricing?.status,'unavailable')
+  assert.deepEqual(a.pricing?.missing,['cd'])
   assert.equal(a.pricing?.records.length, 0)
 })
 test('only compare standalone beam charges and do not overwrite estimates', () => {
@@ -127,12 +128,14 @@ test('only compare standalone beam charges and do not overwrite estimates', () =
   assert.deepEqual(checkLine(row, 30, e), [
     { id: 'bj', value: 45600, above: true, below: false },
   ])
-  assert.equal(reviewTariffs([row], 30, e).length, 1)
-  const result = attachEvidence(r, e, 'zh')
+  const questions=['本次费用包括哪些服务？','价格会受哪些因素影响？','还有哪些费用？']
+  r.budget.reminders=[...questions]
+  const result = attachEvidence(r, e)
   assert.deepEqual(row.cny, [90000, 110000])
   assert.equal(row.note, 'test')
   assert.equal(result.pricing?.flags[0], 'imrt_difference:bj')
-  assert.ok(result.budget.reminders.some((n) => n.includes(sources.bj.url)))
+  assert.deepEqual(result.budget.reminders,questions)
+  assert.equal(result.pricing?.records[0].url,sources.bj.url)
 })
 test('do not promote a component cap or two foreign single-item prices to treatment totals', () => {
   const e = sample(),
@@ -176,7 +179,7 @@ for (const lang of ['zh','en','id','ms','pt']) {
         r.budget.medical[0]={item:name,note:'No estimate',cny:null}
         r.budget.alternativeCny = null
         const e = sample()
-        attachEvidence(r,e,lang)
+        attachEvidence(r,e)
         guardTotals(r.budget,r.world,e,lang)
         assert.equal(r.budget.medical[0].cny,null)
         assert.equal(r.budget.alternativeCny,null)
@@ -204,18 +207,19 @@ test('arch service rows are unit checked, not multiplied per implant or added to
   d.budget.standard = '单颌固定种植修复'
   d.budget.medical[0].item = '下颌种植体植入'
   const before = structuredClone(d.budget.medical)
-  attachEvidence(d, raw, 'zh')
+  attachEvidence(d, raw)
   assert.equal(d.pricing?.records[0].items.length, 2)
-  assert.match(d.budget.reminders.join(''), /历史.*9,300.*9,980/)
+  assert.deepEqual(d.budget.reminders, [])
+  assert.deepEqual(d.pricing?.records[0].items,items)
   assert.deepEqual(d.budget.medical, before)
   d.budget.standard = '单颗种植'
-  attachEvidence(d, raw, 'zh')
+  attachEvidence(d, raw)
   assert.equal(d.pricing?.status, 'no_match')
   assert.equal(raw.records.length, 1)
   d.budget.standard = '牙周系统检查加基础治疗'
   d.budget.medical[0].item = '全口洁治'
   d.budget.alternative = '种植修复评估'
-  attachEvidence(d, raw, 'zh')
+  attachEvidence(d, raw)
   assert.equal(d.pricing?.records.length, 0)
 })
 
@@ -237,11 +241,11 @@ test('keep itinerary evidence for the selected specialty across generated langua
   }]
   const r = report()
   r.budget.disease = 'Lung lesion or cancer, type and stage unconfirmed'
-  assert.deepEqual(attachEvidence(r, e, 'en', '', '肺癌').pricing?.references, e.references)
+  assert.deepEqual(attachEvidence(r, e, '', '肺癌').pricing?.references, e.references)
   // Stay covers initial consultations generally. Oncology staging is separate.
-  assert.deepEqual(attachEvidence(r, e, 'en', '', '牙科').pricing?.references, e.references)
+  assert.deepEqual(attachEvidence(r, e, '', '牙科').pricing?.references, e.references)
   e.references[0].id = 'oncologyArrival'
-  assert.deepEqual(attachEvidence(r, e, 'en', '', '牙科').pricing?.references, [])
+  assert.deepEqual(attachEvidence(r, e, '', '牙科').pricing?.references, [])
 })
 
 test('one local outpatient tariff cannot price a second opinion, a package or another city',async()=>{

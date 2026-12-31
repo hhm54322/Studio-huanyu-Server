@@ -43,7 +43,8 @@ const dentalSite = (
     ) &&
     scope.test(s) &&
     !/不做种植|不考虑种植|no implants|without implants/i.test(s),
-  verify: [name + '医生：牙科简介与案例|寰宇云医', '深圳·口腔', ...verify],
+  name,
+  verify: ['深圳·口腔', ...verify],
   zh:
     '平台牙科名录（深圳）· ' +
     name +

@@ -1,3 +1,4 @@
+import { alignIncludedCharges } from './patientCostText.js'
 import { reconcileScenarios } from './priceScenarios.js'
 import { isAlternative, overlapsBase } from './chargeScope.js'
 import type { Evidence } from './pricing/catalog.js'
@@ -10,19 +11,26 @@ export function total(items: Budget['medical']): Range {
   if (!items.length || items.some((i) => !i.cny)) return null
   return items.reduce<[number, number]>((a, b) => [a[0] + b.cny![0], a[1] + b.cny![1]], [0, 0])
 }
+// Reject example labels in new drafts before storing or learning from them.
+// Individual fields are repairable, so a bad reminder cannot reset a good fee.
+function meaningfulBudgetText(value:string) {
+  const s=value.trim().replace(/[。！？.!?]+$/u,'').trim()
+  return !!s && !/^(?:[一二三四五六七八九十A-Z\d]|(?:生活|明细|项目|示例|样例|提醒|说明|备注|费用|生活费|item|example|placeholder|note|reminder|living(?: expenses?)?)\s*[-#]?\s*\d*|估算范围|波动因素|不含项目|独立收费项目|当次收费项目|本次哪项服务在什么条件下会改变费用|先询价|核实|待核实|询价|待询价|TBD|N\/?A|verify|ask for (?:a )?quote|price on request)$/iu.test(s)
+}
 export const estimate = budget.omit({ guide:true, score: true, scoreBasis:true }).extend({
-  medical: budget.shape.medical.max(9),
+  medical: budget.shape.medical.max(9).refine(rows=>rows.every(row=>meaningfulBudgetText(row.item) && meaningfulBudgetText(row.note)), '写出本次实际收费项目及其服务内容。'),
   stayDays: z.number().int().positive().max(730).optional(),
-  living: budget.shape.living.length(4),
+  living: budget.shape.living.length(4).refine(rows=>rows.every(row=>meaningfulBudgetText(row.item)), '生活费必须写明服务名称。'),
   extras: budget.shape.extras.unwrap().max(16),
-  reminders: budget.shape.reminders.length(3),
+  costAdvice: budget.shape.costAdvice.refine(meaningfulBudgetText, '说明哪项费用会变化。'),
+  reminders: budget.shape.reminders.length(3).refine(lines=>lines.every(meaningfulBudgetText) && new Set(lines.map(s=>s.trim())).size===3,'三条提醒分别说明本次服务、可能的变化和未含项目。'),
   factors: factors.optional(),
 })
 type Estimate = z.infer<typeof estimate>
 export function review(x: Estimate) {
   if (x.extras.some((r) => overlapsBase(r, x)))
-    return ['基准与另计重复出现PET-CT，仅保留为可选增量']
-  if (x.extras.some((r) => isAlternative(r, x))) return ['替代方案不可作为增量']
+    return ['收费项目在本次方案和按需项目中重复出现。按实际服务范围仅保留一处。']
+  if (x.extras.some((r) => isAlternative(r, x))) return ['独立方案不属于本次服务的附加收费。']
 
   const seen = new Set<string>()
   const issues: string[] = []
@@ -39,20 +47,37 @@ export function finalizeEstimate(x: Estimate, locale: string, evidence?: Pick<Ev
   const { factors: _ignored, stayDays: _unbooked, ...base } = x
   // Inputs are rates, never an authorised calendar. Keep the one-off charge
   // separate from the three daily amounts for every language and stage.
+  alignIncludedCharges(x.medical,locale)
   const issues = review(x)
   if (issues.some(s=>s.startsWith('重复'))) throw Error('Overlapping budget lines')
   const schedule = base.schedule ?? {trips:[],arrival:null,treatmentDays:null,continuous:false}
   return budget.parse({...base, schedule:{...schedule,dailyLiving:true},score:0})
 }
+// The scene is shared by the estimate and the comparison. An actual
+// hospital quote and an unnamed self-pay estimate have different evidence.
 export const scope =
-  '对比国家仅用于横向比较，不代表住址、国籍、签证、保险或出发地，禁止据此称患者来自某地。不要声称换用进口材料、增加检查或改选其他方案就一定另收费。指出要向接诊方确认的包含项、选择条件和可能的费用变化。以患者能做预算决策为目标，先讲在中国能解决什么、适用前提，再给出下一步和最大不确定性。按国际患者全额自费、中国国际医院或国际门诊（海外用同等级国际自费渠道），按本次覆盖的阶段估算，不混用普通部门诊价格、医保报销价、VIP升级、复发救治与并发症极端开支。未取得国际患者价格时不得照搬公立收费标准。各地保持相同项目和治疗阶段，分开常规与替代；只写这次预计要付什么、哪些另算，估算不能当作院方承诺。不能把单项技术价格当全疗程。未提供病理分期时明确标注假设，不当作个人方案。'
-export const budgetPrompt = `仅输出对象，以下键全部必填。
-只选择了病种不能据此声称已收到报告、完成分期或确诊。若患者问的是就诊咨询，明确是一次普通或国际门诊、正式第二意见，还是含新检查的评估。一次专科初诊可讨论已有报告，单列一次诊查费，不夹带可选检查。患者问整项治疗时不得用一次初诊替代。
-未指定医院时，围绕患者目前要决定的下一步，给出一个自费情景的完整估算。费用是预算参考，不能称为院方报价。已指定医院、院区或套餐时，价格须有同院同渠道且收费范围完全一致的现行依据。不得混入其他医院、其他院区、城市上限、采购价或药品零售价。主要费用未知时，先判断患者实际询问的就医阶段，不能把小计当作全程价。先固定医院渠道、操作部位、数量、计费单位和用药范围，再估价。对同一情景，先核实各金额与范围是否匹配。若源于不同耗材型号、服务次数、额外治疗或套餐差异，基准只给一个明确规格，按需增量另列，整项替换须扣除原项目。没有依据的上限不能靠加倍、按比例加价或跨渠道拼接。缺价解释时直接给有依据的分项与下一步，禁用待核实、待定等空话。
-给患者的每句话都要能帮助做决定。不要写不能照搬、不推断、未能读取、数据校验或写作指令。条件不足就写哪项事实会改变预算以及如何问清。费用按服务范围分类。billingUnits约束计费单位，不用于决定临床方案。治疗与仅评估分开，medical只列基准的独立收费行。费用名写清按侧、按套、按次或周期数，note写包含范围。避免把套餐、限价、历史价或医保支付标准当作自费全价。有明确数量和同口径依据才计算。套餐已含的检查、麻醉、护理或药品不再单收，混合项目拆出确需另计的部分。假体全价和升级差价不可混淆，按次和按疗程不可共用一价。只有其他产品或历史公示价时，对应药品金额填null，说明所缺产品型号或计费范围，不能据此给出本例产品价格。必需项缺价时仍列在medical，全文不得描述为已有总额。备选按同一范围加价时，extras中只标一个upgrade差价，程序负责加总。备选仅为追加检查费，或需医生开单后才知道具体项目时，禁止把增量作为另一方案的总额，alternativeCny填null。不要在患者文案中复述字段名、数组下标或审核指令。
-不预测在华天数或号源。按requiredShape第一层键返回治疗预算、生活单价和估算假设。不要输出schedule和stayDays。
-disease 仅写病名或本次症状和已知部位，疑似情况保留不确定性，不写患者提问或费用。不要输出 factors、可行性分数、技术排名或总分，系统独立核对资料。
-standard用短名称概括本次要做的事，须写明决定治疗周期的具体技术路径，保留部位和治疗方式。仅填写病种时，按专科初诊与资料复核评估，不预选治疗。明确要求治疗预算但未指定方式且可合理估算时，以常规路径作为预算假设，名称明确写常规或具体术式，并在standardNote说明假设；不能只写部位或笼统项目，也不推断个人适用性。尚需检查决定是否加做的手术、材料只列入extras，不并入基础费用。患者只咨询初诊时不预设治疗。
-next 根据当前就医目标说明付费专业报告能核对的具体医院、专家和费用，无现成资料时先确认适用性，uncertainty 最大变数和如何消除。course 只写预算所涵盖的治疗阶段和计费次数假设。区分仅评估和做完治疗。planComparison 用一句话说明两种选择各适合哪个就医阶段、后者多做哪些事。对患者只讲实际服务、已含项目和什么情况下要另付费，禁止讲金额相加、去重、重叠、公式或内部定价操作。standardDescription、alternativeDescription 分别用一句话解释各方案的作用和适用限制，省略名称和价格，不重复报价构成，不作个体治疗建议。standard 常规基准情景名称，standardNote 写明机构口径、自费、疗程、包含和排除项、非正式报价。alternative 备选名称，alternativeNote 适用限制与同口径费用构成，alternativeCny 独立备选医疗总价。
-medical 是1至9项不重叠的基准医疗明细；按实际收费单元拆分，检查、核心治疗、必要支持、复查等，打包收费不能重复计算，禁止凑数或兜底杂费，不要列预备金，整项须满足条件才发生的费用只列extras，说明触发条件，不计入基准和摘要。固定服务可能另加的选项不取消固定服务，不用其中一项的单价代表一组服务，核对血检与复查、定位与打包照射无重叠。extras 最多16项，只列与本次就诊相关的独立费用。收费范围一致是硬性条件。保留原服务、条件、范围、数量及替换关系，不为套用价格缩窄项目或选择其中一条路径。extras.cny固定为null，服务端按原始提问和完整收费范围核对院方依据后定价。不得把金额、示例、网址或价格上下限写入项目名、备注、提醒或备选合计。推荐医院、同集团其他院区、城市限价与单项标价均不能证明本院整项收费。按需项目的note仅保留已有明确条件，区分接诊院区、渠道、部位、数量、计费单位、费用包含与排除项，不编造缺失条件。不同检查、每瓶药与整周期治疗、床位与住院、监护与救治、单个材料与重建、一次操作与康复疗程、检查与整体评估绝不能互代。未明确药品、检查、术式、剂量时不得猜测。明确的独立服务可分别列示，保留原项目，note只写具体触发条件和影响计费的必要因素，不写空泛提示或虚构数字。套餐未明确除外的项目不能标增量价格，替换方案不能重复叠加，升级只用同一基准的实际差额。不要列预备金、另购渠道或已经包含的费用。living 严格依序四项：住宿、市内交通、餐饮日常、签证保险备用金。前三项cny必须填每天的人民币单价区间，不填总价或住宿天数，最后一项填一次性总价。note只写计价依据，不重复单价天数。以上数组元素均为{item,cny,note}，item短名称，医疗明细可以另带chartLabel作为图例短名称（保留项目含义，省略细节，不带数字和价格），note说明包括什么、按几次或几天、价格变化原因、已带资料能否免重复。cny和alternativeCny用人民币元[低,高]或null。上下限必须是同一场景同一服务量的合理区间，不能拼接最便宜和最贵医院；不确定时保留不确定性，不可为了缩小跨度编造单价或精度。不自行输出合计。
-costAdvice 解释最大开支和先询价的项目，reminders 三条字符串依次说明本次按什么服务和次数安排预算、哪些变化会多花钱、哪些费用不在表内。不要复述数据出处、核价过程或免责声明，不要要求患者自行加减或去重。套餐相关的备注直接写包含哪些服务，什么情况下医院另收费，不写“打包则不重复列”或“不列金额”一类记账说明。`
+  '按本次就医阶段估算国际患者自费费用。未指定机构时以国际门诊或同等自费渠道的一种具体服务为例，有合理依据就给预算范围。指定医院、院区、渠道或套餐时只用该处同项同范围且现行的收费依据。地点用于比较，不据此猜测住址或保险。上下限对应同一服务量、部位、规格和次数。以患者全额自费为准。公开服务价只用于对应的就诊渠道和项目，普通部不能套给国际部。不得跨院拼价、按比例猜测、用单项代替整项或套用医保支付标准、报销后个人自付额、采购价、押金、限价、起价和历史价。无法合理估算的数字用null，保留实际服务和影响费用的条件。'
+
+// A repair sees the same evidence and accounting rules as the draft. Only
+// describe fields the caller can return, so a prose edit cannot reprice a plan.
+export function budgetTask(fields?: string[]) {
+  const need = (...keys:string[]) => !fields || keys.some(k=>fields.includes(k))
+  const plan = need('standard','standardNote','standardDescription','medical','course')
+  const alternative = need('alternative','alternativeNote','alternativeDescription','alternativeBasis','alternativeCny')
+  return [
+    fields ? '只修复requiredShape指定的顶层键。其他服务、数量和金额保持不变。correctionContext中有误的草稿仅供参考。'
+      : '只返回requiredShape给出的顶层键。示例说明字段含义，禁止照抄。',
+    '名称写本次就诊的具体服务。分清初诊、复阅原片、会诊、新检查和完整治疗。初诊讨论已有报告时只计该次诊查。计费单位不能决定临床方案。',
+    '每项估算只用一种就诊渠道，普通部与国际门诊分开。未指定机构的自费估算不能称为院方报价，指定机构必须有同院同渠道同范围依据。只在金额字段写价格，不输出合计、推测的行程或评分。缺少必需项价格时保留该项，不称为全程总价。',
+    need('medical','living','alternativeCny') && '金额用人民币元[低,高]或null，不能用零代表未知。',
+    plan && '整包已含的服务不得再列。材料、药品、操作只在独立计费时分列，核心药品或制剂须单列或明确已含，不用技术费替代。按次、侧、周期或疗程标明数量和适用前提。',
+    need('medical') && 'medical只列standard实际计费的1至9项，整包可单列一行。可选项目只在按需项目中说明条件。项目名、图表简称和备注须指向相同的收费服务，不把另收费的项目写进包含项。',
+    need('extras') && 'extras最多16项，只写符合原提问的按需服务及何时需要，金额固定null。保留院区、渠道、项目组合、范围、单位和数量，不拆成单项凑价，不假设套餐除外项。',
+    (need('extras') || alternative) && '升级差价须基于同一方案，只允许一个upgrade。替换项目和独立方案各有范围。',
+    need('planComparison','standard','alternative') && 'planComparison只比较上面两项实际服务。结合患者的问题说明哪项检查结果、费用包含项或就诊安排会影响选择。两项都是治疗时直接比较治疗，不能虚构一个仅做评估的方案。只有一种可选服务时写明下一步依据，不把以后再定费用当作第二方案。',
+    need('alternativeCny') && '只在明确独立完整范围时估算alternativeCny，单纯升级差价或未确定检查组合用null。',
+    need('living') && 'living按顺序写住宿每晚、市内交通每天、餐饮每天、签证保险一次，前三项给单价，最后一项给一次费用。不列机票或预备金。',
+    '备注依据明细，用一句话说明费用包括什么、在哪种情况下会变化。标题和收费项目须属同一次就医阶段。用实际服务差异解释费用变化。不能仅凭患者带了资料就断言可省去检查或减免费用。不写记账提示，不给开支排序。',
+    need('reminders') && 'reminders为三句不同的完整短句。结合本次收费项目，依次写涵盖哪些服务、什么情况会影响费用、哪些另计。直接回答，不要只填标题、序号或报价声明。',
+  ].filter(Boolean).join('\n')
+}

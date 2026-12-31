@@ -93,12 +93,6 @@ const terms: [string, string, string, string][] = [
   ['heavy ion', 'ion berat', 'ion berat', 'íons pesados'],
 
   [
-    'References for requested or planned services, limited packages or historical bills. Do not combine sources. Totals are model estimates. Verify international self-pay eligibility and pricing.',
-    'Rujukan untuk layanan yang diminta atau direncanakan, paket terbatas, atau tagihan terdahulu. Jangan menjumlahkan biaya dari sumber berbeda. Total merupakan perkiraan model. Konfirmasikan kelayakan dan tarif pasien internasional yang membayar sendiri.',
-    'Rujukan bagi perkhidmatan yang diminta atau dirancang, pakej terhad atau bil terdahulu. Jangan campurkan caj daripada sumber berlainan. Jumlah ialah anggaran model. Sahkan kelayakan dan kadar untuk pesakit antarabangsa yang membayar sendiri.',
-    'Referências de serviços solicitados ou planejados, pacotes limitados ou contas anteriores. Não some valores de fontes diferentes. Os totais são estimativas do modelo. Confirme as condições de atendimento e os preços para pacientes internacionais particulares.',
-  ],
-  [
     'Differs from public service rates. Confirm inclusions and payer.',
     'Berbeda dari tarif publik. Konfirmasikan cakupan dan pihak pembayar.',
     'Berbeza daripada kadar awam. Sahkan skop dan pihak pembayar.',

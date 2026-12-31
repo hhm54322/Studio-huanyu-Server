@@ -24,10 +24,46 @@ const labels: Record<string, readonly string[]> = {
 }
 const fields = ['alternativeCny','stayDays','standardNote','alternativeNote','firstVisit','costAdvice','planComparison']
 const fieldPattern = new RegExp('\\b(' + fields.join('|') + ')\\b', 'g')
+// Some early records used the Chinese comparison vocabulary in otherwise
+// English text. Translate the whole service (including alternatives and any
+// conditions), never delete the non-Latin part of a procedure or its unit.
+const comparisonEnglish = new Map<string,string>([
+  ['中国','China'], ['美国','United States'], ['英国','United Kingdom'], ['新加坡','Singapore'], ['日本','Japan'],
+  ['胸腔镜或机器人辅助肺叶切除','Thoracoscopic or robot-assisted lobectomy'],
+  ['肺叶切除+系统性淋巴结清扫','Lobectomy with systematic lymph node dissection'],
+  ['需病理会诊与分期影像确认可切除','Resectability depends on pathology review and staging scans.'],
+  ['调强放疗联合同步化疗','IMRT with concurrent chemotherapy'],
+  ['同步放化疗或SBRT替代','Concurrent chemoradiotherapy or stereotactic body radiotherapy (SBRT)'],
+  ['胸腔镜肺叶切除加淋巴结清扫','Thoracoscopic lobectomy with lymph node dissection'],
+  ['射频/微波消融或TACE','Radiofrequency or microwave ablation, or TACE'],
+  ['开放或微创肝切除','Open or minimally invasive liver resection'],
+  ['手术切除（可切除假设）','Surgery if the tumour can be removed'],
+  ['影像引导消融或动脉介入','Image-guided ablation or arterial intervention'],
+  ['消融或介入治疗','Ablation or interventional treatment'],
+  ['开放或腹腔镜肝切除','Open or laparoscopic liver resection'],
+  ['自费渠道需确认接诊资格','Check whether the clinic accepts self-paying patients.'],
+  ['需确认自费国际患者接诊','Check whether the clinic accepts international patients paying privately.'],
+  ['射频/微波消融或肝动脉化疗栓塞','Radiofrequency or microwave ablation, or transarterial chemoembolization'],
+])
+
+function english(value:string) {
+  if(!/\p{Script=Han}/u.test(value))return value
+  const term=comparisonEnglish.get(value.trim())
+  if(term)return term
+  return value
+    .replace(/\bpost-treatment\s*复查(?=\s*(?:imaging|tests|labs?))/gi,'Post-treatment')
+    .replace(/\bplanned\s*复查/gi,'planned follow-up')
+    .replace(/\bInstitution口径:\s*/gi,'')
+    .replace(/\bordinary[- ]department口径/gi,'general department')
+    .replace(/;\s*普通部 access to confirm\.?/gi,'. Ask whether you can also use the general clinic.')
+    .replace(/\.\s*普通部 acceptance must be verified\./gi,'. Check whether the general clinic can see you.')
+    .replace(/\s*普通部(?=$|[\s,;.:])/g,' general department').trim()
+}
+
 function foreignFields(value: string, locale: string) {
   const copy = labels[locale]
   if (!copy) return value
-  if (locale === 'en') value = value.replace(/\bThe stayDays value below/g, 'The length of stay below')
+  if (locale === 'en') value = english(value).replace(/\bThe stayDays value below/g, 'The length of stay below')
   return value.replace(fieldPattern, name => copy[fields.indexOf(name)])
 }
 

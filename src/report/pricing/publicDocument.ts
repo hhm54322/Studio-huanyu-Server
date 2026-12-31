@@ -27,6 +27,15 @@ export class PublicSourceError extends Error {
     super(reason)
   }
 }
+// Only curl's transport failures are retryable. A PDF decoder or other
+// subprocess can use the same numeric exit status for invalid content.
+export function curlFailure(error: unknown) {
+  const code = error instanceof Error && 'code' in error ? error.code : undefined
+  const reason = typeof code === 'number' && ({
+    6: 'ENOTFOUND', 7: 'ECONNREFUSED', 18: 'truncated', 28: 'timeout', 56: 'ECONNRESET',
+  } as Record<number, string>)[code]
+  return reason ? new PublicSourceError(reason) : error
+}
 // All initial URLs come from the catalog. No patient input or forwarded headers.
 export async function publicDocument(
   url: string,
@@ -34,6 +43,7 @@ export async function publicDocument(
   charset = 'utf8',
   form?: string,
   hops = 0,
+  requestTimeoutMs = 18000,
 ): Promise<{ doc: string; digest: string; checkedAt: string }> {
   if (form && url !== 'https://qd3y.cn/API/Handler.ashx') throw Error('Invalid public catalogue')
   const feeAnnex = url === 'https://www.beijing.gov.cn/zhengce/zhengcefagui/202611/W020261106609020409996.doc'
@@ -95,19 +105,19 @@ export async function publicDocument(
     const { stdout } = await download().catch((error:unknown) => {
       if (error instanceof Error && 'code' in error && [18,28,56].includes(Number(error.code))) return download()
       throw error
-    })
+    }).catch((error:unknown) => { throw curlFailure(error) })
     const boundary = stdout.lastIndexOf(10)
     const [code, location] = stdout
       .subarray(boundary + 1)
       .toString()
       .split(' ')
     const moved = movedSource(url, Number(code), location, hops)
-    if (moved) return publicDocument(moved, pages, charset, undefined, hops + 1)
+    if (moved) return publicDocument(moved, pages, charset, undefined, hops + 1, requestTimeoutMs)
     if (code !== '200' || boundary < 0) throw new PublicSourceError('http_' + code.slice(0, 3))
     if (boundary > limit) throw new PublicSourceError('size_limit')
     body = stdout.subarray(0, boundary)
   } else {
-    const signal = AbortSignal.timeout(18000)
+    const signal = AbortSignal.timeout(requestTimeoutMs)
     const headers = {
       'User-Agent': 'Huanyu-Public-Tariff-Check/1.0',
       ...(form
@@ -136,7 +146,7 @@ export async function publicDocument(
       response.destroy()
       const status = response.statusCode ?? 0
       const moved = !form && movedSource(url, status, response.headers.location, hops)
-      if (moved) return publicDocument(moved, pages, charset, undefined, hops + 1)
+      if (moved) return publicDocument(moved, pages, charset, undefined, hops + 1, requestTimeoutMs)
       throw new PublicSourceError(
         response.headers['x-amzn-waf-action'] === 'challenge' ? 'challenge' : 'http_' + status,
       )

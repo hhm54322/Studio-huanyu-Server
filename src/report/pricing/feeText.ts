@@ -1,3 +1,4 @@
+import { definiteLargest } from '../patientCostText.js'
 import type { GeneratedReport } from '../types.js'
 import type { Language } from './episode.js'
 
@@ -64,10 +65,9 @@ export function reconcileFeeText(
   const {budget:b,world,team}=data
   const end=lang==='zh'?'。':'.'
   const [next,factors,quote,outcome,wait,options]=guidance[lang]
-  const top=b.medical.filter(r=>r.cny)
-    .sort((a,b)=>b.cny![0]+b.cny![1]-a.cny![0]-a.cny![1])[0]
+  const top=definiteLargest(b.medical)
   if(b.costAdvice && (hasInlineAmount(b.costAdvice) || precisionClaim.test(b.costAdvice) || unprovenPriceBasis.test(b.costAdvice))) {
-    b.costAdvice=top && b.medical.every(r=>r.cny)
+    b.costAdvice=top
       ? labels.largest+(lang==='zh'?'':' ')+top.item+end
       : labels.priced
   }

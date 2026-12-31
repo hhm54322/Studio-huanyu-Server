@@ -9,6 +9,13 @@ export function patientLanguage(value: string): value is PatientLanguage {
   return locales.some(lang => value === lang)
 }
 
+// A service marked as pending in an early draft is neither a confirmed
+// arrangement nor a question the patient can act on. Limit this test to
+// service copy. A clinical finding can legitimately still be unconfirmed.
+export function pendingService(text: string) {
+  return /待院方(?:核实|确认)|需(?:由|向)?院方(?:确认|核实)|以院方为准|\b(?:pending|awaiting|subject to|need[s]?|requires?) (?:the )?(?:(?:hospital|clinic|cent(?:re|er)) )?(?:confirmation|verification)\b/i.test(text)
+}
+
 // Keep the five variants together. Clinical terminology and individual case
 // descriptions are already in the document language when these are used.
 export function patientCopy(lang: PatientLanguage) {

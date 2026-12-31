@@ -101,7 +101,7 @@ test('final pricing filter keeps the same verified consultation department in al
     const sources = {
       status: 'no_match', flags: [], missing: [], records: [], references: [{id:'imsKnee',checkedAt:'2026-12-28T00:00:00Z',url:'https://example.com',summary:'门诊',summaryEn:'Clinic'}],
     } as unknown as Parameters<typeof attachEvidence>[1]
-    attachEvidence(report, sources, locales[i], request, '其他')
+    attachEvidence(report, sources, request, '其他')
     assert.deepEqual(report.pricing?.references?.map(r => r.id), ['imsKnee'])
     assert.equal(localizedTopic('Knee osteoarthritis', locales[i]), request)
   }

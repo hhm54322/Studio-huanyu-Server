@@ -117,3 +117,37 @@ test('assessment qualifiers preserve the original paired assessment price on the
   assert.deepEqual(a.aning.world.routes[1].local,[1000,2000])
   assert.deepEqual(a.aning.world.routes[1],b.aning.world.routes[1])
 })
+
+test('assessment and tests never take a procedure title or a foreign procedure price in either direction',()=>{
+  for(const [locale,standard,opinion,scan,surgery,alt] of [
+    ['en','Routine shoulder replacement','Orthopedic second opinion','Shoulder MRI','Complex shoulder surgery','Standard review. Excludes treatment and complications.'],
+    ['zh','常规髋关节置换','骨科第二诊疗意见','髋关节影像检查','复杂髋关节置换手术','按同一自费范围，不含治疗和并发症处理。'],
+  ] as const) {
+    const zh=locale==='zh'
+    const medical=[{item:opinion,cny:[600,800],note:opinion},{item:scan,cny:[300,900],note:scan}]
+    const budget={standard,standardNote:alt,alternative:surgery,alternativeNote:alt,alternativeCny:[6500,8800],
+      standardDescription:standard,alternativeDescription:surgery,disease:'QA',uncertainty:'',reminders:[],medical,extras:[]}
+    assert.match(sectionConflict('budget',budget,''),/评估/)
+    const routes=[standard,surgery,standard,surgery].map((method,i)=>({
+      country:i<2?zh?'中国':'China':zh?'美国':'United States',method,tech:method,currency:i<2?'CNY':'USD',
+      local:i===0?[900,1700]:[6500,8800],usd:[600,850],scores:[1,2,3,4,5]}))
+    const raw={aning:{budget,rate:7,team:{hospitals:[],timeline:[]},world:{routes,interpretation:[]}}}
+    const original=structuredClone(raw)
+    const first=freeView(raw,locale) as any
+    assert.deepEqual(raw,original)
+    const result=freeView(first,locale) as any
+    for(const {aning:{budget:b,world:w}} of [first,result]){
+      assert.match(b.standard,/第二诊疗意见|Second opinion/)
+      assert.deepEqual(b.medical.map((r:any)=>r.cny),[[600,800],[300,900]])
+      assert.equal(b.schedule.reviewOnly,true)
+      assert.deepEqual(w.routes[0].local,[900,1700])
+      assert.equal(w.routes[0].method,b.standard)
+      assert.equal(b.alternativeCny,null)
+      for(const row of w.routes.slice(1)) {
+        assert.equal(row.usd,null)
+        assert.equal(row.local,null)
+      }
+      assert(!JSON.stringify([b.guide,w.interpretation,b.standardDescription,b.alternativeNote,b.costAdvice]).includes(surgery))
+    }
+  }
+})

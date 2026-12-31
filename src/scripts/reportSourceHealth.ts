@@ -1,7 +1,7 @@
 // Check the scheduler itself. Do not contact sources or refresh stale timestamps.
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { dataDir, refreshInterval, intervalVerified } from '../report/pricing/refresh.js'
+import { dataDir, refreshInterval, intervalVerified, SourceStore } from '../report/pricing/refresh.js'
 import { approvedUrl } from '../report/pricing/directory.js'
 import { sourceIds } from '../report/pricing/catalog.js'
 import { valid, complete, plausible } from '../report/pricing/retrieve.js'
@@ -12,6 +12,7 @@ const ids = [...sourceIds, ...centreIds, ...monitorIds]
 const problems: string[] = []
 const audited = new Map<string, number>()
 const urls = new Set<string>()
+const published = new SourceStore()
 for (const id of ids) {
   try {
     const state = JSON.parse(await readFile(join(dataDir(), id + '.json'), 'utf8'))
@@ -53,7 +54,8 @@ for (const id of ids) {
       state.status === 'failed' ||
       !Number.isFinite(age) ||
       age < 0 ||
-      age > refreshInterval + 3600000
+      age >= refreshInterval + 3600000 ||
+      !(await published.get(id))
     )
       problems.push(
         id +
@@ -85,7 +87,7 @@ if (process.argv.includes('--scheduled') || requireInterval) {
       age < 0 ||
       age > refreshInterval + 3600000 ||
       run.intervalMs !== refreshInterval ||
-      run.prices + run.volumes + run.references + run.missing.length !== ids.length
+      run.prices + run.volumes + run.references + run.missing.filter((id: string) => id !== 'ecb-daily').length !== ids.length
     )
       throw Error()
     for (const [id, time] of audited) {

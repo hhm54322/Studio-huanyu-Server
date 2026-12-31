@@ -46,9 +46,39 @@ export function selectedTopic(purpose:string|undefined|null,language:KnowledgeLa
 const normal=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/[‐‑]/g,'-')
   .replace(/[，,.。！？?!、;；：:\s]+/gu,' ').trim()
 const word=(s:string)=>new RegExp('(?<![a-zà-ÿ])'+s.replace(/[.*+?^$()|[\]\\]/g,'\\$&')+'(?![a-zà-ÿ])','gu')
+const aliasesFor=(name:string)=>Object.hasOwn(consultationAliases,name) ?
+  consultationAliases[name as keyof typeof consultationAliases] : []
+
+// A historical form may contain just the directory title. Resolve only a
+// complete, unambiguous label, never a substring from a clinical narrative.
+// This display lookup does not broaden eligibility for sharing report data.
+type Topic = (typeof consultationNames)[number]
+const exactLabels=new Map<string,Topic|null>()
+const titleKey=(value:string)=>normal(value).replace(/\b(of|in) the /g,'$1 ')
+for(const row of consultationNames){
+  for(const s of [...row,...aliasesFor(row[0])]){
+    const key=titleKey(s)
+    const existing=exactLabels.get(key)
+    if(existing===undefined)exactLabels.set(key,row)
+    else if(existing?.[0]!==row[0])exactLabels.set(key,null)
+  }
+}
+function directoryEntry(value:string) {
+  if(!value || value.length>200)return
+  return exactLabels.get(titleKey(value))??undefined
+}
+export function consultationLabel(value:string, language:KnowledgeLanguage) {
+  return directoryEntry(value)?.[languages.indexOf(language)]
+}
+
+// Used for topic matching only, never for visible prose or price retrieval.
+export function consultationTerms(value:string) {
+  const row=directoryEntry(value)
+  return row && row[0]+' '+row[1]
+}
+
 const subjects=languages.map((_,i)=>consultationNames.flatMap(row=>{
-  const aliases=Object.hasOwn(consultationAliases,row[0]) ?
-    consultationAliases[row[0] as keyof typeof consultationAliases] : []
+  const aliases=aliasesFor(row[0])
   const forms=new Set([normal(row[i]),...aliases.map(normal)])
   return [...forms].map(term=>({rx:word(term),name:row[0],label:row[i],term}))
 }).sort((a,b)=>b.term.length-a.term.length))
@@ -202,4 +232,4 @@ export function unsupportedCaseClaim(scope:KnowledgeScope,value:unknown){
   })
 }
 
-export const generalQuestionRule='这是就诊方向咨询。只说明在中国能怎么评估、可能选择和各自适用条件。不可替患者添加左右侧、既往治疗、诊断、症状、数量、分期、检查结论或声称看过未提供的材料。预算中的单次、单侧、数量只作为明确的计费单位。'
+export const generalQuestionRule='来华就医咨询按实际提问回答，保留每种选择的适用前提。不可替患者添加左右侧、既往治疗、诊断、症状、数量、分期、检查结论或声称看过未提供的材料。预算中的单次、单侧、数量只作为明确的计费单位。'

@@ -1,7 +1,8 @@
+import { outsideGeneralClinic } from './selfPay.js'
 import { sources } from './catalog.js'
 import type { GeneratedReport } from '../types.js'
 import { primary } from './clinicalResources.js'
-import { courseSources, type CourseSource } from './courseSources.js'
+import { courseSourceUrl, type CourseSource } from './courseSources.js'
 import { currentReference, hasOtherSite } from './providerSheet.js'
 import { replaceNotes, type Episode, type EpisodeEvidence, type Language } from './episode.js'
 
@@ -10,7 +11,7 @@ const proton=/质子|pr[oó]ton/i
 const heavy=/重离子|碳离子|(?:carbon|heavy)[ -]ion|ion (?:berat|karbon)|íons? de carbono/i
 const beam=/照射|质子(?:放疗)?(?:治疗实施|核心疗程)|irradiation|pencil beam|penyinaran|irradiação/i
 const incompatible=/大分割|立体定向|姑息|短程|复发|再照射|再次照射|二程|多疗程|混合照射|双疗程|全身照射|单次治疗|术中放疗|hypofraction|stereotactic|palliative|short.course|re.irradiation|recurren|second course|multiple courses|combined beam|hipofracion|retrata|recidiva|curso curto|hipofraks|kursus singkat|berulang|VMAT|TOMO|SBRT|SRS|IMPT/i
-const special=/国际部|国际门诊|特需|私立|商保直付|医保报销|VIP|private|international (?:patient )?(?:clinic|department|channel|wing|hospital)|departamento internacional|serviço privado|(?:klinik|saluran|jabatan|wad|hospital) antarabangsa|(?:klinik|jalur|layanan|rumah sakit) internasional|报价单|发票|账单|invoice|quotation/i
+const special = (s: string) => outsideGeneralClinic(s) || /报价单|发票|账单|invoice|quotation/i.test(s)
 const ordinary=/普通部|公立普通|公立三级|public (?:tertiary |hospital )?(?:general|ordinary)|hospital público|rumah sakit (?:umum|pemerintah)|hospital awam/i
 const plan=/计划|定位|planning|simulation|plane[jr]amento|simula[cç]|perancangan|perencanaan/i
 const legacy=/含北京照射(?:计价|封顶)示例\s*·\s*|仅基础照射按北京公示标准示例计算|照射按北京基本项计费上限演算|常规分割计价示例|含北京照射示例|不超过\s*\d+次时按\s*\d+次计/i
@@ -30,7 +31,7 @@ const joins=/定位|计划|化疗|门诊|住院|检查|支持|加收|麻醉|引�
 
 // One complete, de-identified estimate for a standard initial nasopharyngeal
 // episode. No prices migrate across episodes. This is NOT a hospital tariff.
-const initialNpc: [string,number,number,string][]=[
+export const initialNpc: readonly [string,number,number,string][]=[
   ['病理复核',800,2500,'活检切片会诊及免疫组化一次，完整的外院资料可先交接诊医生复核。'],
   ['头颈部增强MRI',900,2200,'鼻咽和颈部增强扫描一次，已有影像先交医生复核。'],
   ['血浆EBV DNA及化验',400,1200,'一次基线检查，含血常规、肝肾功能和电解质。'],
@@ -87,7 +88,16 @@ function conventionalCount(need:string, scope:string, note:string, count:number|
   if(specifiedDose.test(plan))return
   const declared=Array.from(need.normalize('NFKC').matchAll(/(\d+)\s*(?:次(?:照射|放疗|治疗|分割)?|(?:fractions?|sessions?|fraksi|pecahan|sessões)\b)/gi))
   if(declared.length>1 || /[0-9]\s*(?:到|至|[-–~])\s*[0-9]+\s*(?:次|fractions?|sessions?)|[一二三四五六七八九十百]+次(?:照射|放疗|分割)/i.test(need))return
-  const stated=declared.length ? Number(declared[0][1]) : undefined
+  // An explicit course length in the chosen scope outranks a generic
+  // example. Never infer a fraction count from a billing limit in the note.
+  const inScope=[scope,offered(note)].join(' ').normalize('NFKC')
+    .replace(/(?:计费(?:上限)?|最多收费|收费上限|封顶|bill(?:ing|able) (?:limit|cap)|charged for|billed for)\s*(?:为|是|of|at)?\s*\d+\s*(?:次|(?:fractions?|sessions?)\b)/gi,'')
+  if(/\d\s*(?:至|到|[-–~])\s*\d+\s*(?:次|fractions?|sessions?)/i.test(inScope))return
+  const sessions=[...inScope.matchAll(/(?<!\d|计费\s*)(\d+)\s*(?:次\s*(?:IMRT\s*)?(?:照射|放疗|分割)|(?:fractions?|sessions?)\b)/gi)]
+  const amounts=new Set(sessions.map(r=>Number(r[1])))
+  if(declared.length)amounts.add(Number(declared[0][1]))
+  if(amounts.size>1)return
+  const stated=amounts.values().next().value
   if(stated!==undefined && count!=null && count!==stated)return
   const conventional=/常规分割|standard fractionation|conventional fractionation|fracionamento convencional|fraksinasi konvensional|pecahan konvensional/i.test(plan)
   if(stated!==undefined && !conventional)return
@@ -146,7 +156,7 @@ export function reconcileCourse(b:Episode,lang:Language,e:EpisodeEvidence|undefi
   const obsolete='费用描述涉及不同收费渠道，未取得同一渠道报价，请分别向普通部和国际门诊询价。'
   if(b.standardNote?.startsWith(obsolete)){
     const text=b.standardNote.slice(obsolete.length)
-    if(/普通部[、，]\s*国际患者/.test(text) && !special.test(offered(text)))b.standardNote=text
+    if(/普通部[、，]\s*国际患者/.test(text) && !special(offered(text)))b.standardNote=text
   }
   const bNote=b.standardNote??''
   const scope=offered(b.standard+' '+bNote)
@@ -157,7 +167,8 @@ export function reconcileCourse(b:Episode,lang:Language,e:EpisodeEvidence|undefi
   const count=b.imrtSessions
   const issued=[b.standard,bNote,...b.medical.map(r=>r.item+' '+r.note)].join('。')
   const tied=namedInstitution.test(issued) || bound.test(issued.replace(/(?:不是|并非|未取得|未获|不代表|非|没有)(?:接诊)?(?:医院|院方)?(?:正式|书面)?报价|not (?:a |an )?(?:formal )?hospital (?:quotation|quote)/gi,''))
-  const eligible=!!need && !tied && !hasOtherSite(need) && !special.test(scope+' '+need) && selfPay &&
+  const eligible=!!need && !tied && !hasOtherSite(need) && !special(scope+' '+need) &&
+    !b.medical.some(r => outsideGeneralClinic(r.item, offered(r.note || ''))) && selfPay &&
     !incompatible.test(b.standard+' '+need) && separate && !/再照射|复发|姑息|追加疗程|2个疗程|短程|大分割|多疗程/.test(scope) &&
     !/疾病未定|国际特需|特需价格|正式报价单|实际账单金额|专属报价|fixed quote|hospital quotation/i.test(scope) &&
     !b.medical.some(r=>/医院公示|医院报价|医院价目|hospital (?:quote|tariff)|(?:上海|北京|烟台|济宁|益阳|常德).{0,12}(?:收费|公示|参考价)/i.test(r.note) && r!==units[0])
@@ -167,7 +178,7 @@ export function reconcileCourse(b:Episode,lang:Language,e:EpisodeEvidence|undefi
     b.standard=b.standard.replace(prefix,'')
     b.standardNote=bNote.replace(prefix,'')
   }
-  const source=(id:CourseSource)=>e.references?.find(r=>r.id===id && currentReference(r,courseSources[id].url))
+  const source=(id:CourseSource)=>e.references?.find(r=>r.id===id && currentReference(r,courseSourceUrl(id,r.url)))
   if(eligible && lang==='zh' && standard && isNpcLedger(b,need)){
     b.medical=initialNpc.map(([item,low,high,note])=>({item,cny:[low,high],note,billing:'separate'}))
     b.standardNote='公立医院普通部一次完整自费疗程估算，含病理复核、影像、化验、定位计划、照射和常规支持，不含化疗、住院、PET-CT及复查。'
@@ -182,7 +193,11 @@ export function reconcileCourse(b:Episode,lang:Language,e:EpisodeEvidence|undefi
       x.currency==='CNY' && x.unit==='session' && x.amount===1900 && x.maxUnits===24)
     // Discard the inverted cap formula without losing the independently
     // stated fractionation method. The tariff never supplies the dose count.
-    const method=target.note.replace(/不超过\s*\d+次时按\s*\d+次计/g,'')
+    // A retired per-session price example was sometimes embedded in the
+    // row. It is neither a prescription nor part of the selected plan.
+    const method=target.item+' '+target.note
+      .replace(/不超过\s*\d+次时按\s*\d+次计/g,'')
+      .replace(/约?\s*\d+\s*(?:至|到|[–~-])\s*\d+次[、，]\s*每次[^。；\n]{1,45}模型估算/g,'')
     const qty=conventionalCount(need,scope,method,count,!!source('npcStandardCourse'))
     if(doc && rows?.length===1 && qty){
       const billed=Math.min(qty,rows[0].maxUnits!)
@@ -261,10 +276,10 @@ export function separateParticleOptions(b:Episode, lang:Language, e:EpisodeEvide
   const treatment=treatmentWords.test(offered(note))||fullDelivery.test(offered(note))
   const reviewOnly=commonReview.test(note) && !treatment
   if (reviewOnly) return changed
-  const official=e?.references?.find(r=>r.id==='nhsaProton' && currentReference(r,courseSources.nhsaProton.url))
+  const official=e?.references?.find(r=>r.id==='nhsaProton' && currentReference(r,courseSourceUrl('nhsaProton',r.url)))
   const context=offered([b.standard,b.standardNote,name,note].join('。'))
   const request=need.replace(/\ba hospital visit\b/gi,'a visit')
-  const unbound=!!(need && !hasOtherSite(request) && !special.test(need+' '+context) &&
+  const unbound=!!(need && !hasOtherSite(request) && !special(need+' '+context) &&
     !incompatible.test(need+' '+offered(name+' '+note)) && !/指定|套餐|混合照射|combined beam|国际门诊|专属报价|fixed quote/i.test(context) &&
     !namedInstitution.test(context))
   const general=unbound && !!official

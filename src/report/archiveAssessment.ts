@@ -1,6 +1,7 @@
-import { budgetScope, intakeScope } from './comparisonScope.js'
+import { budgetScope, intakeScope, requestedOpinion } from './comparisonScope.js'
+import { archiveVisit, clinicTopic } from './archiveStage.js'
 import { consultationTopic } from './consultationTopics.js'
-import { separateVisitAndTreatment, treatmentBudgetRequested } from './serviceScope.js'
+import { procedureExcludingCare, separateVisitAndTreatment, stageMismatch, treatmentBudgetRequested } from './serviceScope.js'
 import { hasOtherSite } from './pricing/providerSheet.js'
 import { internationalVisits } from './pricing/internationalVisits.js'
 import { namedClinicExample } from './pricing/initialConsultation.js'
@@ -23,10 +24,12 @@ const specificallyReview=/来华(?:初步)?评估|仅(?:咨询|评估|门诊)|�
 export function assessmentRequest(raw:unknown,input?:ArchiveIntake) {
   const r=raw as GeneratedReport|undefined
   const b=r?.aning?.budget
+  if(b?.standard && r?.aning.pricing?.flags?.includes(archiveVisit) && !triageOnly(b))
+    return {listing:clinicTopic(b.disease)}
   if(!b?.standard || !b.medical?.length || triageOnly(b) ||
      budgetScope(b)!=='treatment' || b.scoreBasis?.version===4)return
   const q=[input?.chiefComplaint||r?.need,input?.careNeedOther].filter(Boolean).join(' ').trim()
-  if(!q || namedService.test(q) || hasOtherSite(q) || separateVisitAndTreatment(q) ||
+  if(!q || requestedOpinion(q,input?.careNeed) || namedService.test(q) || hasOtherSite(q) || separateVisitAndTreatment(q) ||
      treatmentBudgetRequested(q) || input?.visitPurpose==='premium_checkup')return
   const request=consultationTopic(q)
   const scope=intakeScope(b.disease||'',{basicInfo:{chiefComplaint:q,careNeedOther:'',visitPurpose:input?.visitPurpose||'other'},
@@ -113,5 +116,46 @@ export function restoreAssessment(report:GeneratedReport,lang:PatientLanguage,ex
     row.method=i%2?b.alternative:b.standard
     if(i>=2)row.method=outsideService(row.method,true,i%2===1,lang)
   }
+  return true
+}
+
+// Correct the detached copy before rebuilding the patient guidance. No
+// surgical or package amount may be inferred from diagnostic line items.
+// An opaque alternative whose title conflicts with its own exclusions
+// cannot establish what an extra review costs.
+export function restoreBilledAssessment(a:GeneratedReport['aning'],lang:PatientLanguage) {
+  const b=a.budget
+  if(stageMismatch(b)!=='assessment')return false
+  const tx=patientCopy(lang)
+  const opinion=b.medical.find(r=>/第二(?:诊疗)?意见|second[ -]opinion|segunda opinião|pendapat kedua|opini kedua/i.test(r.item))
+  const services=b.medical.map(r=>r.item).join(lang==='zh'?'、':', ')
+  const tests=b.medical.length>1
+  b.standard=opinion && !tests ? opinion.item : opinion
+    ? tx('第二诊疗意见与相关检查','Second opinion and diagnostic tests','Segunda opinião e exames','Pendapat kedua dan pemeriksaan','Pendapat kedua dan pemeriksaan')
+    : tx('专科评估','Specialist assessment','Avaliação especializada','Evaluasi spesialis','Penilaian pakar')
+  b.standardDescription=services
+  b.costAdvice=tx('本次估算仅含评估。医生会判断哪些结果能沿用，如需治疗，费用另估。',
+    'This estimate covers assessment only. The specialist can tell you which results can be reused. Any treatment would be priced separately.',
+    'A estimativa é para a avaliação. O especialista pode decidir quais resultados aproveitar. O tratamento é orçado à parte.',
+    'Estimasi ini hanya untuk evaluasi. Dokter menilai hasil yang dapat digunakan. Biaya pengobatan terpisah.',
+    'Anggaran ini untuk penilaian sahaja. Doktor menentukan keputusan yang boleh digunakan. Kos rawatan dianggarkan berasingan.')
+  a.team.costFactors=b.costAdvice
+  if(procedureExcludingCare(b.alternative,b.alternativeNote)) {
+    b.alternative=tx('按需进一步评估','Further assessment if needed','Avaliação adicional se necessária','Evaluasi lanjutan bila perlu','Penilaian lanjut jika perlu')
+    b.alternativeCny=null
+    b.alternativeBasis='variable'
+    b.alternativeDescription=tx('已有资料不足以判断下一步时，医生可能建议补充检查或请其他专科会诊。',
+      'If the first review leaves a clinical question open, the specialist may suggest another test or a consultation with a different team.',
+      'Se ainda houver dúvidas, o especialista poderá sugerir exames ou a avaliação de outra equipe.',
+      'Jika masih ada pertanyaan, dokter dapat menyarankan pemeriksaan atau konsultasi dengan tim lain.',
+      'Jika masih ada persoalan, doktor boleh mencadangkan ujian atau rundingan dengan pasukan lain.')
+    b.alternativeNote=tx('如果初评后仍有疑问，可先了解还需哪些会诊或检查，各自怎么收费。',
+      'If questions remain after the first review, ask which further tests or consultations could change the decision and what they would cost.',
+      'Se ainda houver dúvidas, pergunte quais exames ou consultas adicionais podem mudar a decisão e quanto custariam.',
+      'Jika masih ada pertanyaan, tanyakan pemeriksaan atau konsultasi tambahan yang dapat mengubah pilihan dan berapa biayanya.',
+      'Jika masih ada persoalan, tanya ujian atau rundingan tambahan yang boleh mengubah keputusan serta kosnya.')
+    if(a.pricing && !a.pricing.flags?.includes('alternative_scope_conflict'))(a.pricing.flags??=[]).push('alternative_scope_conflict')
+  }
+  b.planComparison=b.costAdvice
   return true
 }

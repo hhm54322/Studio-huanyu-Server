@@ -79,8 +79,9 @@ test('the clinical rhythm card cannot discuss a surcharge even after review', as
     () => [],
     async ({ messages }) => {
       const { errors } = JSON.parse(messages[1].content)
-      assert.match(errors[0], /ID 3.*复查/)
-      return JSON.stringify({ edits: [{ id: 3, text: '复查结果决定下一步' }] })
+      assert.match(errors.join(' '), /ID 0.*排序/)
+      assert.match(errors.join(' '), /ID 3.*复查/)
+      return JSON.stringify({ edits: [{ id: 0, text: '费用随术式而定' }, { id: 3, text: '复查结果决定下一步' }] })
     },
   )
   assert.match(draft.captions[3], /复查/)
@@ -213,12 +214,13 @@ test('unknown items prevent cost ranking and a first visit does not require none
       return JSON.stringify({
         edits: [
           { id: 0, text: '记录症状变化就可以先咨询。' },
-          { id: 1, text: '必要检查费用另核实' },
+          { id: 1, text: '初诊后按需安排检查' },
         ],
       })
     },
   )
   assert.doesNotMatch(draft.priority, /既往/)
+  assert.equal(draft.captions[0], '初诊后按需安排检查')
 })
 
 test('targeted review retains the earlier constraint for the same line', async () => {
@@ -295,4 +297,113 @@ test('answer a fee question with a concrete charge, not the cost of upgrading',(
   assert.equal(answerIssue('初诊先看视力情况。','主要支出是问诊费，如需另查眼底才会加收检查费。',ask),undefined)
   assert.equal(answerIssue('初诊先听取专科意见。','主要花在诊查费。',{complaint:'初诊预算主要花在哪里？'}),undefined)
   assert.ok(answerIssue('可以先来初诊。','付费升级专业版。',ask))
+})
+
+test('review flags accounting instructions and passive booking notices without changing clinical uncertainty',async()=>{
+  for(const locale of ['zh','en'] as const) {
+    const zh=locale==='zh'
+    const clinical=zh?'这两种药物的副作用可能叠加。':'Do not combine these medicines. The diagnosis still needs confirmation.'
+    const copy={
+      budgetCopy:{costAdvice:zh?'与前面的费用有重叠，不要相加。':'Do not add these prices together.'},
+      hospitals:[{international:zh?'国际门诊待院方确认。':'International appointment route needs confirmation.'}],
+      teamCopy:{background:clinical},
+    }
+    const cost=zh?'费用包含这次初诊和病历讨论。':'The price covers one consultation to discuss your records.'
+    const contact=zh?'可先问如何预约口译。':'Ask how to book an interpreter.'
+    let count=0
+    await auditGuide(copy,{},locale,()=>[],async({messages})=>{
+      count++
+      const {errors}=JSON.parse(messages[1].content)
+      assert.equal(errors.length,2,JSON.stringify(errors))
+      assert.match(errors[0],zh?/ID 0.*包含/:/ID 0.*covers/)
+      assert.match(errors[1],zh?/ID 1.*出发前/:/ID 1.*before travel/)
+      return JSON.stringify({edits:[{id:0,text:cost},{id:1,text:contact}]})
+    })
+    assert.equal(count,1)
+    assert.equal(copy.teamCopy.background,clinical)
+    assert.equal(copy.budgetCopy.costAdvice,cost)
+    assert.equal(copy.hospitals[0].international,contact)
+  }
+})
+
+test('a clinical identifier can survive editing but cannot introduce a price or a different identifier',async()=>{
+  const { unsupportedFaqNumber, faqTask }=await import('./patientQuestions.js')
+  const facts='CD19, C5-C6, All-on-4, HER2, PD-L1, USD500 and day-7'
+  for(const text of ['Review C5-C6.', 'All-on-4 or CD19', 'HER2 阳性','PD-L1'])
+    assert.equal(unsupportedFaqNumber(text,facts),false,text)
+  for(const text of ['C5-C7', 'CD191', 'All-on-6','CNY 500','USD500','day-7','12-24 months','2026-04-19'])
+    assert.equal(unsupportedFaqNumber(text,facts),true,text)
+  assert.match(faqTask('zh'),/患者口吻/)
+  assert.match(faqTask('en'),/supported clinical identifiers/)
+  assert(!faqIssue(1,'自费预算包含什么？','包含一次问诊和现有资料复核。'))
+  assert(faqIssue(4,'你更关注费用还是方案？','医生会核对不同方案。'))
+  assert(englishFaqIssue(4,'Do you want to ask about additional tests?', 'The tests depend on the assessment.'))
+})
+
+test('price questions use the full medical estimate for this plan and never reuse an amount from the question',async()=>{
+  const {estimateCard}=await import('./guideReview.js')
+  const budget=(q:string)=>({
+    standard:'Day surgery',alternative:'Inpatient surgery',alternativeCny:[18000,27000],
+    medical:[{item:'Specialist visit',cny:[500,500]},{item:'Day surgery',cny:[4000,8000]}],
+    living:[{item:'Hotel',cny:[600,900]}],extras:[{item:'MRI',cny:[700,1200]}],
+    guide:{faq:[[],[q,'CNY 999,999']]},
+  }) as unknown as import('./patientContext.js').Budget
+  for(const q of ['What would a first visit cost?','How much should I budget for a consultation?','What is the estimated cost and stay?']){
+    const [question,answer]=estimateCard(budget(q),'en')
+    assert.doesNotMatch(question,/consultation|first visit|stay/)
+    assert.match(question,/Day surgery/)
+    assert.match(answer,/CNY 4,500–8,500/)
+    assert.doesNotMatch(answer,/18,000|999|MRI|Hotel/)
+    assert.deepEqual(estimateCard(budget(question),'en'),[question,answer])
+  }
+  for(const q of ['费用大约多少？','这次大概要准备多少预算？','大概要花多少钱？']){
+    const b=budget(q)
+    Object.assign(b,{standard:'日间手术',alternative:'住院治疗'})
+    b.medical[0].item='专科门诊'
+    b.medical[1].item='日间手术'
+    const [question,answer]=estimateCard(b,'zh')
+    assert.match(question,/日间手术/)
+    assert.match(answer,/4,500–8,500 元，包括专科门诊和日间手术/)
+    assert.doesNotMatch(answer,/18,000|999|MRI|Hotel/)
+  }
+  const [q,answer]=estimateCard(budget('What should I budget for each option?'),'en')
+  assert.match(q,/each option/)
+  assert.match(answer,/4,500–8,500.*18,000–27,000/)
+  assert.doesNotMatch(answer,/22,500|35,500/)
+  assert.equal(estimateCard(budget('What does the self-pay estimate include?'),'en')[0],'What does the estimate cover?')
+})
+
+test('all incomplete costs are called out with the subtotal, including unpriced treatment',async()=>{
+  const {estimateCard}=await import('./guideReview.js')
+  for(const lang of ['zh','en'] as const) {
+    const items=lang==='zh'?['初诊','病理复核','手术']:['First visit','Pathology review','Surgery']
+    const b={medical:items.map((item,i)=>({item,cny:i===0?[450,450]:null}))} as unknown as import('./patientContext.js').Budget
+    const [q,answer]=estimateCard(b,lang)
+    assert.match(q,/小计|subtotal/)
+    assert.match(answer,/450/)
+    assert.doesNotMatch(answer,/450–450|预计总|estimated total/)
+    for (const item of items.slice(1))assert(answer.includes(item))
+    b.medical[0].cny=null
+    const none=estimateCard(b,lang).join(' ')
+    assert.doesNotMatch(none,/小计|subtotal|450|0 元|CNY 0/)
+    for(const item of items) assert(none.includes(item))
+  }
+})
+
+test('questions ask from the patient perspective and distinguish follow-up time from eligibility',async()=>{
+  const {patientQuestion}=await import('./guideReview.js')
+  const {asksAboutStay}=await import('./patientQuestions.js')
+  assert.equal(patientQuestion('你希望了解放疗与手术的适应证差异吗？','zh'),'怎么判断放疗与手术哪种更适合我？')
+  assert.equal(patientQuestion('你问一次就能做完吗？','zh'),'一次就能做完吗？')
+  assert.equal(patientQuestion('Do you want to ask about genetic studies?', 'en'),'Could genetic studies help in my case?')
+  assert.equal(patientQuestion('How do you select a hospital?', 'en'),'How do you select a hospital?')
+  assert(asksAboutStay('需要在国内住多久？'))
+  assert(asksAboutStay('How long do I stay in China?'))
+  assert(!asksAboutStay('How long does an implant last?'))
+})
+
+test('a saved interviewer prompt cannot be detached from the subject of its answer',async()=>{
+  const {patientQuestion,unsuitableAdvice}=await import('./guideReview.js')
+  assert.equal(patientQuestion('Would you like to compare a simple operation with a complex operation?', 'en'),'')
+  assert(unsuitableAdvice('The two options are separate and should not be added together.'))
 })

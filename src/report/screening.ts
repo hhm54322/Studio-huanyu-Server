@@ -325,6 +325,7 @@ export function applyScreeningMenu(report: GeneratedReport, lang: PatientLanguag
     'Tanyakan kepada dokter hasil mana yang memerlukan pemeriksaan ulang atau konsultasi spesialis.',
     'Tanya doktor keputusan mana yang memerlukan ujian ulangan atau konsultasi pakar.')
   clinic.level=centre
+  clinic.levelLabel=tx('机构类型','Facility type','Tipo de instituição','Jenis fasilitas','Jenis kemudahan')
   clinic.profile=tx('该中心分别列出简易基础、基础和商务体检套餐，项目清单各不相同。',
     'The centre lists simple basic, basic and executive check-ups, each with its own set of tests.',
     'O centro oferece check-ups básico simplificado, básico e executivo, com listas de exames distintas.',

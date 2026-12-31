@@ -1,3 +1,5 @@
+import { clarifySelfPayChannel } from './serviceScope.js'
+import { outcomeQuestion } from './pricing/feeText.js'
 import { evaluationOnly } from './comparisonScope.js'
 import { teamEvidence } from './pricing/teamEvidence.js'
 import { preservationVisit } from './dentalVisit.js'
@@ -47,6 +49,7 @@ const centres = [
     service: '鼻咽科 · 鼻咽癌综合评估与放射治疗',
     guidance: {
       goal: '鼻咽专科综合评估',
+      consultFor: '想一起梳理诊断和分期',
       fit: '希望把诊断、分期和下一步治疗放在一起讨论。',
       question: '可向鼻咽科了解，现有结果是否足以判断分期，哪些发现会改变治疗选择。',
     },
@@ -58,6 +61,7 @@ const centres = [
     service: '头颈肿瘤放射治疗 · 可咨询鼻咽癌放疗评估',
     guidance: {
       goal: '比较放疗选择',
+      consultFor: '想比较不同放疗技术的取舍',
       fit: '正在考虑放疗，想了解选择不同技术会带来哪些差别。',
       question: '可请头颈肿瘤放疗医生结合病灶位置，比较照射范围、预期获益和对周围组织的影响。',
     },
@@ -69,6 +73,7 @@ const centres = [
     service: '放射治疗科 · 头颈肿瘤专业组',
     guidance: {
       goal: '讨论放疗适用条件',
+      consultFor: '已有治疗方案、想再听一份意见',
       fit: '想了解放疗是否适用，或已经有方案、希望听取另一份意见。',
       question: '可请头颈肿瘤专业组说明哪些因素会影响放疗选择。如有既往治疗记录，可询问如何用于本次评估。',
     },
@@ -87,15 +92,7 @@ export function knowledgeFor(disease: string) {
 }
 export function verifyClinical(report: Report, disease: string, locale: string) {
   const { budget: b, world: w, team: t } = report
-  const ref = catalog.get(disease),
-    zh = locale === 'zh'
-  if (ref)
-    b.reminders.push(
-      (zh ? '医学资料核对（2026-12-15）· ' + ref.summary : 'Clinical reference (2026-12-15)') +
-        ' · NCI · ' +
-        ref.url,
-    )
-  const check = zh ? '请由接诊医院核实' : 'Confirm with the receiving hospital'
+  const zh = locale === 'zh'
   const reviewed = report.pricing ? evidencedProviders(report.pricing) : []
   const checkedVolumes = report.pricing?.volumes ?? []
   if (report.pricing) report.pricing.volumes = []
@@ -103,14 +100,8 @@ export function verifyClinical(report: Report, disease: string, locale: string) 
     if (h.contacts)
       h.contacts = h.contacts.filter((c) => !/(?:https?:|www\.|@|\d[\s().+\d-]{5,}\d)/i.test(c))
     h.wait = zh ? '请门诊确认初诊和取结果的日期。' : 'Ask the clinic for a visit date and when to expect the results.'
-    // A reviewed service price is not a signed offer from this institution.
-    h.fee = zh ? '向院方索取分项报价' : 'Request an itemised hospital quote'
-    h.feeLabel = zh ? '费用确认' : 'Price confirmation'
     const record = setCentreVolume(h, [disease, b.disease, b.standard].join(' '),checkedVolumes,zh?'zh':'en')
-    if (record) {
-      report.pricing?.volumes?.push(record)
-      b.reminders.push([h.name, h.volumeLabel, h.volume, '资料核对 '+record.checkedAt.slice(0,10), record.url].join(' · '))
-    }
+    if (record) report.pricing?.volumes?.push(record)
     const verified =
       zh &&
       (disease === '鼻咽癌' ? centres : reviewed).find(
@@ -140,31 +131,8 @@ export function verifyClinical(report: Report, disease: string, locale: string) 
     }
     if (zh && r.days) r.wait = '规划参考，非院方排期。' + r.wait
     if (/[%％]|治愈率|生存率|保证治愈/.test(r.outcome))
-      r.outcome = zh ? '需结合病理、分期和随访口径评估，无法据此判断个人预后。' : check
+      r.outcome = outcomeQuestion(locale) ?? 'What would change the next step in my care?'
   }
-}
-
-// Use one explicitly hypothetical basket across all sections, only for unclassified initial enquiries.
-export function sharedScope(disease: string, complaint: string) {
-  const general =
-    '对比须保持同一服务范围与疗程，明确假设前提。评估费不能直接与治疗全程比较，若不适用或缺少可比依据必须说明并将不对应的金额填null。'
-  if (
-    !/未提供|未明确|未分期|尚不清楚|分期不详|刚确诊/.test(complaint) ||
-    /复发|转移|手术|术后|已做|晚期|已接受|小细胞肺癌|[一二三四ⅠⅡⅢⅣ1-4]期|阳性|阴性|耐药|放疗|化疗/.test(
-      complaint,
-    )
-  )
-    return general
-  const example =
-    disease === '乳腺癌'
-      ? '假设经评估可手术。常规比较术前评估、单次乳腺手术与住院、术后病理和首次复查，不含重建或后续放化疗。常规预算至少逐项列出术前评估、手术、麻醉、住院、病理、首次复查，打包项目说明包含范围；备选比较含重建的手术费用。'
-      : ''
-  return (
-    general +
-    (example
-      ? '以下仅供预算举例，不得推断患者符合该条件或建议治疗，各地同一栏沿用相同服务范围。' + example
-      : '')
-  )
 }
 
 // Guard explicit assertions about this patient's stage; do not convert hypothetical examples into diagnoses.
@@ -210,12 +178,9 @@ export function qualifyComparisons(report: Report, locale: string) {
     if (!report.pricing.flags.includes('no_matched_episode_quotes'))
       report.pricing.flags.push('no_matched_episode_quotes')
   }
+  if (clarifySelfPayChannel(b, locale))
+    for (const row of w.routes.slice(0,2)) row.scores[0] = null
   if (locale !== 'zh') return
-  if (/普通部\s*(?:[、和与或／/]|及)\s*(?:国际(?!患者|病人|人士)|特需|VIP)/i.test(b.standardNote)) {
-    const caution = '费用描述涉及不同收费渠道，未取得同一渠道报价，请分别向普通部和国际门诊询价。'
-    if (!b.standardNote.includes(caution)) b.standardNote = caution + b.standardNote
-    for (const row of w.routes.slice(0, 2)) row.scores[0] = null
-  }
   const scope = (s: string) =>
     /重离子|碳离子/.test(s) && /质子/.test(s)
       ? 'particle options'

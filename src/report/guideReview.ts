@@ -1,3 +1,7 @@
+import { total } from './aningBudget.js'
+import { asksAboutStay, asksForAmount, asksReader } from './patientQuestions.js'
+import { coreTreatment } from './serviceScope.js'
+import { bookkeepingInstruction, definiteLargest, patientChargeName } from './patientCostText.js'
 import { addedToVisit, interventionAtVisit } from './visitStageCheck.js'
 import { editorial } from './editorial.js'
 import { guide } from './patientGuide.js'
@@ -21,7 +25,7 @@ const stale = /待核实|不确定价格|无可靠范围|没有可靠报价|缺�
 const moneyInText = /[¥￥$£€]|(?:CNY|USD|JPY|SGD|GBP|RMB)\s*[\d,.]|[\d,.]+\s*(?:万|元|美元|折|倍|%|％)|\b[\d.]+,\d{3}\b/iu
 const blank = (text?:string) => !text?.trim() || emptyCopy.test(text.trim())
 export function unsuitableAdvice(text?:string) {
-  return blank(text) || !!text && (editorial(text) || copiedDraft.test(text) || forcesTests(text) || servicePromise.test(text) || stale.test(text))
+  return blank(text) || !!text && (editorial(text) || bookkeepingInstruction(text) || copiedDraft.test(text) || forcesTests(text) || servicePromise.test(text) || stale.test(text))
 }
 
 const end=(text:string,lang:PatientLanguage) => /[。.?!？！]$/.test(text) ? text : text+(lang==='zh'?'。':'.')
@@ -29,12 +33,11 @@ const end=(text:string,lang:PatientLanguage) => /[。.?!？！]$/.test(text) ? t
 export function keyItem(b:Budget,lang:PatientLanguage) {
   // For incomplete totals it is the missing essential item, never a proxy.
   const missing=b.medical.find(row=>!row.cny)
-  const item=(missing ?? b.medical.filter(row=>row.cny)
-    .sort((r,s)=>s.cny![1]-r.cny![1])[0])?.item || b.standard
+  const item=(missing ?? definiteLargest(b.medical))?.item || b.standard
   if(item.length<=95 && !emptyCopy.test(item))return item
   const tx=patientCopy(lang)
   return missing ? tx('未列价的医疗项目','medical items without prices','itens médicos sem preço','item medis tanpa harga','item perubatan tanpa harga') :
-    tx('费用上限最高的项目','the item with the highest upper estimate','item com maior limite estimado','item dengan batas biaya tertinggi','item dengan had kos tertinggi')
+    tx('本次就诊的医疗费','the cost of this visit','o custo desta consulta','biaya kunjungan ini','kos lawatan ini')
 }
 
 function serviceCards(lang:PatientLanguage):string[]{
@@ -81,30 +84,141 @@ function familyCards(lang:PatientLanguage): Card[] {
 }
 
 
+// Answer the coverage question with the actual charge lines. A procedure
+// name alone does not show whether the visit includes tests or treatment.
+// For a long bill select examples across the visit, keeping the principal
+// charge if one can be proved. Never silently shorten a service name.
+export function coveredServices(b:Budget,lang:PatientLanguage,amount?:string) {
+  const tx=patientCopy(lang)
+  const rows=b.medical
+  // A single visit or package can have a more precise inclusion list
+  // than the short charge label. Keep its limit or exclusions intact.
+  const ceiling=/(?:最高限价|费用上限|按.{0,30}上限计算|\b(?:price cap|maximum (?:cost|price|fee))\b)/i.test(b.standardNote||'')
+  if((rows.length===1 || ceiling) && (lang==='zh'||lang==='en')) {
+    const head=amount ? (lang==='zh'?'医疗费预计为 '+amount+'。':'Estimated medical costs are '+amount+'. ') : ''
+    const scopes=rows.length===1 ? [b.standardNote,rows[0].note] : [b.standardNote]
+    for(const text of scopes) {
+      if(!text || text.length<(lang==='zh'?10:22) || head.length+text.length>=380 || unsuitableAdvice(text) ||
+        moneyInText.test(text) || quotedTime.test(text) || /(?:不确定|未确认|需确认|要确认|面诊|问清|核对).{0,6}(?:包含|哪些)|包含(?:哪些|项目(?:及|需|有待))|模型|口径|手术情景|model[- ]based|scenario|ask (?:the )?.{0,12}what (?:it|is)/i.test(text))continue
+      const scope=/(?:只含|包括|覆盖|(?<![不未])含)(?!哪些|什么|项目需).{2,}|(?:每次上限|费用上限|上限计算).{0,30}不含|\b(?:includes?|covers?|including|excludes?|exclusions?)\b/i.test(text)
+      if(scope)return head+end(text,lang)
+    }
+  }
+  const main=definiteLargest(rows)
+  const names=rows.map(row=>patientChargeName(row.item.trim().replace(/[。.]+$/,'')))
+  const limit=lang==='zh'?100:231
+  const full=names.join(', ').length<=limit
+  const intervention=(name:string)=>coreTreatment(name) &&
+    !/术前|术后|检查|定位|计划|pre[- ]?(?:op|treatment)|tests?|monitoring|follow[- ]?up|imaging|planning|support|early rehab/i.test(name)
+  const pick=rows.map((row,i)=>({name:names[i],i,
+    priority:row===main?0:intervention(row.item)?1:i===0?2:i===rows.length-1?3:4}))
+    .filter(r=>r.name && !copiedDraft.test(r.name) && !moneyInText.test(r.name) && !editorial(r.name) && !emptyCopy.test(r.name))
+    .sort((a,b)=>a.priority-b.priority)
+  const chosen:typeof pick=[]
+  let length=0
+  for(const entry of pick) {
+    if(!full && chosen.length===4)break
+    if(entry.name.length+length>limit)continue
+    length+=entry.name.length
+    chosen.push(entry)
+  }
+  const items=chosen.sort((a,b)=>a.i-b.i).map(({name})=>lang==='en'?
+    name.replace(/^[A-Z](?=[a-z])/,x=>x.toLowerCase()):name)
+  const sample=items.length<rows.length
+  const list=!items.length ? keyItem(b,lang) : lang==='zh' && items.length>2
+    ? items.join('、') : new Intl.ListFormat(lang,{type:'conjunction'}).format(items)
+  const zh=amount?'医疗费预计为 '+amount+'，包括':'本次医疗费包括'
+  const en=amount?'Estimated medical costs are '+amount+'. This includes ':'The medical estimate includes '
+  return tx(zh+list+(sample?'等项目':'')+'。食宿和市内交通费另列。',
+    en+(sample?'services such as ':'')+list+'. Accommodation, meals and local transport are listed separately.',
+    'A estimativa médica inclui '+list+'. Hospedagem, alimentação e transporte local são indicados à parte.',
+    'Estimasi biaya medis mencakup '+list+'. Biaya penginapan, makan, dan transportasi lokal dicantumkan terpisah.',
+    'Anggaran kos perubatan merangkumi '+list+'. Kos penginapan, makanan dan pengangkutan tempatan disenaraikan berasingan.')
+}
+
+// The writer has no pricing authority. If the question asks for an amount,
+// answer from the same medical rows used in the headline. Reframe the question
+// to name this plan, so a combined estimate cannot become a consultation price.
+export function estimateCard(b:Budget,lang:PatientLanguage):Card {
+  const tx=patientCopy(lang)
+  const priced=b.medical.filter(r=>r.cny)
+  const missing=priced.length!==b.medical.length
+  const range=total(priced)
+  const money=(r:number[])=>{
+    const digits=[...new Set(r.map(n=>Math.round(n).toLocaleString('en-US')))].join('–')
+    return lang==='zh' ? digits+' 元' : 'CNY '+digits
+  }
+  const amount=range?money(range):''
+  if(missing) {
+    const question=range
+      ? tx('医疗费小计是多少，哪些费用还没包括？','What is the medical subtotal and what does it exclude?',
+        'Qual é o subtotal médico e o que fica de fora?', 'Berapa subtotal medis dan apa yang belum termasuk?', 'Berapakah subjumlah perubatan dan apa yang belum termasuk?')
+      : tx('还需要了解哪些医疗费用？','Which medical costs should I check?', 'Quais custos médicos devo confirmar?',
+        'Biaya medis apa yang perlu saya pastikan?', 'Apakah kos perubatan yang perlu saya semak?')
+    const summary=range?tx('已列医疗费小计约 '+amount+'。','The estimated medical subtotal is '+amount+'. ',
+      'O subtotal médico estimado é de '+amount+'. ','Perkiraan subtotal medis '+amount+'. ','Anggaran subjumlah perubatan ialah '+amount+'. '):''
+    const ask=tx('我们可以帮你向接诊医院了解这些项目的费用。','We can help you ask the hospital for these prices.',
+      'Podemos consultar o hospital sobre esses valores.', 'Kami dapat menanyakan biaya ini ke rumah sakit.', 'Kami boleh mendapatkan maklumat kos ini daripada hospital.')
+    if(!range) {
+      const items=excludedItems(b,lang,220)
+      return [question, (items?end(items,lang)+(lang==='zh'?'':' '):'')+ask]
+    }
+    const excluded=exclusions(b,lang,210)
+    const scope=lang==='en' ? excluded.replace(/^Excludes /,'It excludes ') : excluded
+    return [question, summary+end(scope,lang)+(lang==='zh'?'':' ')+ask]
+  }
+  const original=b.guide?.faq?.[1]?.[0]||''
+  if(amount && (lang==='zh'||lang==='en') && asksForAmount(original)) {
+    const standard=b.standard.trim().replace(/[。.]$/,'')
+    const named=b.alternativeCny && standard.length<=60 && !unsuitableAdvice(standard) && !moneyInText.test(standard) && !quotedTime.test(standard)
+    const other=b.alternative?.trim().replace(/[。.]$/,'')
+    if(named && b.alternativeCny && other && b.alternativeBasis!=='variable' && other!==standard &&
+       other.length<=60 && !unsuitableAdvice(other) && !moneyInText.test(other) && !quotedTime.test(other) &&
+       /分别|各(?:要|需|多少)|两种|两项|each|both|versus|separately/i.test(original)) {
+      const alt=money(b.alternativeCny)
+      return lang==='zh' ? ['两种方案分别要准备多少医疗费？',standard+'约 '+amount+'。'+other+'约 '+alt+'。食宿和市内交通费另列。'] :
+        ['How much should I budget for each option?',standard+' is estimated at '+amount+'. '+other+' is estimated at '+alt+'. Accommodation, meals and local transport are listed separately.']
+    }
+    const q=lang==='zh' ? (named?'按“'+standard+'”估算，':'这次就诊，')+'医疗费大约是多少？' :
+      named?'How much should I budget for “'+standard+'”?':'How much should I budget for medical care under this plan?'
+    const answer=coveredServices(b,lang,amount)
+    if(q.length<=100 && answer.length<=380)return [q,answer]
+  }
+  return [tx('这份费用估算包括什么？','What does the estimate cover?','O que a estimativa inclui?','Apa saja yang dicakup perkiraan ini?','Apakah yang diliputi oleh anggaran ini?'),coveredServices(b,lang)]
+}
+
+// Keep a useful clinical explanation when a saved question was written
+// from the interviewer's perspective. Do not turn a second travel question
+// into the question about suitability.
+export function patientQuestion(q:string,lang:PatientLanguage) {
+  if(lang==='zh' && /^你问.{3,}[？?]$/.test(q))return q.slice(2)
+  if(!asksReader(q))return q
+  if(lang==='zh') {
+    const pair=q.match(/(?:关注|关心|希望了解|想了解)([^，。？、]{2,22}?(?:与|还是|和)[^，。？、]{2,22}?)(?:在|的?适应[证症]|的?区别|的?差异)/)
+    if(pair)return '怎么判断'+pair[1].replace('还是','与')+'哪种更适合我？'
+    const condition=q.match(/^((?:如果|若|要是)[^，。？！]{3,36})[，,]/)
+    if(condition)return condition[1]+'，我该先确认哪些问题？'
+  }
+  if(lang==='en') {
+    const topic=q.match(/^(?:Do you want to|Would you like to) (?:ask|know|learn) (?:more )?about (.{3,68})\?$/i)?.[1]
+    if(topic)return 'Could '+topic+' help in my case?'
+  }
+  // An interview answer without its original subject cannot safely be
+  // attached to a new question. Rebuild both lines from the current visit.
+  return ''
+}
+
 function answers(a:ReportContent,lang:PatientLanguage):Card[] {
   const {budget:b,team:t}=a
   const tx=patientCopy(lang)
   const stage=visitStage(b)
   const review=stage==='consultation'||stage==='planning'
   const phase=phaseCopy(stage,lang)
-  const name=keyItem(b,lang)
-  const unknown=b.medical.some(row=>!row.cny)
   const extra=b.extras?.find(x=> x.item && !unsuitableAdvice(x.item) && !moneyInText.test(x.item) && x.item.length<80)?.item
-  const tech=[t.advancedQuestion,t.advancedAnswer]
-  const direct=tech.every((s,i)=>!unsuitableAdvice(s) && !moneyInText.test(s) && !quotedTime.test(s) &&
+  const tech=[patientQuestion(t.advancedQuestion||'',lang),t.advancedAnswer]
+  const direct=!asksAboutStay(tech[0]) && tech.every((s,i)=>!unsuitableAdvice(s) && !moneyInText.test(s) && !quotedTime.test(s) &&
     s.length<=(i===0?100:345) && s.length>=(lang==='zh'?9:20)) && /[?？]$/.test(tech[0]) && !/[:：]|更贵就|supplementary costs|would you|you may ask/i.test(tech[0]) &&
     !/^\s*(?:[⚠👋]|you (?:can|should) ask|您可问)/i.test(tech[1])
-  const estimate=unknown?
-    tx('医疗费小计还不含“'+name+'”。把已有资料发给我们，可以先帮你向医院了解这部分费用和可能的额外开支。',
-      'The medical subtotal excludes “'+name+'”. Share your records with us and we can ask the hospital about that cost and any extra care you may need.',
-      'O subtotal médico não inclui “'+name+'”. Peça por escrito o valor desse item e dos demais itens sem preço antes de planejar o orçamento total.',
-      'Subtotal medis belum termasuk “'+name+'”. Minta biaya tertulis untuk item ini dan item lain yang belum memiliki harga sebelum menyusun anggaran lengkap.',
-      'Subjumlah perubatan belum termasuk “'+name+'”. Minta harga bertulis untuk perkara ini dan perkara lain yang belum dinyatakan harganya sebelum membuat bajet penuh.'):
-    tx('表中按“'+b.standard+'”所列项目估算。请先核对“'+name+'”包括哪些服务，再向医院索取书面报价。生活费另算。',
-      'The estimate covers the listed items for “'+b.standard+'”. Ask what “'+name+'” includes and request a written quote. Living expenses are separate.',
-      'A estimativa cobre os itens listados para “'+b.standard+'”. Confira o que está incluído em “'+name+'” e peça um orçamento por escrito. A estadia é calculada à parte.',
-      'Perkiraan ini mencakup rincian “'+b.standard+'”. Periksa cakupan “'+name+'” dan minta penawaran tertulis. Biaya hidup dihitung terpisah.',
-      'Anggaran ini meliputi perkara yang disenaraikan bagi “'+b.standard+'”. Semak skop “'+name+'” dan minta sebut harga bertulis. Kos sara hidup dikira berasingan.')
   const changes=extra ? tx('例如“'+extra+'”只在需要时考虑。', 'For example, “'+extra+'” depends on the assessment. ', 'Por exemplo, “'+extra+'” depende da avaliação. ', 'Misalnya, “'+extra+'” bergantung pada hasil evaluasi. ', 'Contohnya, “'+extra+'” bergantung pada penilaian. ') : ''
   const question=review ?
     tx('初诊时要把所有检查都做一遍吗？','Do I need to repeat every test?','Preciso repetir todos os exames?','Apakah saya harus mengulang semua tes?','Adakah saya perlu mengulang semua ujian?') :
@@ -130,16 +244,16 @@ function answers(a:ReportContent,lang:PatientLanguage):Card[] {
         'Informe seu idioma ao agendar. Pergunte se há intérprete, quanto custa e quais documentos precisam de tradução.',
         'Sebutkan bahasa pilihan Anda saat membuat janji. Tanyakan ketersediaan dan biaya juru bahasa serta laporan yang perlu diterjemahkan.',
         'Nyatakan bahasa pilihan anda semasa membuat temu janji. Tanya tentang jurubahasa, caj dan laporan yang perlu diterjemahkan.')],
-    [tx('这份费用估算包括什么？','What does the estimate cover?','O que a estimativa inclui?','Apa saja yang dicakup perkiraan ini?','Apakah yang diliputi oleh anggaran ini?'),estimate],
+    estimateCard(b,lang),
     [tx('什么情况下还会另外收费？','What could cost extra?','O que pode ser cobrado à parte?','Kapan ada biaya tambahan?','Apakah yang mungkin dicaj berasingan?'),
       changes+tx('医生建议补查或变更方案时，先问清原因、原费用是否包含、需要另付多少，再决定是否接受。',
         'If the team suggests more tests or a change of plan, ask why, whether it is included and how much you would pay before deciding.',
         'Se a equipe propuser outros exames ou mudar o plano, pergunte o motivo, se há cobertura no orçamento e qual seria o custo adicional.',
         'Jika dokter menyarankan tes tambahan atau perubahan rencana, tanyakan alasannya, apakah sudah termasuk, dan biaya tambahannya sebelum memutuskan.',
         'Jika doktor mencadangkan ujian tambahan atau perubahan pelan, tanya sebabnya, sama ada ia disertakan dan caj tambahan sebelum membuat keputusan.')],
-    [tx('选医院时要看哪些条件？','Should I choose a hospital based on a partnership?','Uma parceria deve determinar minha escolha de hospital?','Apakah kemitraan menentukan pilihan rumah sakit?','Adakah kerjasama menentukan pilihan hospital?'),
-      tx('先看专科是否对口，再确认接诊条件、可约日期、语言服务和书面费用。即使有合作，也需要医院确认能否接诊。',
-        'Start with the right specialty. Check intake criteria, appointment dates, language support and the written estimate. Even with a partnership, the clinic must confirm acceptance.',
+    [tx('选医院时要看哪些条件？','How should I compare hospitals for this visit?','Uma parceria deve determinar minha escolha de hospital?','Apakah kemitraan menentukan pilihan rumah sakit?','Adakah kerjasama menentukan pilihan hospital?'),
+      tx('先看医院有没有处理你这类问题的专科。我们可以帮你比较接诊条件、可约日期、语言服务和自费预算，接诊安排由医院确认。',
+        'Start with a team that treats your condition. We can help you compare intake criteria, appointment dates, language support and costs. Each hospital confirms whether it can see you.',
         'Priorize a especialidade adequada. Confira critérios, datas, idioma e orçamento escrito. Mesmo com parceria, o hospital precisa confirmar o atendimento.',
         'Utamakan bidang yang sesuai. Periksa syarat penerimaan, jadwal, dukungan bahasa, dan perkiraan tertulis. Walaupun ada kerja sama, penerimaan tetap perlu dikonfirmasi oleh rumah sakit.',
         'Utamakan bidang yang sesuai. Semak syarat penerimaan, tarikh, bantuan bahasa dan anggaran bertulis. Walaupun ada kerjasama, hospital masih perlu mengesahkan penerimaan.')],
@@ -167,13 +281,17 @@ const concerns=[
   /停留|出发|多久|时间|行程|天数|周期|来华|多长|旅程|time|trip|travel|stay|duration|long|tempo|dias|viagem|lama|hari|tempoh|perjalanan|jadwal/i,
 ]
 
-function exclusions(b: Budget, lang: PatientLanguage) {
-  const tx=patientCopy(lang)
+function excludedItems(b: Budget, lang: PatientLanguage,limit:number) {
   const names=b.medical.filter(row=>!row.cny).map(row=>row.item)
   const distinct=Array.from(new Set(names))
   const items=new Intl.ListFormat(lang, {type:'conjunction'}).format(distinct)
+  if(items.length<=limit && distinct.every(n=>n && !emptyCopy.test(n) && !editorial(n) && !moneyInText.test(n)))return items
+}
+function exclusions(b:Budget,lang:PatientLanguage,limit=100) {
+  const tx=patientCopy(lang)
+  const items=excludedItems(b,lang,limit)||''
   const label=tx('不含'+items,'Excludes '+items,'Não inclui '+items,'Tidak termasuk '+items,'Tidak termasuk '+items)
-  if(label.length<=100 && distinct.every(n=>n && !emptyCopy.test(n) && !editorial(n)))return label
+  if(items && label.length<=limit)return label
   return tx('仍有医疗项目需单独计费，详见明细','Some medical costs are excluded. See the breakdown.',
     'Há despesas médicas à parte. Veja a lista de custos.',
     'Ada biaya medis di luar jumlah ini. Lihat rinciannya.',
@@ -199,14 +317,6 @@ export function completeGuide(a:ReportContent,lang:PatientLanguage) {
   const tx=patientCopy(lang)
   const old=b.guide
   const faq=answers(a,lang)
-  if(faq[1][1].length>380){
-    const item=keyItem(b,lang)
-    faq[1][1]=tx('先核对“'+item+'”的收费内容，生活费另算。请以医院书面明细为准。',
-      'Check what “'+item+'” includes and ask for a written itemised estimate. Allow separately for living costs.',
-      'Verifique o que inclui “'+item+'” e peça um orçamento detalhado. Reserve os custos da estadia à parte.',
-      'Periksa cakupan “'+item+'” dan minta rincian tertulis. Hitung biaya hidup secara terpisah.',
-      'Semak skop “'+item+'” dan minta pecahan bertulis. Asingkan kos sara hidup.')
-  }
   const family=familyCards(lang)
   const services=serviceCards(lang)
   const period=b.schedule?.reference
@@ -232,15 +342,19 @@ export function completeGuide(a:ReportContent,lang:PatientLanguage) {
   const wrongStage=(s:string)=>!!a.pricing?.consultationPair && (interventionAtVisit(s)||addedToVisit(s))
   const used=new Set<string>()
   const result:Cards={...base,faq:faq.map((p,i)=>{
-    const prev=old?.faq?.[i]
+    const original=old?.faq?.[i]
+    if(!original || i===6 || (i!==4 && asksReader(original[0])) ||
+       (i===4 && asksAboutStay(original[0])) || (i===1 && asksForAmount(original[0])))return p
+    const prev:Card=[i===4 ? patientQuestion(original[0],lang) : original[0],original[1]]
     // Cost and timing answers must use the current items and schedule.
     // A saved "not included" answer is stale once a source supplies the fee.
-    if(!prev || i===6 || prev.some(wrongStage) || used.has(prev[0]) || used.has(prev[1]) ||
+    if(prev.some(wrongStage) || used.has(prev[0]) || used.has(prev[1]) ||
        !clean(prev[0],100,5) || !clean(prev[1],380,enough) ||
        !concerns[i].test(prev[0]) || !/[？?]$/.test(prev[0]) ||
        (i===1 && (a.pricing?.visitExample || b.medical.some(row=>!row.cny) ||
+         /能信|可信度|可不可信|靠不靠谱|能不能信|how (?:reliable|accurate|trustworthy)|can I trust/i.test(prev[0]) ||
          /小计|另行询价|还没有计入|未列价|尚未计入|没有计入|暂未纳入|subtotal|subjumlah|not (?:yet )?(?:priced|counted)|belum (?:dihitung|dikira)|ainda não (?:incluíd|foi)/iu.test(prev[1]))) ||
-       (i===3 && /合作医院|合作方|合作关系|partner|parceir|mitra|kerjasama|kerja sama/i.test(prev[1]) && !/接诊|aceit|penerimaan|accept|sahkan/i.test(prev[1])))return p
+       (i===3 && /合作医院|合作方|合作机构|合作关系|平台是什么关系|partner|parceir|mitra|kerjasama|kerja sama/i.test(prev.join(' '))))return p
     used.add(prev[0]); used.add(prev[1])
     return prev
   }),family:family.map((p,i)=>{

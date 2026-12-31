@@ -1,9 +1,11 @@
+import { curlFailure } from './pricing/publicDocument.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SourceStore, refreshInterval, schedule } from './pricing/refresh.js'
+import { SourceStore, refreshInterval, schedule, scheduleRecovery } from './pricing/refresh.js'
 import { complete, plausible, selectSources, valid } from './pricing/retrieve.js'
 import {
   sources,
@@ -85,6 +87,11 @@ test('package source requires both components, exclusions and published expiry',
   assert.equal(plausible(parse(text.replace('36,000', '37,000'))), true)
   assert.equal(plausible(parse(text.replace('36,000', '14,000'))), false)
   assert.equal(annualExpiry(text.replace('2026', '2027')), '2027-12-31')
+  for (const id of ['zjuHip','zjuKnee'] as const) {
+    for (const expiry of [undefined,'','2027-13-32','2099-02-29','soon','2027-12-31 extra'])
+      assert.equal(valid(id, '2026-12-31', expiry),false)
+    assert.equal(valid(id,'2027-01-01','2027-12-31'),true)
+  }
   assert.equal(valid('zjuKnee', '2026-12-31', annualExpiry(text)), true)
   assert.equal(valid('zjuKnee', '2027-01-01', annualExpiry(text)), false)
 })
@@ -123,9 +130,10 @@ test('domestic carbon indication cap stays in CNY, drug listings and components 
   guardTotals(b, w, e, 'zh')
   assert.equal(b.alternativeCny, null)
   const report = { budget: b, world: w } as Parameters<typeof attachEvidence>[0]
-  attachEvidence(report, e, 'en')
-  assert.ok(b.reminders.some((s) => s.includes('Carbon ion CNY 49,500')))
-  assert.ok(!b.reminders.some((s) => /[\u4e00-\u9fff]/.test(s)))
+  const previous=[...b.reminders]
+  attachEvidence(report,e)
+  assert.deepEqual(b.reminders,previous)
+  assert.deepEqual(report.pricing?.records[0].items,[ion])
   const qd = evidence(
     row('qd', [
       {
@@ -154,6 +162,32 @@ test('separate competing procedures, allow combined operations and independent m
     '报告 — 最近一次 · 核对',
   )
 })
+test('background recovery is bounded, stops after withdrawal or success and cancels during a read',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const turn = async(minutes:number)=>{
+    t.mock.timers.tick(minutes*60000)
+    await new Promise<void>(done=>setImmediate(done))
+  }
+  const seen:string[][]=[]
+  const active=new Set(['one','two'])
+  const check=async (id:string)=>active.has(id)
+  const collect=async(ids:string[])=>{seen.push(ids)}
+  const cancel=scheduleRecovery(['one','one','two','withdrawn'],collect,check)
+  await turn(4)
+  assert.equal(seen.length,0)
+  await turn(1)
+  assert.deepEqual(seen,[['one','two']])
+  active.delete('one')
+  for(const minutes of [30,75,120,300]) await turn(minutes)
+  assert.deepEqual(seen,[['one','two'],['two'],['two'],['two']])
+  cancel()
+  const stop=scheduleRecovery(['two'],collect,check)
+  t.mock.timers.tick(300000)
+  stop()
+  await turn(300)
+  assert.equal(seen.length,4)
+})
+
 test('five-hour clock runs at boot, skips overlap and stops cleanly', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   let calls = 0
@@ -181,30 +215,31 @@ test('five-hour clock runs at boot, skips overlap and stops cleanly', async (t) 
   t.mock.timers.tick(refreshInterval)
   assert.equal(calls, 2)
 })
+const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex')
 test('a dated fee needs two matching reads and cannot be rolled back by an older publication',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'huanyu-dated-'))
   t.after(()=>rm(dir,{recursive:true,force:true}))
   type Price={checkedAt:string;digest:string;month:string}
   const create=()=>new SourceStore<Price>(()=>dir,Date.now,x=>x.month)
   let current=create()
-  const refresh=(...list:string[])=>current.get('fee',async()=>{
+  const refresh=(...list:string[])=>current.refresh('fee',async()=>{
     const value=list.shift()
-    return value ? {checkedAt:new Date().toISOString(),digest:value,month:value.slice(0,7)} : null
-  },true,r=>r.digest)
+    return value ? {checkedAt:new Date().toISOString(),digest:fingerprint(value),month:value.slice(0,7)} : null
+  },r=>r.digest)
   const first='2026-08-a',next='2026-09-b',revision='2026-09-c'
   assert.equal(await refresh(first),null)
-  assert.equal((await refresh(first,first))?.digest,first)
+  assert.equal((await refresh(first,first))?.digest,fingerprint(first))
   assert.equal(await refresh(next,first),null)
-  assert.equal(current.current('fee'),null)
-  assert.equal((await refresh(next,next))?.digest,next)
+  assert.equal(await current.get('fee'),null)
+  assert.equal((await refresh(next,next))?.digest,fingerprint(next))
   assert.equal(await refresh(revision,next),null)
-  assert.equal((await refresh(revision,revision))?.digest,revision)
+  assert.equal((await refresh(revision,revision))?.digest,fingerprint(revision))
   current=create()
   assert.equal(await refresh(first,first),null)
-  assert.equal(current.current('fee'),null)
+  assert.equal(await current.get('fee'),null)
   assert.equal(JSON.parse(await readFile(join(dir,'fee.json'),'utf8')).reason,'older_publication')
   assert.equal(await refresh(revision),null)
-  assert.equal((await refresh(revision,revision))?.digest,revision)
+  assert.equal((await refresh(revision,revision))?.digest,fingerprint(revision))
 })
 test('single flight, expiry, failed verification, recovery, change confirmation and audit retention', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'huanyu-pricing-'))
@@ -216,33 +251,29 @@ test('single flight, expiry, failed verification, recovery, change confirmation 
     () => dir,
     () => clock,
   )
-  const get = (force: boolean, ...values: string[]) =>
-    store.get(
-      'source',
-      async () => {
-        calls++
-        const digest = values.shift()
-        return digest ? { checkedAt: new Date(clock).toISOString(), digest } : null
-      },
-      force,
-      (r) => r.digest,
-    )
+  const refresh = (...values: string[]) =>
+    store.refresh('source', async () => {
+      calls++
+      const value = values.shift()
+      return value ? { checkedAt: new Date(clock).toISOString(), digest: fingerprint(value) } : null
+    }, (r) => r.digest)
   const state = async () => JSON.parse(await readFile(join(dir, 'source.json'), 'utf8'))
-  await Promise.all([get(false, '100'), get(true, '100')])
-  await get(false)
+  await Promise.all([refresh('100'), refresh('100')])
+  assert.equal((await store.get('source'))?.digest, fingerprint('100'))
   assert.equal(calls, 1)
-  assert.equal(await get(true, '110', '115'), null)
-  assert.equal((await state()).lastGood.digest, '100')
+  assert.equal(await refresh('110', '115'), null)
+  assert.equal((await state()).lastGood.digest, fingerprint('100'))
   assert.equal((await state()).reason, 'inconsistent_change')
-  assert.equal(await get(false, '100'), null)
-  clock += 60001
-  assert.equal((await get(false, '100'))?.digest, '100')
+  assert.equal(await store.get('source'), null)
+  assert.equal((await refresh('100'))?.digest, fingerprint('100'))
   assert.equal((await state()).status, 'recovered')
-  await get(true, '110', '110')
-  assert.equal((await state()).previous.digest, '100')
-  assert.equal((await state()).lastGood.digest, '110')
+  await refresh('110', '110')
+  assert.equal((await state()).previous.digest, fingerprint('100'))
+  assert.equal((await state()).lastGood.digest, fingerprint('110'))
   clock += 21600001
-  assert.equal(await get(false), null)
+  assert.equal(await store.get('source'), null)
+  assert.equal((await state()).status, 'changed')
+  assert.equal(await refresh(), null)
   assert.equal((await state()).status, 'failed')
 })
 
@@ -254,28 +285,115 @@ test('assessment mentioned inside a treatment package is distinct from evaluatio
   assert.ok(conflict('仅含下颌评估与检查，不含手术'))
 })
 
-test('delayed refresh cannot stall a report, successful background result remains usable', async (t) => {
+import { movedSource, PublicSourceError } from './pricing/publicDocument.js'
+
+test('reports never wait for a collector, including during a cold restart and a price change', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'huanyu-source-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const store = new SourceStore<{ digest: string; checkedAt: string }>(() => dir)
-  const sample = { checkedAt: new Date().toISOString(), digest: 'sample' }
-  let finish!: (value: typeof sample) => void
-  const hold = new Promise<typeof sample>((resolve) => {
-    finish = resolve
-  })
-  const refresh = store.get('temporary', () => hold, true)
-  const report = store.get('temporary', async () => null)
-  t.mock.timers.tick(9001)
-  assert.equal(await report, null)
-  assert.equal(store.current('temporary'),null)
-  finish(sample)
+  const sample = { checkedAt: new Date().toISOString(), digest: fingerprint('sample') }
+  const create = () => new SourceStore<typeof sample>(() => dir)
+  const store = create()
+  const waiting = () => {
+    let resolve!: (value: typeof sample) => void
+    const promise = new Promise<typeof sample>(finish => { resolve = finish })
+    return { promise, resolve }
+  }
+  const first = waiting()
+  const refresh = store.refresh('temporary', () => first.promise)
+  assert.equal(await store.get('temporary'), null)
+  assert.equal(await create().get('temporary'), null)
+  first.resolve(sample)
   assert.deepEqual(await refresh, sample)
-  assert.deepEqual(store.current('temporary'),sample)
-  assert.deepEqual(await store.get('temporary', async () => null), sample)
+  assert.deepEqual(await create().get('temporary'), sample)
+  const next = waiting()
+  const revision = store.refresh('temporary', () => next.promise, r => r.digest)
+  assert.deepEqual(await store.get('temporary'), sample)
+  const update = { ...sample, digest: fingerprint('latest') }
+  next.resolve(update)
+  await revision
+  assert.deepEqual(await create().get('temporary'), update)
 })
 
-import { movedSource } from './pricing/publicDocument.js'
+test('a transport interruption cannot extend validity, reactivate removed prices or publish an unconfirmed change', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'huanyu-recovery-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  let now = 1
+  const sample = { checkedAt: new Date(now).toISOString(), digest: fingerprint('same') }
+  const create = () => new SourceStore<typeof sample>(() => dir, () => now)
+  const store = create()
+  const withdraw = async () => { throw new PublicSourceError('http_410') }
+  const timeout = async () => { throw new PublicSourceError('http_408') }
+  const publish = () => store.refresh('item', async () => sample)
+  await publish()
+  now += refreshInterval
+  assert.equal(await store.refresh('item', timeout), null)
+  assert.deepEqual(await create().get('item'), sample)
+  now += 3600000
+  assert.equal(await create().get('item'), null)
+  sample.checkedAt = new Date(now).toISOString()
+  await publish()
+  await store.refresh('item', withdraw)
+  await store.refresh('item', timeout)
+  assert.equal(await create().get('item'), null)
+  await publish()
+  let attempt = 0
+  await store.refresh('item', async () => ++attempt === 1 ?
+    { ...sample, digest: fingerprint('revision') } : timeout(), r => r.digest)
+  assert.equal(await create().get('item'), null)
+  await publish()
+  await store.refresh('item', async () => null)
+  assert.equal(await create().get('item'), null)
+})
+
+test('only recognised curl network failures are temporary, never certificate or parser errors', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'huanyu-transfer-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const execError = (code: number) => Object.assign(new Error('curl'), {code})
+  for (const [code, reason] of [[6,'ENOTFOUND'],[7,'ECONNREFUSED'],[18,'truncated'],[28,'timeout'],[56,'ECONNRESET']] as const)
+    assert.equal((curlFailure(execError(code)) as PublicSourceError).reason,reason)
+  for (const code of [22,35,60,63]) {
+    const err = execError(code)
+    assert.equal(curlFailure(err), err)
+  }
+  const item = {checkedAt:new Date().toISOString(),digest:fingerprint('tariff')}
+  const local = new SourceStore<typeof item>(()=>dir)
+  const interrupted = async () => { throw curlFailure(execError(7)) }
+  await local.refresh('check',async()=>item)
+  await local.refresh('check',interrupted)
+  assert.deepEqual(await local.get('check'),item)
+  await local.refresh('check',async()=>null)
+  await local.refresh('check',interrupted)
+  assert.equal(await local.get('check'),null)
+})
+
+test('no other ID, audit-only, out-of-scope, future, corrupt or altered record can enter a report', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'huanyu-private-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const now = Date.now()
+  const row = { checkedAt: new Date(now).toISOString(), digest: fingerprint('source'), amount: 600 }
+  const store = new SourceStore<typeof row>(() => dir, () => now)
+  await store.refresh('item', async () => row)
+  const file = join(dir, 'item.json')
+  const audit = JSON.parse(await readFile(file, 'utf8'))
+  assert.deepEqual(await store.get('item'), row)
+  const changed = new SourceStore<typeof row>(() => dir, () => now, undefined, (_, r) => r.amount === 500)
+  assert.equal(await changed.get('item'), null)
+  await writeFile(join(dir, 'other.json'), JSON.stringify(audit))
+  assert.equal(await store.get('other'), null)
+  assert.equal(await store.get('../item'), null)
+  for (const value of [
+    JSON.stringify({ ...audit, publication: undefined }),
+    JSON.stringify({ ...audit, lastGood: { ...row, amount: 1 } }),
+    JSON.stringify({ ...audit, status: 'failed', reason: 'inconsistent_change' }),
+    '{',
+  ]) {
+    await writeFile(file, value)
+    assert.equal(await store.get('item'), null)
+  }
+  assert.equal(await store.refresh('bad', async () => ({ ...row, digest: 'invalid' })), null)
+  assert.equal(await store.refresh('future', async () => ({ ...row, checkedAt: new Date(now+1).toISOString() })), null)
+})
+
 import { matchesReference } from './pricing/references.js'
 import { sourceIds, retiredPrices } from './pricing/catalog.js'
 
@@ -541,4 +659,31 @@ test('international drug notice preserves product, infusion cutoff and scope', a
   for (const key of ['300,000', '2027', 'relma-cel', 'international patients','adult patients','r/r LBCL','r/r FL','r/r MCL']) {
     assert.equal(await read((article+indications).replace(key, 'changed')), null)
   }
+})
+
+test('archived visits use only matching local facts, including missing assessments',async t=>{
+  const { archivedVisitReferences } = await import('./pricing/references.js')
+  const previous=process.env.REPORT_PRICE_LOOKUP
+  process.env.REPORT_PRICE_LOOKUP='true'
+  t.after(()=>{
+    if(previous===undefined)delete process.env.REPORT_PRICE_LOOKUP
+    else process.env.REPORT_PRICE_LOOKUP=previous
+  })
+  const reads = new Set<string>()
+  t.mock.method(SourceStore.prototype, 'get', async (id: string, ...rest: unknown[]) => {
+    assert(!reads.has(id))
+    assert.deepEqual(rest, [])
+    reads.add(id)
+    return null
+  })
+  t.mock.method(SourceStore.prototype, 'refresh', () => assert.fail('patient request started collection'))
+  await archivedVisitReferences({intent:'cervical cancer',standard:'Pelvic IMRT',migrate:false},true,false,[],'imsBreast')
+  assert(reads.has('btImrt'))
+  assert(reads.has('consultationArrival'))
+  assert(reads.has('consultationStay'))
+  assert(reads.has('imsBreast'))
+  reads.clear()
+  await archivedVisitReferences({intent:'cervical cancer',standard:'Initial consultation only',migrate:false})
+  assert(!reads.has('btImrt'))
+  assert(reads.has('consultationArrival'))
 })

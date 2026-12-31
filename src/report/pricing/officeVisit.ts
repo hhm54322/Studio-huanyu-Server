@@ -1,3 +1,4 @@
+import { outsideGeneralClinic } from './selfPay.js'
 import type { Evidence } from './catalog.js'
 import type { Episode, EpisodeEvidence, Language } from './episode.js'
 import { projects } from './projects.js'
@@ -33,7 +34,8 @@ export function verifyBeijingEye(doc:string,digest:string) {
 }
 const visitTitle=/^(?:(?:(?:北京)?三级医院)?(?:普通)?门诊(?:医事服务费|诊查费)|general outpatient (?:visit|consultation)|consulta (?:geral|ambulatorial)|konsultasi (?:rawat jalan umum|pesakit luar biasa))$/i
 const routine=/北京(?:市)?(?:公立)?三级(?:医院)?普通门诊|三级医院普通门诊|Beijing|Pequim/i
-const separateCare=/私立|国际(?:部|医疗|门诊)|特需|急诊|主任医师|副主任|专家号|住院套餐|互联网诊查|已(?:有|获)(?:报价|账单)|已收费|发票|VIP|international (?:department|wing|clinic|outpatient)|specialist rate|private|consultório particular|internacional|internasional|antarabangsa|kecemasan|darurat|invoice|billing statement|second opinion/i
+const separateCare = (s: string) => outsideGeneralClinic(s) ||
+  /急诊|主任医师|副主任|专家号|住院套餐|互联网诊查|已(?:有|获)(?:报价|账单)|已收费|发票|specialist rate|consultório particular|kecemasan|darurat|invoice|billing statement|second opinion/i.test(s)
 const includePrimary=/^(?:初诊评估与病历记录|问诊与(?:一般)?查体|初诊建档|普通挂号费?|建档费|registration(?: fee)?|initial history and exam|registro inicial|cadastro inicial|pendaftaran(?: awal)?|fi pendaftaran)$/i
 const noExtra=/检测|检查报告翻译|影像会诊|病理|复诊|挂号代理|纸质|检验|材料|检查费|急诊|二次|翻译|复核费|image review|interpreter|follow.up|test fee|translation|revisita|tradução|penerjemah|jurubahasa|terjemahan/i
 const register=/^挂号[与及]病历工本$/
@@ -208,7 +210,7 @@ export function priceOfficeVisit(b:Episode,lang:Language,e:EpisodeEvidence|undef
   const tariff=visitAmount(e)
   const channel=[need,b.standard,b.standardNote,appointment?.note].join(' ')
   if(!appointment || !tariff || !need || (appointment.billing && appointment.billing!=='separate') ||
-      separateCare.test(channel) || separateProvider(need) || separateProvider(b.standard+' '+b.standardNote) ||
+      separateCare(channel) || b.medical.some(row => outsideGeneralClinic(row.item, row.note)) || separateProvider(need) || separateProvider(b.standard+' '+b.standardNote) ||
       /(?:副主任|主任医师|一对一|高端|绿色通道|电话问诊|在线咨询|second visit|follow-up (?:visit|consultation)|two visits|多次门诊|[两二2]次门诊)/i.test(channel))return reject()
   const amount=tariff.items[0].amount
   let rows=b.medical.filter(x=>x!==appointment && !(includePrimary.test(x.item.trim())&&!noExtra.test(x.note)))
@@ -231,7 +233,7 @@ export function priceOfficeVisit(b:Episode,lang:Language,e:EpisodeEvidence|undef
   b.medical=[appointment,...rows]
   if (!eye && rows.length && b.alternativeCny && rows.every(r=>!!r.cny) &&
       /仅科室方向不同|区别只在(?:挂号|首诊)科室方向|only the department (?:differs|changes)|apenas o serviço muda|hanya (?:departemen|jabatan) yang berbe[dz]a/i.test([b.planComparison,b.alternativeNote].join(' ')) &&
-      !separateCare.test(b.alternative+b.alternativeNote) && !separateProvider(b.alternative) &&
+      !separateCare(b.alternative+b.alternativeNote) && !separateProvider(b.alternative) &&
       !/另加|加做|额外|复诊费|另含|additional|plus|acrescenta|tambahan/i.test(b.alternative+b.alternativeNote)) {
     const sum=(i:0|1)=>b.medical.reduce((n,r)=>n+r.cny![i],0)
     b.alternativeCny=[sum(0),sum(1)]
@@ -245,7 +247,7 @@ export function priceOfficeVisit(b:Episode,lang:Language,e:EpisodeEvidence|undef
     for(const list of [b.reminders,b.patientReminders])if(list?.length)list[0]=b.standardNote
     if(eye)compareVisit(b,words,b.medical.reduce((n,r)=>n+r.cny![0],0))
     else if (b.alternativeNote===words.only || (/仅含一次.{0,14}门诊问诊查体，不含影像、化验/.test(b.alternativeNote) &&
-      !separateCare.test(b.alternative) && !separateProvider(b.alternative))) {
+      !separateCare(b.alternative) && !separateProvider(b.alternative))) {
       b.alternativeCny=[amount,amount]
       b.alternativeNote=words.only
     }

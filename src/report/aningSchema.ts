@@ -75,6 +75,7 @@ const hospital = z.object({
   name: text,
   city: text,
   level: text,
+  levelLabel: text.optional(),
   volume: optionalText,
   wait: optionalText,
   fee: optionalText,

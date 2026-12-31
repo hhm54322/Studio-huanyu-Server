@@ -119,3 +119,32 @@ test('a named contingency is not a charge for routine care',()=>{
     assert.deepEqual(q.extras?.find(r=>r.item===reserve)?.cny,null)
   }
 })
+
+import { sectionConflict } from './serviceScope.js'
+import { matchedSelfPay } from './routeReview.js'
+import { insuredAmount } from './pricing/selfPay.js'
+
+test('insurance-only amounts cannot enter new drafts, retained totals or foreign comparisons', () => {
+  for (const [lang, note] of [
+    ['zh','按医保报销后个人自付金额计算'], ['zh','该项医保支付标准'],
+    ['en','Your copayment for a specialist visit'], ['en','Surgery after insurance'],
+    ['en','Cost net of reimbursement'],
+  ]) {
+    const b = draft()
+    b.medical[0].note = note
+    b.alternativeNote = note
+    assert.match(sectionConflict('budget',b,''), /全额自费/)
+    assert(!matchedSelfPay({country:'United Kingdom', currency:'GBP', method:'Outpatient visit', tech:note} as Parameters<typeof matchedSelfPay>[0]))
+    reconcileScenarios(b,lang)
+    assert.equal(total(b.medical),null,note)
+    assert.equal(b.alternativeCny,null,note)
+    b.medical=[line('self-pay')]
+    b.standardNote=note
+    assert.match(sectionConflict('budget',b,''), /全额自费/)
+    reconcileScenarios(b,lang)
+    assert.equal(total(b.medical),null,note)
+  }
+  for(const text of ['全额自费，不含医保报销','普通门诊全额自费','医保局公布的医疗服务项目价格',
+    'The self-pay fee before insurance reimbursement','No insurance reimbursement included',
+    'An international patient paying in full']) assert(!insuredAmount(text),text)
+})

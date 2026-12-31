@@ -24,7 +24,7 @@ const topics = [
   [
     'cost',
     /费[用钱]|预算|报价|花费|价[钱格]|多少钱|费用|cost|price|budget|biaya|harga|quanto custa|orçamento/i,
-    '点出一笔主要花费或可能的加项及原因，不重复数字',
+    '说明本次预算包含的服务和影响花费的条件，金额由明细提供',
   ],
   [
     'access',
@@ -111,6 +111,28 @@ const subjects = [
   '回国后复查',
   '出发行程',
 ]
+// Shared by the writer, retries and the final review. The patient-facing
+// figures come from the reconciled bill and itinerary, after editorial review.
+export function faqTask(locale:string) {
+  return locale==='zh'
+    ? '用患者口吻提问，每个问题只问一件事，直接回答，不向患者反问偏好。依次说明语言协助、预算包括的具体服务、哪些变化可能另收费、如何按病情选院、方案的适用条件、回国复查、哪些环节影响返程。已含服务不能再列为加项。不预设合作、行程或接诊。保留有依据的医学名称和编号。金额、日期和时长由费用明细和行程提供，文案不要自行填写。'
+    : 'Ask one question at a time in the patient’s voice and answer it directly. Do not ask the reader to choose a topic. Cover language support, specific services in the estimate, potential extra charges, choosing a centre, suitability of an option, follow-up back home and what affects the return date. Do not count covered care as extra or assume a partnership, acceptance or travel plans. Keep supported clinical identifiers. Leave amounts, dates and durations to the bill and itinerary.'
+}
+
+export function asksForAmount(question:string) {
+  return /多少(?:钱|费用|预算|元|人民币|医疗费|花费)|(?:钱|费[用]?|价格|预算|花费|开销|总价|花|准备).{0,10}多少(?!天|次|周|晚|项|家|人|种)|估个大概(?:费用|价格)|\bhow much\b|\bwhat (?:would|will|does|do|could|should)\b[^?]{0,90}(?<!-)\b(?:cost|pay|budget|spend)\b(?!\s+(?:include|cover|mean|represent|estimate|summary))|\bwhat(?: is| are|’s|'s) (?:the |my |an? )?(?:estimated |expected |total |medical |likely |approximate |self-pay )*(?:price|costs?|budget|fees?)\b(?! (?:of|for) (?:extras|additional))\b/i.test(question)
+}
+
+// A preference survey is not an answer. Questions about time belong with
+// the actual itinerary. A clinical question such as "How long does this
+// implant last?" is not about the length of a visit.
+export function asksReader(question:string) {
+  return /(?:您|你)(?:目前|现在)?(?:更|最)?(?:希望了解|想(?:了解|知道|确认|问)|关心|关注|在意|偏好|倾向于)|\b(?:(?:do|would|are) you (?:prefer|want|like|interested|more concerned)|which .{0,40} (?:would|do) you (?:choose|prefer))\b/i.test(question)
+}
+export function asksAboutStay(question:string) {
+  return /(?:停留|逗留|在(?:华|国内|中国)(?:要|需要)?(?:待|住|留)?|住院|行程|预留).{0,7}(?:几天|多长|多久|多少天|几周)|how (?:many days|long).{0,30}(?:in china|stay|visit|hospital|travel)/i.test(question)
+}
+
 export function faqIssue(index: number, question: string, answer: string) {
   if (!question || !answer || !topicsForFaq[index]) return
   const prompt =
@@ -118,12 +140,13 @@ export function faqIssue(index: number, question: string, answer: string) {
     subjects[index] +
     '。先正面回答问题，再交代患者要确认的具体事项，不给未经确认的数值。'
   if (
+    asksReader(question) || (index===4 && asksAboutStay(question)) ||
     !topicsForFaq[index].test(question + answer) ||
     /^[^。]{0,22}[?？]$/.test(answer) ||
     /^(?:待核实|待确认|视情况而定|请咨询医院|问医生|需进一步评估|需要确认)[。！]?$/.test(answer)
   )
     return prompt
-  if (index === 1 && !topicsForFaq[1].test(answer)) return prompt
+  if (index === 1 && !topicsForFaq[1].test(answer) && !/含|包括|涵盖|计入|另计/.test(answer)) return prompt
   if (index === 0 && !topicsForFaq[0].test(answer)) return prompt
   if (index === 2 && !topicsForFaq[2].test(answer) && topicsForFaq[2].test(question)) return prompt
 }
@@ -143,7 +166,7 @@ export const faqIntents = [
   'language support and interpreting during consultations',
   'what the cost estimate covers and its limits',
   'which changes could bring extra charges',
-  'how hospitals are selected and how partnerships affect recommendations',
+  'how to select a hospital for this patient’s needs',
   'how to judge suitability of a treatment or technology',
   'arranging follow-up once back home',
   'which appointments determine the time in China',
@@ -157,22 +180,26 @@ const englishTopics = [
   /follow[- ]?up|aftercare|home|local|discharg|return|remote|monitor|continu|check[- ]?up/i,
   /trip|stay|visit|travel|appoint|depart|itinerar|flight|abroad|china|return|journey|schedul/i,
 ]
+export function unsupportedFaqNumber(text:string, scope:string) {
+  // An exact clinical identifier is not a quantity. A bare number after
+  // "cost" or a currency code cannot become an identifier through context.
+  const identifier=/\b[a-z]{1,20}(?:-[a-z]{1,20})*[-]?\d{1,3}[a-z]?(?:-[a-z]?\d{1,3}[a-z]?)?\b/gi
+  const names=new Set((scope.match(identifier)??[]).map(s=>s.toUpperCase()).filter(s=>
+    !/^(?:CNY|USD|RMB|EUR|SGD|JPY|GBP|DAY|DAYS|COST|FEE|PRICE|WEEK|MONTH)/.test(s)))
+  return /\d/.test(text.replace(identifier, s=>names.has(s.toUpperCase()) ? '' : s))
+}
 export function englishFaqIssue(index: number, question: string, answer: string, scope = '') {
-  // A confirmed identifier such as CD19 or C5-C6 is not a quantity.
-  const tokens = (text:string) => text.match(/\b[A-Z]{1,6}[-]?\d{1,3}[A-Z]?\b/g) ?? []
-  const names = new Set(tokens(scope).filter(token => !/^(?:CNY|USD|RMB|EUR|GBP|DAY|DAYS)/.test(token)))
-  const numeric = (text:string) => /\d/.test(text.replace(/\b[A-Z]{1,6}[-]?\d{1,3}[A-Z]?\b/g, s=>names.has(s) ? '' : s))
-
   const subject = faqIntents[index]
   if (!subject || !question || !answer) return
   if (
+    asksReader(question) || (index===4 && asksAboutStay(question)) ||
     !englishTopics[index].test(question + ' ' + answer) ||
     (index === 0 && !englishTopics[index].test(answer)) ||
-    numeric(answer) || /[?]$/.test(answer) || numeric(question)
+    unsupportedFaqNumber(answer,scope) || /[?]$/.test(answer) || unsupportedFaqNumber(question,scope)
   )
     return (
       'Rewrite the question and its answer about ' +
       subject +
-      '. Give a short direct answer. Remove numbers, dates and time ranges. Do not assume services are included.'
+      '. Use the patient’s perspective and give a short direct answer. Keep supported clinical identifiers. Leave amounts, dates and durations to the bill and itinerary. Do not assume services are included.'
     )
 }

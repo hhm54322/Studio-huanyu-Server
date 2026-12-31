@@ -1,3 +1,4 @@
+import { insuredAmount } from './pricing/selfPay.js'
 import { conditionalCharge } from './pricing/visitItems.js'
 import type { z } from 'zod'
 import type { estimate } from './aningBudget.js'
@@ -49,7 +50,60 @@ export function visitCharge(item: string) {
   return /会诊|门诊|初诊|问诊|诊查|挂号|查体|病历|复核|阅片|读片|解读|意见|咨询|\b(?:consult(?:ation)?|visit|appointment|review|exam(?:ination)?|second[- ]opinion|report discussion|registration|MDT)\b/i.test(item)
 }
 
+// A procedure can be the subject of a consultation. Determine the service
+// from the actual lines, including unpriced treatment lines, before using
+// a title for cross-country prices. An explicit exclusion of one procedure
+// (e.g. surgery) does not exclude a different one (e.g. irradiation).
+type PricedStage = {
+  standard: string
+  standardNote?: string
+  medical: {item:string; cny?:unknown}[]
+}
+const assessmentItem = /(?:专科|医生|初诊|就诊|门诊|诊查|评估|复核|会诊|阅片|检查|咨询|影像|化验|核磁|报告|超声|采血|抽血|切片|病理|根尖片|分期|筛查|检测|心电图|血常规|设计|第二(?:诊疗)?意见)|\b(?:visit|assessment|review|opinion|consultation|evaluation|imaging|blood|ultrasound|workup|scans?|tests?|diagnostics?|pathology|ECG|staging|radiographs?|X-ray|laboratory|labs?|planning)\b|(?:CBCT|\bCTA?\b|MR[AI]|PET|DICOM)/i
+const assessmentLabel = /(?:评估|检查|复核|初诊|门诊|会诊|咨询|复阅|阅片|筛查|体检|第二(?:诊疗)?意见)|\b(?:workup|assessment|evaluation|opinion|review|consultation|visit|diagnostics?|planning|screening)\b/i
+const procedureLabel = /切除|置换|减压|融合|内固定|手术|植入|种植|修复|疗程|介入|放疗|化疗|回输|移植|消融|治疗|激光矫正|搭桥|正畸|矫治|根治术|\b(?:surgery|operation|procedures?|treatment|therapy|radiotherapy|chemotherapy|irradiation|removal|replacement|reconstruction|ablation|resection|implants?|implantation|infusion|transplant(?:ation)?|restoration|bypass|fusion|fixation|grafting|decompression|excision|arthroplasty|[a-z]+ectomy|CAR[- ]?T|IMRT|SBRT|CABG|PCI|all[- ]on[- ]\d+)\b/i
+const excludesCare = /不含(?:[^，；。]{0,20}(?:、|或|及|和))?(?:手术|植体|种植体|治疗|治疗费|疗程|回输|放疗|药物)|(?:仅|只)(?:含|限|做|计)(?:初诊|门诊|评估|检查|复核)|\b(?:excludes?|excluding|without|no|does not include) (?:any |the |definitive |actual )?(?:surgery|treatment|therapy|intervention|implant placement|procedure|infusion)\b|\b(?:consultation|review|assessment|opinion|evaluation)[ -]only\b/i
+function diagnosticItem(item:string) {
+  if(!assessmentItem.test(item) || includesTreatment(item))return false
+  // Pre-treatment blood tests and pretreatment imaging are diagnostics.
+  const service=item.replace(/\bpre[- ]?(?:surgery|treatment|operative|op)\b/ig,'')
+  return !coreTreatment(service) &&
+    (!procedureLabel.test(service) || assessmentLabel.test(service) || /术前|术后|适应证|eligibility|candidacy/i.test(item))
+}
+export function assessmentLinesOnly(b: PricedStage) {
+  if(!b.medical?.length || !b.medical.every(r=>diagnosticItem(r.item)))return false
+  const note=b.standardNote||''
+  return !includesTreatment(note) && (excludesCare.test(note) || assessmentLabel.test(b.standard) ||
+    /第二(?:诊疗)?意见|second[- ]opinion|专科评估|专科复核|影像复核|assessment|consultation|diagnostic (?:workup|tests)/i.test(note) ||
+    b.medical.some(r=>/第二(?:诊疗)?意见|second[- ]opinion/i.test(r.item)))
+}
+
+export function procedureExcludingCare(title:string,note?:string) {
+  return procedureLabel.test(title) && !assessmentLabel.test(title) &&
+    /(?:不含|不包括|不涉及)(?:任何)?治疗(?!期间|后的|相关)|\b(?:excludes?|without|no|excluding|does not include) (?:any |definitive |the )?treatment\b/i.test(note||'') &&
+    !includesTreatment(note||'')
+}
+
+// A heading ending in "evaluation" cannot stand for an intervention if
+// both the charged lines and the description explicitly cover delivery.
+export function treatmentLabel(b: PricedStage) {
+  const title=(b.standard||'').trim()
+  const name=title.replace(/(?:的?评估(?:场景|情景|方案|预算|估算)?|\s+(?:assessment|evaluation)(?: (?:scenario|estimate|only))?)$/i,'').trim()
+  if(!name || name===title || !procedureLabel.test(name) ||
+    (assessmentLabel.test(name) && !procedureLabel.test(name.split(/[、+，与及]/).at(-1)!)) ||
+    /(?:术前|适应证|资格|能否|是否|(?:can|before|eligibility|suitability|candidacy)(?: for)?)$/i.test(name) ||
+    !b.medical?.some(r=>r.cny && !/(?:术前|术后|适应证|检查|评估|咨询|复核|计划|定位|pre[- ]?(?:op|treatment)|consult|review|assessment|planning|follow[- ]?up)/i.test(r.item) &&
+      (coreTreatment(r.item) || /基台与固定修复|固定修复体/.test(r.item))))return
+  return name
+}
+
+export function stageMismatch(b: PricedStage) {
+  if(assessmentLinesOnly(b) && procedureLabel.test(b.standard) && !assessmentLabel.test(b.standard))return 'assessment'
+  if(treatmentLabel(b))return 'treatment'
+}
+
 export function inconsistentScope(x: Pick<Estimate, 'standard' | 'standardNote'> & {medical: {item: string; cny?: unknown}[]}) {
+  if (stageMismatch(x)) return true
   if (consultationOnly(x.standard) && x.medical.some(row => !visitCharge(row.item))) return true
   if (excludesIntervention(x.standardNote) && x.medical.some(row => row.cny && interventionCharge(row.item))) return true
   // An assessment cannot bill an operation its own scope explicitly rules out.
@@ -118,7 +172,7 @@ const purposeOnly = /(?:consultation|opinion|review|assessment|evaluation) (?:ab
 function pricesTreatment(clause: string) {
   return treatment.test(clause.replace(purposeOnly, '').replace(/(?:opinion|assessment|consultation|avaliação|consulta|penilaian|konsultasi|evaluasi) (?:on|for|about|para|sobre|untuk|tentang) CAR[ ‐‑-]?T\b/gi, ''))
 }
-function positiveRequests(text: string) {
+export function positiveRequests(text: string) {
   return text.split(/[.。！？!?;；\n]|[,，]\s*(?=not |no |without |não |bukan |tidak |不|但|but |if )/i)
     .filter(s => !excludedPrice.test(s) && !historical.test(s) &&
       !/排除|不(?:含|做|考虑|包括|要.{0,5}(?:算|计|含))|(?:without|exclude|excluding|sem|não incluir|tanpa|jangan|tidak termasuk)\b/i.test(s))
@@ -140,9 +194,9 @@ export function assessmentRequested(text: string) {
     !positiveRequests(text).some(s => pricesTreatment(s) && price.test(s)))
 }
 export const dualInstruction =
-  '这是两个独立的费用情景，不是选择两种治疗。先解释仅评估可如何就医，治疗须医生评估适合才考虑。' +
+  '分别说明治疗费用和一次门诊费用，治疗仅在医生评估适合后才考虑。' +
   'standard必须是按用户所询技术假设实施一次治疗的完整情景，standardNote只说明这一情景的范围。medical仅列此情景各项必要费用，合并术式只算一次，材料若单列则操作费明确不含材料。' +
-  'alternative固定为仅门诊评估与已有资料复核，alternativeNote明确不含治疗，alternativeCny为该次评估独立估算。两个情景单独估算，面向患者只写各自适用的就医阶段与费用范围。各国同列同范围。无依据填null，不能臆造报价或适应证。'
+  'alternative固定为仅门诊评估与已有资料复核，alternativeNote明确不含治疗，alternativeBasis为independent，alternativeCny为该次评估独立估算。两个情景单独估算，面向患者只写各自适用的就医阶段与费用范围。各国同列同范围。无依据填null，不能臆造报价或适应证。'
 
 // A request for a treatment budget is distinct from an assessment-only visit.
 export function treatmentBudgetRequested(text: string) {
@@ -162,12 +216,11 @@ function assessmentRowsOnly(rows: Estimate['medical']) {
 export function scopeInstruction(complaint: string) {
   if (separateVisitAndTreatment(complaint)) return dualInstruction
   if (assessmentRequested(complaint)) return '患者明确仅询问评估费用。standard只写专科门诊与既有资料复核，alternative写按需进一步评估。治疗及手术仅是病史或评估目的，不计入任一报价。新检查、可能复做、可能免收和另行计划评估放入extras，按项说明条件，无价格依据填null。不要用治疗限价说明评估费。'
-  const limits =
-    '所有模块必须保持同一服务范围。若用户比较多种手术，基准方案标题必须明确采用的术式，不能写成第二诊疗意见评估，备选方案写另一种术式。用户明确询问整体或全程费用时，应列出包含治疗的假设情景，未确诊或条件待核实时明确前提，不建议治疗。若仅预算评估，不可在基准费用计入手术或完整治疗。若预算治疗，明确检查、治疗和复查包含范围，时间和费用口径一致。基准只选一种方案，互斥术式分列standard和alternative，严禁相加。联合手术按一次合并术式列项，材料等独立收费另列。'
-  if (treatmentBudgetRequested(complaint)) return limits +
-    '患者询问具体治疗费用。standard按comparisonScope直接写所询治疗的项目名称，medical明确包含该项目的收费或包价，评估另列。没有检查结果时仅作假设，不推荐术式。缺少合理依据时保留核心项目并设金额为null，禁止将评估费与完整治疗比较。' +
-    (lowerArchOnly(complaint) ? lowerInstruction(complaint) : '')
-  return limits + (lowerArchOnly(complaint) ? lowerInstruction(complaint) : '')
+  const limits = '比较时同一栏使用同一阶段和服务范围。仅给病名、病史或询问就医方式时，从初诊和已有资料复核讲起，不据病名指定治疗。'
+  const treatment = treatmentBudgetRequested(complaint)
+    ? '患者询问治疗预算。假设经医生评估适用，用所询治疗命名standard，medical必须包含核心治疗或明确包含治疗的套餐，费用未知仍保留该项。比较两种术式时，standard和alternative各写一种。未指定方式且可以合理估算时明确所选方式只作预算假设。'
+    : '患者已指定服务时按所询项目评估。涉及治疗须写明适用前提，不当作个人治疗建议。'
+  return limits + treatment + (lowerArchOnly(complaint) ? lowerInstruction(complaint) : '')
 }
 function lowerInstruction(complaint: string) {
   return (
@@ -239,12 +292,38 @@ export function conflictingScopeFields(
   return fields
 }
 
+// A dual-clinic label is not a transferable quote. A legacy self-pay
+// estimate may be attributed to one channel only if both its service
+// heading and the actual items point to it. A patient's nationality
+// never identifies a clinic. Keep exclusions after the opening clause.
+const mixedZh = /^(?:(?:机构)?口径为|按)?(公立(?:三级)?医院)?(普通部|普通门诊)\s*(?:[、和与或／/]|及)\s*(国际医疗门诊|国际门诊|国际部|特需门诊|特需|VIP)(?:全额)?自费(?:估算)?(?=[，；。]|$)/i
+const mixedEn = /^(?:self[- ]pay(?: estimate)?(?: for)?[ :,]*)?(general|standard|regular)(?: department| clinic)?\s*(?:\/|and|or)\s*(international|VIP|private) (?:departments?|clinics?)(?: self[- ]pay)?(?=[,;.]|$)/i
+export function clarifySelfPayChannel(plan: Pick<Estimate,'standard'|'standardNote'|'medical'>, lang:string) {
+  if ((lang !== 'zh' && lang !== 'en') || !plan.standardNote) return false
+  const zh = lang === 'zh'
+  const original = plan.standardNote.replace(/^费用描述涉及不同收费渠道，未取得同一渠道报价，请分别向普通部和国际门诊询价。/,'')
+  const channels = original.match(zh ? mixedZh : mixedEn)
+  plan.standardNote = original
+  if (!channels) return false
+  const general = zh ? /普通部|普通门诊/ : /\b(?:general|standard|regular) (?:clinic|department|ward)\b/i
+  const special = zh ? /国际(?:医疗|部|门诊)|特需|VIP/i : /\b(?:international|private|VIP) (?:clinic|department|ward)\b/i
+  const lines = plan.medical.map(row=>row.item + ' ' + row.note).join(' ')
+  const ordinary = general.test(plan.standard) && general.test(lines) && !special.test(plan.standard + ' ' + lines)
+  const lead = zh
+    ? ordinary ? '按' + (channels[1] || '') + channels[2] + '自费估算'
+      : '这是自费估算，预约前可分别了解' + channels[2] + '和' + channels[3] + '的收费'
+    : ordinary ? 'Self-pay estimate for the general clinic'
+      : 'Self-pay estimate. Ask for separate prices for the general and ' + channels[2] + ' clinics'
+  plan.standardNote = lead + original.slice(channels[0].length)
+  return true
+}
+
 // Only the raw model draft is barred from quoting prices in scope notes.
 // Later the evidence checker may append a sourced unit cap to a missing total.
 export function draftScopeIssues(plan: Pick<Estimate, 'standardNote' | 'alternativeNote' | 'medical' | 'reminders'>) {
   const fields = new Set<'standardNote' | 'alternativeNote' | 'reminders'>(conflictingScopeFields(plan))
-  if (containsAmount(plan.standardNote)) fields.add('standardNote')
-  if (containsAmount(plan.alternativeNote)) fields.add('alternativeNote')
+  if (containsAmount(plan.standardNote) || mixedZh.test(plan.standardNote) || mixedEn.test(plan.standardNote)) fields.add('standardNote')
+  if (containsAmount(plan.alternativeNote) || mixedZh.test(plan.alternativeNote) || mixedEn.test(plan.alternativeNote)) fields.add('alternativeNote')
   return [...fields]
 }
 
@@ -268,6 +347,13 @@ export function visitOption(title: string) {
 }
 
 export function sectionConflict(key: string, value: unknown, complaint: string) {
+  if (key === 'budget') {
+    const b = value as Estimate
+    if ((b.medical?.some(r => r.cny) && insuredAmount(b.standard, b.standardNote)) ||
+        (b.alternativeCny && insuredAmount(b.alternative, b.alternativeNote)) ||
+        [...(b.medical ?? []), ...(b.extras ?? [])].some(r => r.cny && insuredAmount(r.item, r.note)))
+      return '已把保险支付标准或报销后自付额当作诊疗费。请按同一服务的全额自费费用填写，不假设享有当地保险待遇'
+  }
   // An explicit exclusion in the scope is not a prescribed procedure.
   if (lowerArchOnly(complaint) && upperProcedure.test(JSON.stringify(value, (k, v) =>
     typeof v === 'string' && /^(?:standardNote|alternativeNote)$/.test(k)
@@ -315,6 +401,8 @@ export function sectionConflict(key: string, value: unknown, complaint: string) 
     const budget = value as Estimate
     if (consultationOnly(budget.standard) && budget.medical.some(row=>!visitCharge(row.item)))
       return '只做初诊或会诊时仅列本次看诊与已有资料复核，不能把新增检查、术前准备或治疗算入初诊费。按需补查列入相应说明。'
+    if (stageMismatch(budget) === 'assessment' || procedureExcludingCare(budget.alternative,budget.alternativeNote))
+      return '标题写了治疗，费用范围只含评估。按本次服务对齐标题、描述、收费明细和各地对比。不能为治疗沿用评估金额。'
     if (inconsistentScope(budget)) return '仅评估的范围与实际治疗明细不一致'
   }
   return ''

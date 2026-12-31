@@ -96,6 +96,26 @@ function directory(department = '呼吸内科', clinic = '国际医疗(呼吸内
     '<br /></th><td>门诊诊查费</td><td></td><td>600</td><td>900</td></table>'
   )
 }
+test('only a system-wide blank date grid can preserve a still-current published fee', async () => {
+  const ref = await readReference('imsLung', async () => ({...verified, doc: directory(undefined, undefined, '2026.12.31')}))
+  assert(ref?.visitRates?.length)
+  const blank = directory(undefined, '', '2026.12.28').replace('<td>600</td><td>900</td>', '<td></td><td></td>')
+  const read = (doc: string, previous = ref) =>
+    readReference('imsLung', async () => ({ ...verified, doc }), previous)
+  await assert.rejects(read(blank), {reason: 'empty_schedule'})
+  for (const doc of [
+    blank + '暂时停诊', blank + '诊查费调整', blank.replace('12.28','12.31'),
+    blank.replace('<td></td>', '<td>500</td>'),
+    blank.replace('ith1">','ith1">普通门诊'),
+    blank.replace('<td></td>', ''),
+  ]) assert.deepEqual((await read(doc))?.visitRates, [])
+  for (const old of [
+    {...ref, id: 'imsBreast'}, {...ref, url: ref.url + '?other=1'},
+    {...ref, visitRates: ref.visitRates.map(r => ({...r, date:'2026-12-27'}))},
+  ]) assert.deepEqual((await read(blank,old))?.visitRates, [])
+  assert.deepEqual((await read(directory().replace('600','850')))?.visitRates?.map(x=>x.cny), [850,900])
+})
+
 test('a blank clinic grid can use a currently linked, same-doctor and same-department international session',async()=>{
   const roster=directory(undefined,'').replace('<div class="td">呼吸内科',
     '<div class="td"><a href="./detail/100.html">甲某</a></div><div class="td">呼吸内科')

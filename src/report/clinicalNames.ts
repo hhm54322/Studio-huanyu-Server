@@ -9,7 +9,7 @@ const cities:Record<string,Names|string>={
   '上海':['Shanghai','Shanghai','Shanghai','Xangai'],
   '广州':['Guangzhou','Guangzhou','Guangzhou','Cantão'],
   '杭州':'Hangzhou','天津':'Tianjin','成都':'Chengdu','武汉':'Wuhan','深圳':'Shenzhen',
-  '海口':'Haikou','齐齐哈尔':'Qiqihar','南京':'Nanjing','重庆':'Chongqing',
+  '苏州':'Suzhou','海口':'Haikou','齐齐哈尔':'Qiqihar','博鳌':'Boao','南京':'Nanjing','重庆':'Chongqing',
 }
 const countries:Record<string,Names>={
   '中国':['China','Tiongkok','China','China'],
@@ -33,8 +33,28 @@ const sites:Record<string,[string,string|Names]>={
   '浙江大学医学院附属第二医院':['杭州','The Second Affiliated Hospital, Zhejiang University School of Medicine'],
   '天津市天津医院':['天津','Tianjin Hospital'],
   '北京大学人民医院':['北京',"Peking University People's Hospital"],
+  '上海交通大学医学院附属瑞金医院':['上海','Ruijin Hospital, Shanghai Jiao Tong University School of Medicine'],
+  '苏州大学附属第一医院':['苏州','The First Affiliated Hospital of Soochow University'],
+  // https://www.chinablood.com.cn/jyb/contact_us.html
+  '中国医学科学院血液病医院':['天津','Institute of Hematology and Blood Diseases Hospital, Chinese Academy of Medical Sciences'],
   '天津市第一中心医院':['天津','Tianjin First Central Hospital'],
   '上海市质子重离子医院':['上海','Shanghai Proton and Heavy Ion Center'],
+  // Bilingual author affiliation https://xhyxzz.pumch.cn/cn/article/pdf/preview/10.12290/xhyxzz.2024-0664.pdf
+  '齐齐哈尔医学院附属第二医院':['齐齐哈尔','The Second Affiliated Hospital of Qiqihar Medical University'],
+  '海南医科大学第二附属医院':['海口','The Second Affiliated Hospital of Hainan Medical University'],
+  '上海市肺科医院':['上海','Shanghai Pulmonary Hospital'],
+  '广东省人民医院':['广州',"Guangdong Provincial People's Hospital"],
+  '东方肝胆外科医院':['上海','Eastern Hepatobiliary Surgery Hospital'],
+  '中国医学科学院阜外医院':['北京','Fuwai Hospital, Chinese Academy of Medical Sciences'],
+  '复旦大学附属华山医院':['上海','Huashan Hospital, Fudan University'],
+  '上海长征医院':['上海','Shanghai Changzheng Hospital'],
+  '北京积水潭医院':['北京','Beijing Jishuitan Hospital'],
+  '南方医科大学南方医院':['广州','Nanfang Hospital, Southern Medical University'],
+  '上海国际医学中心':['上海','Shanghai International Medical Center'],
+  '北京和睦家医院':['北京','Beijing United Family Hospital'],
+  '博鳌乐城国际医疗旅游先行区':['博鳌','Boao Lecheng International Medical Tourism Pilot Zone'],
+  '武汉亚洲心脏病医院':['武汉','Wuhan Asia Heart Hospital'],
+  '四川大学华西医院':['成都','West China Hospital, Sichuan University'],
   '上海曜影医院':['上海',['Shanghai SinoUnited Hospital','Rumah Sakit SinoUnited Shanghai',
     'Hospital SinoUnited Shanghai','Hospital SinoUnited de Xangai']],
   '嘉会国际肿瘤中心':['上海',['Jiahui International Cancer Center','Pusat Kanker Internasional Jiahui',
@@ -46,6 +66,17 @@ const sites:Record<string,[string,string|Names]>={
 const get=(term:string|Names,index:number)=>typeof term==='string'?term:term[index]
 const han=/\p{Script=Han}/u
 const normalize=(s:string)=>s.toLowerCase().normalize('NFKC').replace(/[\p{P}\s]+/gu,'')
+
+export function clinicalSite(name:string,locale:string) {
+  if(!Object.hasOwn(sites,name))return
+  const [city,translated]=sites[name], i=locales.indexOf(locale)
+  return i<0?{name,city}:{name:get(translated,i),city:get(cities[city]||city,i)}
+}
+
+export function marketName(name:string,locale:string) {
+  const i=locales.indexOf(locale)
+  return i<0 || !Object.hasOwn(countries,name) ? name : countries[name][i]
+}
 
 export function clinicalNames(report:GeneratedReport,locale:string):GeneratedReport {
   const i=locales.indexOf(locale)

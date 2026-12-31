@@ -1,3 +1,4 @@
+import { definiteLargest, expenseRanking } from './patientCostText.js'
 import { alignVisitGuidance } from './visitGuidance.js'
 import {budgetScope} from './comparisonScope.js'
 import {alignStageCopy} from './pricing/stageBudget.js'
@@ -23,7 +24,7 @@ export const billing = {
     tariff: '基础项目的价格可能只含部分服务，比较费用时请留意具体包含哪些项目。',
     quantity: '预约前可以先问清这笔费用包括几次。', threshold: '超过套餐所含次数的部分另收费。',
     separate: '这里按单项估算。如果医院提供套餐，可以先看看套餐包含哪些服务。',
-    reason: '可咨询该科室能否提供本次所需的评估和服务，具体范围需院方确认。',
+    reason: '预约前可以问这个科室能否先看已有报告，哪些问题需要面诊。',
   },
   en: {
     change: 'A change of procedure needs a separate quote. Possible extras for the current plan include',
@@ -93,7 +94,6 @@ export function appendOnce(text: string, note: string, limit = 1200) {
 }
 
 const claimsEmpty = /(?:china (?:rows?|costs?)|figures?|amounts?|prices?|estimates?|costs?|values?) (?:are|is|remain|shown as|left) [“"]?—|(?:preços?|valores?|harga|biaya|kos|jumlah|nilai|montante|custos?) (?:é|são|está|adalah|ialah|masih|ditulis|dipaparkan|ditampilkan) ?—|(?:金额|费用|总价|价格)(?:为|是|显示为) ?—|(?:amounts?|figures?|prices?) remain (?:—|blank|empty)|(?:金额|价格|费用|中国.{0,6}数字).{0,15}(?:均?留空|均?为空|未填|暂不列|未列出)|(?:figures?|amounts?|prices?|estimates?|costs?|values?) (?:are|is|were|have been|has been) (?:all )?(?:not (?:filled|shown|listed|provided)|left\b|blank|empty|omitted)|(?:valores|preços).{0,24}(?:em branco|não foram preenchidos)|(?:angka|biaya|harga|amaun|kos|nilai).{0,25}(?:dikosongkan|kosong|tidak diisi)/i
-const rank = /最大(?:一项|开支|支出|的费用|的开销|费用项)|(?:费用|开支|支出|占比)最大|占比最高|\b(?:largest|biggest|most expensive|maior (?:custo|despesa|parcela)|terbesar|paling besar)\b/i
 const visitComparison = /(?:您|你).{0,12}(?:对比|比较|两种术式|两种治疗)|options for comparison|your (?:comparison|question about .{0,50}(?:versus| vs\.? |compared))|sua comparação|perbandingan (?:anda|Anda)/i
 const feeQuestion = /费用|报价|总价|收费|估价|预算|总花费|花费|估算|\b(?:costs?|fees?|prices?|estimate|budget|self-pay|charge|custo|custos|orçamento|preço|estimativa|biaya|estimasi|kos|anggaran|caj)\b/i
 const extraQuestion = /加收|额外|多花|超出|追加|extra|additional|beyond|adiciona|tambahan/i
@@ -101,6 +101,30 @@ const separateBilling = /(?:可能合并|已含|是否包含|有些医院包含|
 const units = /周期|分次|照射次数|多次|数次|cycles?|fractions?|applications?|sessions?|sessões|ciclos?|aplicações|fraksi|siklus|kitaran|\bsesi\b/i
 const count = /\d+\s*(?:个?周期|次|[a-zÀ-ÿ]+\b)|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|single|um|uma|satu)\b|一次|一周期/i
 const sentences = (s: string) => s.split(/(?<=[。！？]|[.!?](?=\s|$))\s*/u).filter(Boolean)
+// An old draft may put the unsupported ranking and a useful question in
+// the same sentence. Keep the independent question or scope condition.
+function otherAdvice(value:string,locale:string) {
+  const zh=locale==='zh'
+  const action=zh ? /问清|询问|了解|是否|有哪些|怎么收|哪[些项]|能否|哪些|如需|取决于/ : /\b(?:ask|check|confirm|request|find out|whether|what|how much|depends on)\b/i
+  return sentences(value).flatMap(sentence=>{
+    if(!expenseRanking.test(sentence))return [sentence]
+    if(!zh && locale!=='en')return []
+    return sentence.split(/[；;]\s*/u).flatMap(part=>{
+      // Only split a comma when the text before it actually ranks items.
+      // Keep a condition such as "if you choose this option, ask ..." intact.
+      if(expenseRanking.test(part)) {
+        const start=part.search(zh ? /，(?=(?:请|可|要)?(?:先问|问清|先确认|确认是否|核对))/u
+          : /,\s+(?:so\s+)?(?=(?:ask|check|confirm|find out|compare|request)\b)/iu)
+        if(start<0)return []
+        part=part.slice(start+1).trim().replace(/^so /i,'')
+      }
+      if(!action.test(part) || expenseRanking.test(part))return []
+      const words=zh ? part.replace(/^其次(?=确认|询问|核实|问清)/,'可先') :
+        part.replace(/^[a-z]/,letter=>letter.toUpperCase())
+      return [/[。！？.!?]$/.test(words)?words:words+(zh?'。':'.')]
+    })
+  }).join(zh?'':' ')
+}
 const reference = /Illustrative billing only|按预算假设.{1,5}次核算基本项|tarif.{0,30}(?:ilustrasi|contoh)|exemplo de (?:cobrança|faturamento)/i
 
 const bundled = /有(?:些|的)医院(?:已|会|可能)?(?:打包|包含|合并)|部分医院.{0,9}(?:打包|包含|合并)|(?:some (?:hospitals|cent(?:er|re)s) (?:may )?(?:bundle|include) (?:it|this)|(?:may|can) be bundled\b)|(?:sebagian|beberapa|sesetengah) (?:rumah sakit|hospital).{0,32}(?:termasuk|menggabungkan|merangkumi|digabung|disertakan)|alguns hospitais.{0,28}(?:incluem|incluir|agrupam)|(?:listed|billed|charged) separately.{0,40}(?:bundles|if included|included only)|(?:可|可能)(?:合并|并入|计入|包含).{0,32}(?:单收|单独|另收|分开|另计)|(?:may|can) be (?:bundled|included).{0,50}(?:separately|separate charge)|(?:bisa|boleh|dapat) (?:digabung|disatukan|termasuk).{0,55}(?:terpisah|berasingan)|pode (?:ser incluíd[oa]|estar incluíd[oa]).{0,60}(?:separad[oa]|à parte)/i
@@ -220,11 +244,15 @@ export function reconcileBillingNotes(a: Report, locale: string) {
       pair[1] = items && answer.length <= 380 ? answer : l.variable
     }
   }
-  const sorted = b.medical.filter(row => row.cny)
-    .sort((x, y) => (y.cny![0] + y.cny![1]) - (x.cny![0] + x.cny![1]))
-  if (sum && sorted.length > 1 && rank.test(b.costAdvice) && !b.costAdvice.includes(l.largest)) {
-    const first = l.largest + (locale === 'zh' ? '' : ' ') + sorted[0].item + end
-    b.costAdvice = appendOnce(first, sentences(b.costAdvice).filter(s => !rank.test(s)).join(' '))
+  if (expenseRanking.test(b.costAdvice)) {
+    const largest = definiteLargest(b.medical)
+    const other = otherAdvice(b.costAdvice,locale)
+    if (largest && b.medical.length > 1) {
+      const first = l.largest + (locale === 'zh' ? '' : ' ') + largest.item + end
+      b.costAdvice = appendOnce(first, other).replace(/。 +/g,'。')
+    } else {
+      b.costAdvice = other || b.standardNote || l.uncertain
+    }
   }
   for (const row of b.medical) {
     if (reference.test(row.note) && /差异|差额|difference|diferença|selisih|perbezaan/i.test(row.note))

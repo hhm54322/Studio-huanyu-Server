@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { schedule, stayRange, timingIssue } from './patientGuide.js'
+import { schedule, stayRange, resetDraftTiming } from './patientGuide.js'
 import { reviewCopy } from './writePatientGuide.js'
 test('separate arrival, cumulative local stays and elapsed course', () => {
   const data = schedule.parse({
@@ -13,15 +13,16 @@ test('separate arrival, cumulative local stays and elapsed course', () => {
     continuous: false,
   })
   assert.deepEqual(stayRange(data), [22, 30])
-  assert.equal(timingIssue(data, 26), undefined)
-  assert.ok(timingIssue(data, 90))
-  assert.ok(timingIssue({ ...data, arrival: [1, 12] }, 26))
-  assert.ok(timingIssue({ ...data, continuous: true }, 26))
-  assert.ok(timingIssue({ ...data, trips: [[15, 21]], continuous: true }, 20))
-  assert.equal(
-    timingIssue({ ...data, trips: [[42, 56]], treatmentDays: [42, 49], continuous: true }, 50),
-    undefined,
-  )
+  for (const locale of ['zh','en']) {
+    const draft = { schedule:data, stayDays:90, firstVisit:'12', stay:'100' }
+    resetDraftTiming(draft,locale)
+    assert.equal('stayDays' in draft,false)
+    assert.deepEqual(draft.schedule.trips,[])
+    assert.equal(draft.schedule.arrival,null)
+    assert.equal(draft.schedule.treatmentDays,null)
+    assert.equal(draft.schedule.dailyLiving,true)
+    assert.doesNotMatch(draft.stay+draft.firstVisit,/\d/)
+  }
   assert.equal(schedule.safeParse({ ...data, trips: [[3, 2]] }).success, false)
 })
 test('score, distinct captions, language and ungrounded numbers fail independently', () => {
@@ -34,22 +35,6 @@ test('score, distinct captions, language and ungrounded numbers fail independent
   assert.ok(reviewCopy({ priority: '待检查' }, 80, 'en', '').includes('priority'))
 })
 
-import { groundedWindow } from './courseWindow.js'
-test('require an exact treatment span with the right unit and compatible stay', () => {
-  const text = '准备约1周，核心治疗约6–7周，总行程约10周。'
-  const plan = {
-    trips: [[65, 72] as [number, number]],
-    arrival: null,
-    treatmentDays: null,
-    continuous: true,
-  }
-  const quote = { quote: '6–7周', low: 6, high: 7, daysPerUnit: 7 }
-  assert.deepEqual(groundedWindow(quote, text, plan), [42, 49])
-  assert.equal(groundedWindow({ ...quote, daysPerUnit: 1 }, text, plan), undefined)
-  assert.equal(groundedWindow({ ...quote, low: 5 }, text, plan), undefined)
-  assert.equal(groundedWindow(quote, '只有行程十周', plan), undefined)
-  assert.equal(groundedWindow(quote, text, { ...plan, trips: [[2, 6]] }), undefined)
-})
 test('a digit in a supplied procedure name is distinct from a new count', () => {
   const row = { priority: '先评估是否适合All-on-6。' }
   assert.ok(!reviewCopy(row, 75, 'zh', '', ['All-on-6种植']).includes('priority'))
@@ -65,37 +50,6 @@ test('a travel scenario cannot become an assurance about number of visits', () =
   )
 })
 
-import { reviewTripScope } from './courseWindow.js'
-test('travel repair cannot overwrite the base price or adopt insufficient days', async () => {
-  const b = {
-    standard: '基准',
-    alternative: '备选',
-    course: '四周',
-    stay: '按备选估算',
-    stayDays: 35,
-    schedule: {
-      trips: [[28, 40] as [number, number]],
-      arrival: null,
-      treatmentDays: [28, 28] as [number, number],
-      continuous: true,
-    },
-    medical: [500],
-  }
-  let n = 0
-  await reviewTripScope(b, 'zh', async () =>
-    JSON.stringify({
-      consistent: false,
-      stay: '按基准估算',
-      trips: ++n === 1 ? [[5, 7]] : [[28, 35]],
-      stayDays: 30,
-      medical: [1],
-    }),
-  )
-  assert.equal(n, 2)
-  assert.equal(b.stayDays, 30)
-  assert.deepEqual(b.medical, [500])
-  assert.equal(b.stay, '按基准估算')
-})
 test('treatment with assessment is not labeled assessment only', () => {
   const terms = ['模拟项目评估与治疗']
   assert.ok(
@@ -150,41 +104,7 @@ test('semantic review fails closed after bounded attempts and rolls back failed 
   assert.equal(turns, 4)
   assert.equal(section.text, '保留')
 })
-import { weeklyWindow } from './courseWindow.js'
-test('derive weeks only for one scheduled series with an explicit frequency', () => {
-  const s = {
-    trips: [[49, 70] as [number, number]],
-    continuous: true,
-    arrival: null,
-    treatmentDays: null,
-  }
-  assert.deepEqual(weeklyWindow('假设30–35次、每周5次', s), [42, 49])
-  assert.deepEqual(weeklyWindow('12 sessions, 3 per week', s), [28, 28])
-  for (const invalid of [
-    '30次',
-    '30次，每周0次',
-    '35次，每周4至5次',
-    '20次，每周5次，10次，每周5次',
-    '10次，每周2次，中断',
-  ])
-    assert.equal(weeklyWindow(invalid, s), undefined)
-  assert.equal(weeklyWindow('30次，每周5次', { ...s, continuous: false }), undefined)
-})
-
-import { matchingWindow } from './courseWindow.js'
 import { localizeStrings } from './reportLocale.js'
-test('a single unambiguous duration must agree with the structured schedule', () => {
-  const s = {
-    trips: [[90, 180] as [number, number]],
-    continuous: true,
-    arrival: null,
-    treatmentDays: [90, 180] as [number, number],
-  }
-  assert.deepEqual(matchingWindow('curso de 90 a 180 dias', s), [90, 180])
-  assert.equal(matchingWindow('curso de 90 a 120 dias', s), undefined)
-  assert.equal(matchingWindow('temporary 90-180 days', s), undefined)
-  assert.equal(matchingWindow('3 days + 90-180 days', s), undefined)
-})
 test('localization keeps opening and priority on separate lines', async () => {
   const source = '评分55分\n先整理病历'
   const result = await localizeStrings(
@@ -231,25 +151,6 @@ test('the guide distinguishes a short visit from a longer course in every sectio
       'opening',
     ),
   )
-})
-import { refineCourse } from './courseWindow.js'
-test('a temporary phase must not be labelled as the whole episode', async () => {
-  const plan = {
-    continuous: true,
-    trips: [[14, 21] as [number, number]],
-    arrival: null,
-    treatmentDays: null,
-  }
-  const stage = '临时处理约7-21天'
-  const quote = { quote: '7-21天', low: 7, high: 21, daysPerUnit: 1 }
-  const text = stage + '，正式修复在回国后另约。'
-  const title = await refineCourse('修复', text, plan, async () =>
-    JSON.stringify({ ...quote, stage, title: '临时处理周期' }),
-  )
-  assert.equal(title, '临时处理周期')
-  assert.deepEqual(plan.treatmentDays, [7, 21])
-  await refineCourse('修复', text, plan, async () => JSON.stringify(quote))
-  assert.equal(plan.treatmentDays, null)
 })
 test('misplaced cost explanation cannot pass as a stay caption', () => {
   assert.ok(

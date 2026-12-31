@@ -92,6 +92,7 @@ export function describeAccess(report:GeneratedReport,lang:PatientLanguage,refs:
   if(!clinicGuides(report).length)return
   const {team,budget}=report.aning
   const tx=patientCopy(lang)
+  const institution = tx('机构类型','Facility type','Tipo de instituição','Jenis fasilitas','Jenis kemudahan')
   const general=tx('三甲综合医院','Grade III-A general hospital','Hospital geral de nível III-A',
     'Rumah sakit umum kelas III-A','Hospital am gred III-A')
   const pathology=/病理|切片|活检|histolog|patholog|bi[oó]ps|patolog|patol[óo]g|preparat/i.test(
@@ -107,24 +108,30 @@ export function describeAccess(report:GeneratedReport,lang:PatientLanguage,refs:
     for(const id of resources(h,subject(budget,report.need)).filter(valid)){
       switch(id){
         case 'idshca': case 'idcicams': case 'idbjcancer':
+          h.levelLabel=institution
           h.level=tx('三甲肿瘤专科医院','Grade III-A cancer hospital','Hospital oncológico de nível III-A',
             'Rumah sakit kanker kelas III-A','Hospital kanser gred III-A')
           break
         case 'idPumch': case 'idtj1':
+          h.levelLabel=institution
           h.level=general
           break
         case 'idPeople':
+          h.levelLabel=institution
           h.level=tx('综合医院','General hospital','Hospital geral','Rumah sakit umum','Hospital am')
           break
         case 'idsz': case 'idzju':
+          h.levelLabel=institution
           h.level=tx('三级甲等医院','Grade III-A hospital','Hospital de nível III-A',
              'Rumah sakit kelas III-A','Hospital gred III-A')
           break
         case 'idFah':
+          h.levelLabel=institution
           h.level=tx('三级公立医院','Public tertiary hospital','Hospital público terciário',
             'Rumah sakit negeri tingkat tiga','Hospital awam tertiari')
           break
         case 'tjHosp':
+          h.levelLabel=institution
           h.level=general
           h.wait=tx('预约时确认去河西还是和平院区','Check whether to go to the Hexi or Heping campus.',
             'Confirme a unidade, Hexi ou Heping.','Pastikan lokasi kunjungan, Hexi atau Heping.',
@@ -165,6 +172,7 @@ export function describeAccess(report:GeneratedReport,lang:PatientLanguage,refs:
             'Sesetengah klinik menerima pertanyaan tentang tempahan pertama melalui aplikasi hospital.')
           break
         case 'sphicReg': {
+          h.levelLabel=tx('诊疗方向','Clinical focus','Área clínica','Bidang klinis','Bidang klinikal')
           h.level=tx('质子重离子放疗','Proton and heavy-ion therapy','Radioterapia com prótons e íons pesados',
             'Radioterapi proton dan ion berat','Radioterapi proton dan ion berat')
           h.wait=tx('门诊须预约，保留可接听的手机号','Book ahead and give a phone number you can answer.',
@@ -205,6 +213,7 @@ export function describeAccess(report:GeneratedReport,lang:PatientLanguage,refs:
             'Klinik ini menawarkan rawatan endodontik termasuk rawatan salur akar. Tanya cawangan yang sesuai, perkara yang boleh dilakukan pada lawatan pertama dan jadual susulan.')
           break
         case 'dzLuohu': case 'dzFumin': case 'dzOrtho': {
+          h.levelLabel=institution
           h.level=tx('口腔门诊','Dental clinic','Clínica odontológica','Klinik gigi','Klinik pergigian')
           const both=id!=='dzOrtho' && valid('dzFumin') && valid('dzLuohu') && resources(h,subject(budget,report.need)).includes('dzLuohu')
           h.profile=both?tx('罗湖店有种植修复方向，福民店有种植和牙周手术方向。先说明还需处理哪些牙，再选门店。',
@@ -226,6 +235,7 @@ export function describeAccess(report:GeneratedReport,lang:PatientLanguage,refs:
           break
         }
         case 'sysuVisit':
+          h.levelLabel=institution
           h.level=tx('肿瘤专科中心','Cancer centre','Centro oncológico','Pusat kanker','Pusat kanser')
           h.international=tx(
             '院方出具中文病历和检查报告，不提供文书翻译。回国复诊需要译本的话，可提前安排翻译。',
@@ -313,6 +323,7 @@ export function describeAccess(report:GeneratedReport,lang:PatientLanguage,refs:
             'Sebelum menempah tiket, pasukan ini boleh menyemak laporan patologi dan sejarah rawatan anda dari jauh untuk menilai keperluan pemeriksaan di Shanghai.')
           break
         case 'jiccVisit':
+          h.levelLabel=institution
           h.level=tx('国际肿瘤中心','International cancer centre','Centro internacional de oncologia',
             'Pusat kanker internasional','Pusat kanser antarabangsa')
           h.international=tx(

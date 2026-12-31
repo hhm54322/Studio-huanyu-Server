@@ -103,7 +103,8 @@ test('Flash receives precise problem IDs on the mandatory first audit and cannot
       assert.equal(request.purpose, undefined)
       const { errors, reviewLines } = JSON.parse(request.messages[1].content)
       assert.match(errors.join(' '), /ID 0 .*日期/)
-      assert.match(errors.join(' '), /ID 1 .*按预约/)
+      assert.match(errors.join(' '), /ID 1 .*初诊.*预约/)
+      assert.doesNotMatch(errors.join(' '), /四个字|含预约|含“定”/)
       assert.equal(reviewLines.length, 3)
       return JSON.stringify({
         edits: [

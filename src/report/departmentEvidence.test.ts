@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { teamEvidence } from './pricing/teamEvidence.js'
 import { departmental, dentalDirectory } from './pricing/departmentProfiles.js'
 import { eligible, parseServices, serviceGroups, serviceMethods } from './pricing/departmentFees.js'
-import { readReference, matchesReference } from './pricing/references.js'
+import { readReference, matchesReference, resourceFacts } from './pricing/references.js'
 import { evidencedProviders } from './pricing/providers.js'
 import { readTariffs, type Evidence } from './pricing/catalog.js'
 import { selectSources } from './pricing/retrieve.js'
@@ -79,15 +79,25 @@ test('an unrelated recommendation on a dental detail page cannot verify a doctor
     checkedAt: new Date().toISOString(),
     digest: 'a'.repeat(64),
   })
-  const p = dentalDirectory.hyChe
-  assert.equal(
-    await readReference('hyChe', () =>
-      get(p.verify.slice(0, 2).join(' ') + '相关推荐' + p.verify.slice(2).join(' ')),
-    ),
-    null,
-  )
-  assert.ok(await readReference('hyChe', () => get(p.verify.join(' '))))
   for (const [id, p] of Object.entries(dentalDirectory)) {
+    const key = id as keyof typeof dentalDirectory
+    const intro = '<h1>' + p.name + '医生的牙科专长与病例</h1>'
+    const identity = '<p>' + p.name + '</p>'
+    const facts = p.verify.map(t => '<p>' + t + '</p>')
+    const title = '<title>' + p.name + '医生 | Univadoc</title>'
+    const page = title + intro + identity + facts.join('') + '<p>¥1,080/颗</p>'
+    const ref = await readReference(key, () => get(page))
+    assert.ok(ref)
+    assert.equal(ref.visitRates, undefined)
+    assert.doesNotMatch(ref.summary + ref.summaryEn, /1080|1,080/)
+    assert.deepEqual(resourceFacts(key, '牙科缺牙', '种植'), [])
+    for (const other of [
+      title + intro + '<p>其他医生</p>' + facts.join(''),
+      title + '<h1>其他医生</h1>' + identity + facts.join(''),
+      intro + identity + facts[0] + '<p>相关推荐</p>' + facts.slice(1).join(''),
+      '<title>' + facts.join('') + '</title>' + intro + identity,
+      page.replace('深圳', '上海'),
+    ]) assert.equal(await readReference(key, () => get(other)), null, id)
     const e = evidence(p, id)
     assert.deepEqual(evidencedProviders(e), [])
     const h = hospital(dentalPartner.name, dentalPartner.city)

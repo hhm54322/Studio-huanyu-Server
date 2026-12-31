@@ -1,7 +1,8 @@
+import { definiteLargest } from './patientCostText.js'
 import { interventionAtVisit, singleVisitDescription } from './visitStageCheck.js'
 import { contradictoryRoute, evaluationOnly } from './comparisonScope.js'
 import { clinicalDetails, immediateLoad, impliesSingleTrip } from './clinicalDetails.js'
-import { patientCopy, phaseCopy, triageOnly, visitStage, treatmentStage, type Budget, type PatientLanguage, type ReportContent, type Stage } from './patientContext.js'
+import { patientCopy, pendingService, phaseCopy, triageOnly, visitStage, treatmentStage, type Budget, type PatientLanguage, type ReportContent, type Stage } from './patientContext.js'
 import { total } from './aningBudget.js'
 import { forcesTests } from './guideReview.js'
 import type { GeneratedReport } from './types.js'
@@ -31,7 +32,7 @@ const speculation = /领先|顶尖|顶级|最[好高强快先进优]|排名|标�
 const costAssertion = /[¥￥$€£]|(?:CNY|USD|JPY|SGD|GBP|RMB)\s*[\d,.]|[\d,.]+\s*(?:万|元|美元|折|倍)/iu
 const topic = /(?:不宜直接比价|以下价格|同口径|对比口径|口径不同|基准情景|候选医院|case volume|scoring basis|these estimates|planning reference|no (?:comparable|verified)|meeting (?:these|the) criteria)/iu
 const generalization = /不(?:能|得)?(?:据此)?推断|不预判|无证据不得|可一次(?:性)?完成|can be completed in (?:one|a single) visit|同前|费用自费|综合治疗路径成熟|依据不足|证据不足|^(?:按需|资料|核实条件)$|证据(?:较充分|暂不适用)|群体证据不适用|疗效数据不适用|效果相近|最成熟|最先进|最广|成熟度|费用(?:常|往往)?(?:高于|更高|低于)|周期通常|通常需预付|疗效稳定|精准度可能更高|费用显著|^(?:高|低|较快|较慢)$|必须(?:先|完成)|你需先完成|你需完成|(?:higher|lower) (?:cost|fees?)|(?:shorter|longer) hospital stay|mais caro|lebih mahal|国际患者通常|可免重做|主要靠医生|靠医生手感|提前[一二三四五六七八九十]周|[0-9]\s*(?:\+|per cent)|\b(?:not applicable|n\/a|not available|not indicated here)\b/iu
-const unsuitable = (value: string, review: boolean) => !value || placeholder.test(value.trim()) || weak.test(value) || generalization.test(value) ||
+const unsuitable = (value: string, review: boolean) => !value || placeholder.test(value.trim()) || pendingService(value) || weak.test(value) || generalization.test(value) ||
   speculation.test(value) || variable.test(value) || costAssertion.test(value) || topic.test(value) || (review && postOp.test(value))
 const same = (a?: string,b?: string) => !!a && !!b && a.normalize('NFKC').toLowerCase().replace(/[\p{P}\s]/gu,'') === b.normalize('NFKC').toLowerCase().replace(/[\p{P}\s]/gu,'')
 const premium = /国际部|特需|高级门诊|高端|私立|私人诊所|international (?:clinic|department)|private (?:clinic|hospital)|clínica privada|swasta/i
@@ -154,7 +155,7 @@ const firmClaim = /均含|已含|不含|未含|不包含|都包含|均包含|均
 
 function priceText(b: Budget, lang: PatientLanguage) {
   const tx = patientCopy(lang)
-  const main = b.medical.filter(row => row.cny).sort((r,s) => s.cny![1]-r.cny![1])[0]?.item
+  const main = definiteLargest(b.medical)?.item
   const missing = b.medical.filter(row=> !row.cny).map(row=>row.item)
   if (missing.length) {
     const service = missing[0]
@@ -178,6 +179,38 @@ function priceText(b: Budget, lang: PatientLanguage) {
 }
 
 const absentAlternative=/^(?:[\s—–.-]*|不适用|无(?:备选(?:方案)?)?|暂无(?:备选方案)?|没有其他方案|未提供|待定|待核实|另计|N\/?A|not applicable|none|no (?:other |second )?(?:alternative|option|plan)|não se aplica|não aplicável|sem alternativa|tidak berlaku|tiada alternatif|tidak ada alternatif|tidak berkenaan)[。.! ]*$/iu
+
+// Earlier drafts sometimes filled a compulsory second slot with an action
+// to take after diagnosis. A named test or procedure at a later stage stays.
+const deferredChoice = /^(?:(?:检查(?:确认问题)?|评估|明确诊断|确诊|复核资料)后(?:再)?(?:决?定|谈|估算|确定|讨论)(?:后续)?(?:治疗预算|治疗方案|具体路径|具体方案|费用)|(?:decide (?:on )?|discuss |estimate )(?:the )?(?:treatment (?:plan|costs?|budget)|next steps?) after (?:the )?(?:tests?|diagnosis|assessment|evaluation))[。.! ]*$/iu
+
+// A visit-vs-treatment sentence cannot explain two treatment choices.
+// Drop only that obsolete sentence. Both named options, their clinical
+// descriptions, prices and any separate institution example remain intact.
+export function alignPlanExplanation(b:Budget) {
+  if(!b.planComparison || !b.standard || !b.alternative || !Array.isArray(b.medical))return
+  if(b.singlePlan && deferredChoice.test(b.alternative?.trim() || '')) {
+    b.planComparison=b.planComparison
+      .replace(/^本报告只评估听第二意见和核对资料/,'本次只包括资料复核和第二诊疗意见')
+      .replace(/^本次只有([^；。]+)一种；备选治疗路径要等检查结果出来后才能成立/,'可以先完成$1，再根据检查结果与医生讨论是否需要治疗')
+    return
+  }
+  const stage=visitStage(b)
+  const aftercare=/治疗(?:与|及|加)复查|treatment (?:with|and) follow[- ]?up/i.test(b.alternative)
+  const hasAssessment=stage==='consultation' || stage==='planning' ||
+    (clinicalReview(b.alternative) && !aftercare) || planningService.test(b.alternative)
+  if(!hasAssessment && !b.singlePlan) {
+    const summary=b.planComparison.replace(
+      /^(?:仅?评估(?:只|仅)[^。！？]{1,145}?[，；、](?:完整|完成|接受|实际|做完|预算|而|评估加)?(?:治疗|手术|疗程|住院|植入|修复|置换|切除)[^。！？]{0,155}(?:。|$)|(?:the key difference is that the )?(?:evaluation|assessment)[ -]only\b[^.!?]{1,170}?[,;]\s+(?:while |whereas |but )?(?:the )?(?:(?:full|completed)[- ])?(?:treatment|surgery|procedure)\b[^.!?]{0,175}(?:\.|$))\s*/iu,
+      statement=>/[¥￥$]|(?:\d|[几数百千])\s*(?:[万千百]?元|美元)|\b(?:RMB|CNY|USD)\b/i.test(statement) ? statement : ''
+    )
+    if(!summary)delete b.planComparison
+    else b.planComparison=summary
+  }
+  if(b.planComparison)b.planComparison=b.planComparison
+    .replace(/^仅评估只/,'评估阶段只')
+    .replace(/^同一服务范围下，仅评估不含/,'仅做评估时不含')
+}
 
 function alternativeQuestion(b: Budget, lang: PatientLanguage) {
   const tx = patientCopy(lang)
@@ -215,7 +248,7 @@ export function alignComparison(report: GeneratedReport, lang: PatientLanguage) 
   // An empty option in an archived two-column form is not a second service.
   // A named service without a comparable price is still a real option.
   b.singlePlan=!b.alternativeCny && !rows[1]?.local && !rows[1]?.usd &&
-    absentAlternative.test(b.alternative?.trim() || '')
+    (absentAlternative.test(b.alternative?.trim() || '') || deferredChoice.test(b.alternative?.trim() || ''))
   if (!b.singlePlan && !b.alternativeCny && /^(?:按需|另计|见上|视情况|按需安排|as needed|se necessário|jika perlu|bila perlu)[.。]?$/i.test(b.alternativeNote || '')) {
     b.alternativeNote=tx('如果医生建议另约，请先确认本次收费是否包含这次服务。',
       'If another appointment is suggested, check whether the current fee covers that visit.',

@@ -1,3 +1,4 @@
+import { insuredAmount } from './pricing/selfPay.js'
 import { includedInVisit } from './serviceScope.js'
 import { appendOnce } from './billingNotes.js'
 import type { GeneratedReport } from './types.js'
@@ -46,20 +47,22 @@ const ambiguousUnit = /按次或(?:按)?疗程|per session or (?:per )?course|po
 const history = /历史(?:公示|参考|标价|价格|挂网)|历史.{0,8}价|historical (?:listed |list |public )?prices?|historical listing|preços? históricos?|harga (?:lama|historis|terdahulu)/i
 const product = /药物|药品|细胞产品|制剂|产品费|drug|medication|cell product|produto|medicamento|produk|obat|ubat/i
 
-export function coveredWardReview(r:Budget['medical'][number]) {
-  // A note can contrast covered inpatient care with excluded outpatient care.
-  // Only discard a separate-charge marker when the note confirms inclusion.
-  const included=/住院期间已含|住院复查已含|during the included stay|included in (?:the )?(?:stay|package)|incluída na internação|termasuk dalam (?:paket|pakej)/i.test(r.note)
-  const description=included ? r.note.split(/[;；。]/)[0] : r.note
-  const line=r.item+' '+description
-  if (r.cny || (r.billing==='separate' && !included) || /出院后|门诊|院外|康复|化验|影像|术后检查|另收|不含|post.?discharge|after discharge|outpatient|rehab|imaging|radiograph|X-ray|laboratory|billed separately|not included|após a alta|ambulatorial|exame|fora do pacote|setelah pulang|selepas keluar|rawat jalan|pesakit luar|tidak termasuk/i.test(line)) return false
-  const review=/复查|查房|随访|follow[ -]?up|review|ward round|revisão|acompanhamento|tinjauan|kontrol|susulan/i
-  const covered=/住院期间|套餐内|套餐已含|in[ -]hospital|inpatient|included stay|(?:within|during) (?:the )?(?:package|stay)|in[ -]package|durante a internação|no pacote|selama rawat inap|dalam (?:paket|pakej)|semasa di wad/i
-  return review.test(r.item) && covered.test(r.item)
-}
-
 export function classifyCharges(b: Quote, records: Evidence['records'], l: Copy) {
   let revised = false
+  // Previous reports may contain a co-pay without the corresponding bill.
+  // It cannot be added to a self-pay subtotal, even for a different service.
+  const net = insuredAmount(b.standard, b.standardNote)
+  for (const r of [...b.medical, ...(b.extras ?? [])]) {
+    if (r.cny && (net || insuredAmount(r.item, r.note))) {
+      r.cny = null
+      revised = true
+    }
+  }
+  if (b.alternativeCny && insuredAmount(b.alternative, b.alternativeNote)) {
+    b.alternativeCny = null
+    delete b.alternativeBasis
+    revised = true
+  }
   for (const r of b.medical) {
     if (r.billing === 'historical' || (product.test(r.item) && history.test(r.note))) {
       revised ||= !!r.cny

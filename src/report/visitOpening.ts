@@ -1,4 +1,5 @@
 import { patientCopy, treatmentStage, type Budget, type PatientLanguage, type Stage } from './patientContext.js'
+import { consultationQuestion } from './consultationQuestion.js'
 import { careDirection } from './careDirection.js'
 import { copiedDraft, emptyCopy } from './guideReview.js'
 
@@ -6,12 +7,16 @@ import { copiedDraft, emptyCopy } from './guideReview.js'
 // diagnosis, a stage or a proposed intervention as a confirmed fact.
 function subjectOf(b:Budget,lang:PatientLanguage) {
   const name=(b.disease || '').split(/[，；。;,（(\n]/u)[0].trim()
+    .replace(/^reported | reported by you\b/gi,'')
     .replace(/^(?:(?:你|您|患者)?自述|你(?:刚|新)?确诊(?:了)?|患者主诉|主诉)[：:]?/,'')
     .replace(/^(?:刚|新)确诊(?:了)?/,'')
     .replace(/(?:待确诊|待查|待分期|待评估|分期待确认|有待明确)$/,'').trim()
   if(/^\d+岁|^(?:患者|你|您|本人|刚确诊|主诉)|(?:与|和|或|的|需|后需|伴有?)$|[，。？！：:]/.test(name))return ''
   if(!name || name.length>(lang==='zh'?24:65) || emptyCopy.test(name) || copiedDraft.test(name) ||
     /[?？…<>{}\[\]]|待(?:核实|定|确认)|未(?:提供|说明|确定|明确)|资料不足|不详|^其他|不确定|未诊断|无明确|^专科|^\S+科门诊$|^没有|无法判断|not (?:known|specified|provided)|unknown|unconfirmed|belum (?:diketahui|jelas)|não informad|[\d.]{6,}/i.test(name))return ''
+  if(lang==='en' && / (?:nodule|mass|cyst|glioma|lump|fracture|jaw|lesion|tumou?r)$/i.test(name) &&
+    !/^(?:an?|the|my|your|this|that|one|no|suspected multiple)\b/i.test(name) && !/[/:]/.test(name))
+    return (/^[aeiou][a-z]/i.test(name)?'an ':'a ')+name.replace(/^[A-Z](?=[a-z])/,c=>c.toLowerCase())
   return name
 }
 
@@ -30,6 +35,10 @@ function firstDecision(b:Budget,stage:Stage,lang:PatientLanguage,request:string)
     'Na consulta, reveja os tratamentos anteriores, as mudanças recentes e o que pode influenciar a indicação da terapia celular.',
     'Bahas pengobatan sebelumnya, perubahan terbaru, dan hal yang menentukan kelayakan terapi sel.',
     'Bincangkan rawatan terdahulu, perubahan terkini dan perkara yang menentukan kesesuaian terapi sel.')
+  if(stage==='consultation'){
+    const question=consultationQuestion(b.disease,request,lang)
+    if(question)return question
+  }
   if(/鼻咽癌|nasopharyng|nasofaring|nasofarínge/iu.test(subject) ||
      /癌|恶性肿瘤|carcinoma|c[aâ]ncer|kan[ks]er/i.test(subject) &&
      (!request.trim() || /病理.{0,12}(?:未|待)|分期.{0,8}(?:未|待)|(?:未|待).{0,9}分期|刚确诊|(?:stage|staging|est[aá]dio|estadiamento|stadium|peringkat).{0,24}(?:pending|unconfirmed|unknown|belum|pendente|desconhecido)|newly diagnosed/i.test(subject)))return tx(
@@ -78,9 +87,18 @@ export function visitOpening(b:Budget,stage:Stage,focus:string,lang:PatientLangu
   const topic=subject && !specialty.includes(subject) && !subject.includes(specialty) ? subject : ''
   const intro=tx(
     (topic?'关于'+topic+'，':'')+(/评估$/.test(direction)?'可以先咨询在中国做'+direction+'的安排。':'来华初诊可以先联系'+direction+'。'),
-    'For a first visit in China, you can contact the '+direction.replace(/^[A-Z](?=[a-z])/, c=>c.toLowerCase())+' team'+(topic?' about '+topic.replace(/^[A-Z](?=[a-z])/, c=>c.toLowerCase()):'')+'.',
+    'For a first visit in China, you can contact the '+direction.replace(/^the +/i,'').replace(/^[A-Z](?=[a-z])/, c=>c.toLowerCase())+' team'+(topic?' about '+topic.replace(/^[A-Z](?=[a-z])/, c=>c.toLowerCase()):'')+'.',
     'Você pode pedir uma primeira consulta na China em '+direction+(topic?' para conversar sobre '+topic:'')+'.',
     'Anda dapat menghubungi layanan '+direction+' di Tiongkok untuk konsultasi awal'+(topic?' mengenai '+topic:'')+'.',
     'Anda boleh menghubungi perkhidmatan '+direction+' di China untuk konsultasi awal'+(topic?' tentang '+topic:'')+'.')
-  return {intro,priority:firstDecision(b,stage,lang,request)}
+  const priority=firstDecision(b,stage,lang,request)
+  if(lang==='zh' && /^症状评估（[^）]+咨询）$/.test(b.disease))
+    return {intro:'你选择了'+b.disease.slice(5,-1)+'。只凭目前描述的症状，还不能确定病因。',priority}
+  if(lang==='zh' && direction==='相关专科'){
+    const about=topic && !/^综合医学评估$/.test(topic)?'关于'+topic+'，':''
+    return {intro:about+'出发前可以先联系我们，了解在中国该约哪类门诊、初诊能解决什么问题。',priority}
+  }
+  if(lang==='en' && direction==='the relevant specialty')
+    return {intro:'Before travelling, ask us which clinic in China can help'+(topic?' with '+topic:'')+' and what a first visit can clarify.',priority}
+  return {intro,priority}
 }
