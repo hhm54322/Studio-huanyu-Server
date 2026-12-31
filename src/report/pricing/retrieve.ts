@@ -6,7 +6,7 @@ import { resolvePackage } from './directory.js'
 import { SourceStore, schedule, dataDir, refreshInterval } from './refresh.js'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { lookupReferences, qdDocument } from './references.js'
+import { lookupReferences, qdDocument, warmVisitDirectories } from './references.js'
 import { annualExpiry, visible, hip, knee, spine, cart, dental, radiation } from './projects.js'
 import { lookupVolumes, centreIds } from './centres.js'
 import { publicDocument } from './publicDocument.js'
@@ -255,6 +255,7 @@ export function startPriceRefresh() {
     const startedAt = new Date().toISOString()
     const previousStartedAt = lastStartedAt
     lastStartedAt = startedAt
+    void warmVisitDirectories(!previousStartedAt).catch(()=>console.warn('Clinic directory refresh unavailable'))
     void refreshClinicGuides().catch(()=>console.warn('Clinic guide refresh unavailable'))
     void refreshDiscovery().catch(()=>console.warn('Literature discovery unavailable'))
     const { fees, counts, refs, exchange } = await refreshAll()

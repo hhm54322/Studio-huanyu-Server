@@ -218,6 +218,8 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
       uploadedFiles: row.uploaded_files,
       parsedFiles: row.parsed_files,
       report: await publicReport(row.report_result, row.locale, {
+        hasRecords: !!(row.uploaded_files?.length || row.parsed_files?.length),
+        gender: row.gender,
         dateOfBirth: row.date_of_birth,
         visitPurpose: row.visit_purpose,
         chiefComplaint: row.chief_complaint,

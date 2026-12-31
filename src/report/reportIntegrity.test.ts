@@ -59,7 +59,7 @@ test('reject and reconcile explicitly excluded procedures across all five langua
     ['pt','Avaliação','Tratamento excluído','Ressecção de segmento hepático'],
     ['ms','Penilaian','Penilaian sahaja','Lobektomi dan bayaran pembedahan'],
   ]){
-    const budget={standard,standardNote,alternative:'B',alternativeNote:'',uncertainty:'',disease:'QA',reminders:[],medical:[{item:'MRI',cny:[14,28]}, {item,cny:[100,200]}]}
+    const budget={standard,standardNote,alternative:'B',alternativeNote:'',uncertainty:'',disease:'QA',reminders:[],medical:[{item:locale==='en'?'Review of existing MRI':'MRI',cny:[14,28]}, {item,cny:[100,200]}]}
     assert.equal(inconsistentScope(budget),true)
     const input={aning:{budget,rate:7,team:{hospitals:[],timeline:[]},world:{routes:[{country:'China',method:standard,tech:'QA'}]}}}
     const output=freeView(input,locale) as GeneratedReport

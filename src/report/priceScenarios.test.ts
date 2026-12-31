@@ -57,7 +57,8 @@ test('keep unpriced core services and do not total a variable menu of additional
 test('one itemised estimate never assumes a discount for possible bundling', () => {
   const b = {...quote(),medical:[line('手术费','含手术操作，不另计耗材。'),line('内固定耗材费')]}
   reconcileScenarios(b,'zh')
-  assert.match(b.medical[0].note,/分开收取/)
+  assert.match(b.medical[0].note,/分别列出操作和耗材费用/)
+  assert.doesNotMatch(b.medical[0].note,/重复计费/)
   assert.doesNotMatch(b.medical[0].note,/不另计耗材/)
   assert.deepEqual(total(b.medical),[600,1600])
   b.medical = [line('Konsultasi','',[500,1500]),line('Berkas','bisa digabung ke biaya konsultasi atau dikenakan terpisah.')]

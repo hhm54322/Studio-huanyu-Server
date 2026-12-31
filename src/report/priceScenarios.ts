@@ -19,18 +19,18 @@ type Quote = Pick<Budget, 'standard' | 'alternative' | 'medical' | 'extras' | 'a
   'alternativeBasis' | 'alternativeNote' | 'alternativeDescription' | 'standardNote' | 'costAdvice' | 'planComparison'>
 const copy = {
   zh: {
-    separate: '本预算按操作费和耗材费分开收取估算。如医院按包价收费，请确认包含项目，已含的耗材不要重复计费。',
+    separate: '这里分别列出操作和耗材费用。如医院提供套餐，可先确认其中包含哪些耗材。',
     assessmentOnly: '仅含追加评估，不含治疗。是否增加检查由医生决定。',
     conditional: '是否需要补做检查由医生判断，先确认项目和次数，再核对增加的费用。',
-    extended: '包含基础评估及下列按需追加的评估，不含治疗。此金额已含基础评估费，请勿重复相加。',
-    independent: '两种情况分别估算，请勿相加。仅评估时参考门诊方案。治疗预算只在医生确认适用时供参考。',
+    extended: '需要进一步检查时，这笔费用包含初次评估和下方的补充评估，不含治疗。',
+    independent: '如果这次只做评估，先看门诊费用。医生确认适合治疗后，再按相应方案准备预算。',
   },
   en: {
-    separate: 'This estimate prices the procedure and supplies separately. Confirm the package contents and do not pay again for included supplies.',
+    separate: 'The procedure and supplies are priced separately here. If the hospital offers a package, check which supplies it includes.',
     assessmentOnly: 'Additional assessment only. Treatment is excluded. Your doctor will decide which tests are needed.',
     conditional: 'Your doctor will decide if further tests are needed. Check which tests and how many before budgeting for them.',
-    extended: 'Includes the initial assessment and the additional assessment below, without treatment. Do not add the initial fee again.',
-    independent: 'Use the outpatient estimate for assessment alone. The treatment estimate applies only if your doctor confirms suitability. Do not add the two estimates.',
+    extended: 'If further assessment is needed, this price covers the first visit and the extra assessment below. It excludes treatment.',
+    independent: 'For an assessment only, use the outpatient estimate. The treatment estimate applies if your doctor confirms that the treatment is suitable.',
   },
   id: {
     separate: 'Biaya tindakan dan bahan dihitung terpisah. Periksa isi paket agar bahan yang sudah termasuk tidak ditagih lagi.',

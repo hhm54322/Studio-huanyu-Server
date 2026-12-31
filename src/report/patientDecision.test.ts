@@ -10,7 +10,8 @@ import { clinicalDetails, impliesSingleTrip } from './clinicalDetails.js'
 import { visitOpening } from './visitOpening.js'
 import { recoverPurpose, safetyAdvice } from './clinicalPurpose.js'
 import { careDirection } from './careDirection.js'
-import { matchesScreeningMenu, applyScreeningMenu } from './screening.js'
+import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
+import { matchesScreeningMenu, applyScreeningMenu, screeningSections } from './screening.js'
 import { screenedPackages, screeningMenu, menuDigest } from './pricing/screeningMenu.js'
 import { attachProviderNotice, noticeFor } from './pricing/providerNotice.js'
 import { matchesReference } from './pricing/references.js'
@@ -38,6 +39,51 @@ function example(need:string,clinic=provider('北京清华长庚医院','北京'
     }
   } as unknown as GeneratedReport
 }
+
+test('the screening menu supplies complete packages for an unqualified enquiry only',()=>{
+  for(const lang of languages)for(const gender of ['male','female'] as const){
+    const basicInfo={gender,visitPurpose:'premium_checkup',chiefComplaint:'',careNeedOther:''}
+    const data={basicInfo,uploadedFiles:[],parsedFiles:[],locale:lang} as unknown as ReportSubmissionInput
+    const tier=screenedPackages[gender==='female'?0:1]
+    const draft=screeningSections(data,lang,[menu()])
+    assert.ok(draft)
+    const {budget:b,sites}=draft
+    assert.deepEqual(b.medical.map(x=>x.cny),[[tier.business.cny,tier.business.cny]])
+    assert.deepEqual(b.alternativeCny,[tier.simple.cny,tier.simple.cny])
+    assert.ok(b.medical[0].item===b.standard && b.standard!==b.alternative)
+    if(lang!=='zh')assert.doesNotMatch(JSON.stringify([sites,b]),/\p{Script=Han}/u)
+    const base=example('')
+    Object.assign(base.aning.team,sites)
+    Object.assign(base.aning.budget,b)
+    base.aning.pricing!.screeningExample=gender
+    const r=structuredClone(base)
+    applyScreeningMenu(r,lang,'','',basicInfo)
+    assert.equal(r.aning.pricing?.budgetBasis?.source,'btScreen')
+    assert.deepEqual(r.aning.world.routes.map(x=>x.local),[b.medical[0].cny,b.alternativeCny])
+    for(const reason of ['extra','wrongVariant','otherClinic','child','records','expired','changedItem','wrongUnit','digest','missing']){
+      const x=structuredClone(base),a=x.aning,p={...basicInfo,dateOfBirth:'',hasRecords:false}
+      if(reason==='extra')p.chiefComplaint='体检加基因检测'
+      if(reason==='wrongVariant')Object.assign(p,{gender:gender==='female'?'male':'female'})
+      if(reason==='child')p.dateOfBirth=new Date().getUTCFullYear()+'-01-01'
+      if(reason==='records')p.hasRecords=true
+      if(reason==='otherClinic')a.team.hospitals[0].name='Other clinic'
+      if(reason==='expired')a.pricing!.references![0].checkedAt=new Date(Date.now()-21600001).toISOString()
+      if(reason==='changedItem')a.budget.medical[0].item+=' + MRI'
+      if(reason==='wrongUnit')a.budget.medical.push({...a.budget.medical[0]})
+      if(reason==='digest')a.pricing!.references![0].digest='a'.repeat(64)
+      if(reason==='missing')a.pricing!.references=[]
+      applyScreeningMenu(x,lang,'',p.dateOfBirth,p)
+      assert.ok(a.budget.medical.every(row=>!row.cny),reason)
+      assert.ok(!a.budget.alternativeCny && a.world.routes.every(row=>!row.local && !row.usd),reason)
+    }
+    for(const patch of [{chiefComplaint:'指定其他医院'},{insurance:'social'},{careNeedOther:'other test'},
+      {expectedTreatmentTime:'consult_only'},{gender:'other'},{dateOfBirth:new Date().getUTCFullYear()+'-01-01'}]){
+      assert.equal(screeningSections({...data,basicInfo:{...data.basicInfo,...patch}} as ReportSubmissionInput,lang,[menu()]),undefined)
+    }
+    assert.equal(screeningSections(data,lang,[]),undefined)
+    assert.equal(screeningSections(data,lang,[menu(),menu()]),undefined)
+  }
+})
 
 test('match the actual screening menu, including coverage and expiry in each language',()=>{
   const queries=['基础体检，含血常规和心电图','Basic check-up with CBC and ECG',
@@ -102,6 +148,75 @@ function cellReview(q=question,clinic=provider('Jiahui International Cancer Cent
   ]
   return r
 }
+test('hospital fee hints name optional services and keep the self-pay budget independent',()=>{
+  for(const [lang,fee,extra] of [
+    ['zh','常规方案价待询院方；短住、额外检查另计。','短住、额外检查'],
+    ['en','Price on request. Additional tests are charged separately.','Additional tests'],
+  ] as const){
+    const r=example('follow-up consultation',provider('Outpatient centre','Beijing'))
+    const h=r.aning.team.hospitals[0]
+    h.fee=fee
+    const before=structuredClone(r.aning.budget.medical)
+    alignProviders(r,lang)
+    assert.equal(h.fee,extra)
+    assert.match(h.feeLabel!,/可能另收费|extra charges/i)
+    assert.deepEqual(r.aning.budget.medical,before)
+    h.fee=lang==='zh'?'诊查费待询院方。':'Quote pending.'
+    alignProviders(r,lang)
+    assert.doesNotMatch(h.fee,/待询|pending/i)
+  }
+})
+
+test('a service source does not set a price or transfer a treatment to a research centre',()=>{
+  const j=ref('shJiahui','https://www.jiahui.com/service/19')
+  const t=ref('nkHeme','https://medical.nankai.edu.cn/2023/0406/c6621a508564/page.htm')
+  const r=cellReview('lymphoma CAR-T options')
+  const other=provider('Tianjin First Central Hospital','Tianjin')
+  r.aning.team.hospitals.push(other)
+  const h=r.aning.team.hospitals[1]
+  const before=structuredClone(r.aning.budget.medical)
+  assert.deepEqual(serviceRequests(r,'en'),['shJiahui','nkHeme'])
+  for (const refs of [[j,j],[{...j,url:t.url}],[{...j,digest:''}],[{...j,checkedAt:'2020-01-01'}]]) {
+    attachProviderNotice(r,'en',refs)
+    assert.equal(h.tech,'')
+  }
+  attachProviderNotice(r,'en',[j,t])
+  assert.match(h.tech,/hospital care/)
+  assert.match(other.profile,/study CAR-T/)
+  assert.match(other.tech,/whether the hospital accepts/)
+  assert.equal(h.fee,'')
+  assert.equal(other.fee,'')
+  assert.equal(r.aning.team.hospitals[0].profile,'')
+  assert.deepEqual(r.aning.budget.medical,before)
+  h.city='Beijing'
+  assert.deepEqual(serviceRequests(r,'zh'),['nkHeme'])
+  r.aning.budget.standard='Consultation'
+  r.aning.budget.disease='Knee pain'
+  assert.deepEqual(serviceRequests(r,'zh'),[])
+})
+
+test('a priced review of a partial treatment budget cannot be paired with an unrelated treatment overseas',()=>{
+  for(const method of ['Salvage chemotherapy and transplant', 'Listed pre-treatment assessment']){
+    const r=cellReview(), {budget:b,world:w}=r.aning
+    b.alternative='Listed pre-treatment assessment'
+    b.alternativeBasis='independent'
+    b.alternativeCny=[500,900]
+    b.alternativeNote='This covers only the assessment, not treatment.'
+    b.medical.push({item:'Pathology review',note:'Existing slides',cny:[500,900]})
+    w.routes[0].method=b.standard
+    w.routes[1].method=b.alternative
+    w.routes.push(
+      {...approach('United States'),currency:'USD',method:b.standard,tech:'Cell therapy'},
+      {...approach('United States'),currency:'USD',method,tech:method,local:[100,200],usd:[100,200]},
+    )
+    const before=structuredClone(b.medical)
+    alignComparison(r,'en')
+    assert.deepEqual(w.routes[3].local,method===b.alternative?[100,200]:null)
+    assert.deepEqual(w.routes[3].usd,method===b.alternative?[100,200]:null)
+    assert.deepEqual(b.medical,before)
+    assert.deepEqual(b.alternativeCny,[500,900])
+  }
+})
 test('a hospital drug notice cannot change a subtotal, treatment quote, alternative or any other clinic',()=>{
   for(const lang of languages){
     const r=cellReview(),a=r.aning
@@ -260,6 +375,59 @@ test('the subject of a visit comes from the request, not the cost of an assumed 
   assert.equal(safetyAdvice('This is not an emergency.','en'),'')
   b.message=source
   assert.equal(recoverPurpose(b,'zh',()=>false),source.split('。')[0]+'。')
+})
+
+test('fees and service descriptions come from one domestic plan in every patient language',()=>{
+  const rows: [PatientLanguage,string,string,string,string,string,string][]=[
+    ['zh','中国','专科初诊','门诊诊查费','加做影像检查','含本次初诊和影像检查','在门诊做手术'],
+    ['en','China','First visit','Office consultation fee','Additional imaging','Includes a visit and imaging','Open surgery'],
+    ['pt','China','Primeira consulta','Consulta médica','Exames adicionais','Inclui consulta e exames de imagem','Cirurgia aberta'],
+    ['id','Tiongkok','Konsultasi awal','Konsultasi dokter','Tes tambahan','Mencakup konsultasi dan pencitraan','Bedah terbuka'],
+    ['ms','China','Konsultasi pertama','Caj konsultasi','Ujian tambahan','Termasuk konsultasi dan pengimejan','Pembedahan terbuka']
+  ]
+  for(const [lang,country,standard,item,alternative,note,conflict] of rows){
+    const r=example(standard)
+    const {budget:b,world:w}=r.aning
+    Object.assign(b,{standard,standardNote:item,alternative,alternativeNote:note,
+      medical:[{item,cny:[80,100],note:item}],alternativeCny:[360,500],schedule:{trips:[],reviewOnly:true}})
+    for(const [i,row] of w.routes.entries()){
+      Object.assign(row,{country,method:i?alternative:standard,local:i?b.alternativeCny:b.medical[0].cny,
+        tech:conflict,wait:conflict,outcome:conflict,experience:conflict})
+    }
+    alignComparison(r,lang)
+    assert.deepEqual(w.routes.map(x=>x.local),[[80,100],[360,500]])
+    assert.equal(w.routes[0].tech,item,lang)
+    assert.equal(w.routes[1].tech,note,lang)
+    assert.ok(!JSON.stringify(w.routes).includes(conflict),lang)
+    assert.notEqual(w.routes[0].outcome,w.routes[1].outcome)
+    if(lang!=='zh')assert.doesNotMatch(JSON.stringify(w.routes),/\p{Script=Han}/u)
+  }
+})
+
+test('a plan does not authorize delivery and a combined service is not a consultation alone',()=>{
+  for(const [lang,country,method,note,wrong,check] of [
+    ['en','China','Assessment plus provisional radiotherapy planning if a radiotherapy indication is confirmed',
+      'Only applicable if the specialist recommends planning.','Surgery with reconstruction',/separate step/i],
+    ['id','Tiongkok','Konsultasi kedua + radioterapi presisi','Mencakup konsultasi kedua, simulasi, perencanaan, dan fraksi radioterapi presisi.',
+      'Bedah terbuka',/target/],
+    ['ms','China','Penyahmampatan lumbar tanpa fusi','Termasuk pembedahan penyahmampatan dan susulan.',
+      'Dekompresi dan fusi',/saraf/]
+  ] as const) {
+    const first=lang==='en'?'First visit':lang==='id'?'Konsultasi awal':'Konsultasi pertama'
+    const r=example(first)
+    const {budget:b,world:w}=r.aning
+    w.routes[0].method=first
+    b.alternative=method
+    b.alternativeNote=note
+    b.alternativeCny=[7500,11000]
+    w.routes[0].country=country
+    Object.assign(w.routes[1],{country,method,tech:wrong,outcome:wrong,local:b.alternativeCny})
+    alignComparison(r,lang)
+    assert.ok(!JSON.stringify(w.routes[1]).includes(wrong),lang)
+    assert.match(w.routes[1].outcome,check,lang)
+    assert.deepEqual(w.routes[1].local,b.alternativeCny)
+  }
+  assert.match(clinicalDetails('Penyahmampatan lumbar tanpa fusi','surgery','ms')!.outcome,/saraf/)
 })
 
 test('clinical comparisons explain the specified service, without delivering a course at a visit',()=>{
@@ -513,7 +681,7 @@ test('branch capabilities require the right site and are never used as a price',
 
 
 import { linkedByHospital, internationalCourse, courseFields, type CourseOffer } from './pricing/internationalCart.js'
-import { noticeRequests } from './pricing/providerNotice.js'
+import { noticeRequests, serviceRequests } from './pricing/providerNotice.js'
 import { shanghaiCentre } from './pricing/centreIdentity.js'
 const courseRecord=()=>({
   ...ref('shSinoCourse',internationalCourse.url,'45e09c3bc80410fa9e26e9dd47118bec0d342d6fb253f574648a6607caed145d'),
@@ -580,10 +748,23 @@ test('a conditionally applicable CAR-T package includes the product and both adm
     assert.deepEqual(noticeRequests(r),['shSinoCourse'],q)
     assert.deepEqual(clinicGuides(r),['sinoCenter'])
     patientWording(r,lang)
-    attachProviderNotice(r,lang,[notice(),courseRecord()])
+    const summary=attachProviderNotice(r,lang,[notice(),courseRecord()])
+    assert.ok(summary)
+    assert.equal(summary.interpretation.length,3)
+    assert.match(summary.warning.replace(/\D/g,''),/1751766|17500001766000/)
+    assert.match(summary.interpretation[0],/免费评估病历|free review|gratuitamente|secara gratis|percuma/)
+    assert.match(summary.interpretation[1],/2.+21/)
+    if(lang!=='zh')assert.doesNotMatch(JSON.stringify(summary),/\p{Script=Han}/u)
     describeAccess(r,lang,guides)
     const digits=(s:string)=>s.replace(/\D/g,'')
     assert.match(digits(h.fee),/1751766|17500001766000/)
+    if(lang==='zh'||lang==='en'){
+      assert.match(h.reason,lang==='zh'?/免费评估病历.*分项报价/:/no charge.*itemised quote/)
+      assert.match(h.fee,lang==='zh'?/制剂和两次住院/:/product and care during both hospital stays/i)
+      assert.match(h.tech,lang==='zh'?/桥接治疗.*额外住院.*另计/:/Bridging therapy.*extra days.*separate/i)
+      assert.doesNotMatch([h.fee,h.tech,summary.warning,a.budget.planComparison].join(' '),
+        /相加|重叠|请勿|不与表内|overlap|do not add|not be added/i)
+    }
     assert.match(digits(h.tech),/1151166|11500001166000/)
     assert.match(digits(h.tech),/60/)
     assert.match(digits(h.tech),/221/)
@@ -603,7 +784,10 @@ test('a conditionally applicable CAR-T package includes the product and both adm
     changed.courseOffer={published:'2026-12',total:[1813000,1836000],product:[1183000,1206000],
       admissions:630000,deposit:650000,journey:true}
     changed.digest='32d9210695c0c360711e60a7a8a6b93425266b8d7b4b03b3dd3f66f8aa9d6644'
-    attachProviderNotice(r,lang,[changed])
+    const update=attachProviderNotice(r,lang,[changed])
+    assert.ok(update)
+    assert.match(digits(update.warning),/18131836|18130001836000/)
+    assert.doesNotMatch(digits(update.warning),/1751766|17500001766000/)
     const after=structuredClone(r)
     assert.match(digits(h.fee),/18131836|18130001836000/)
     assert.match(digits(h.tech),/11831206|11830001206000/)
@@ -642,4 +826,40 @@ test('preparation aliases survive the first read, but mismatched scope, hospital
   const r=report()
   r.aning.budget.schedule!.reviewOnly=true
   assert.deepEqual(noticeRequests(r),[])
+})
+
+test('a general course budget is independent of the hospital shortlist and never priced on another provider card',()=>{
+  const cases=[
+    ['zh','弥漫大B细胞淋巴瘤复发，来华做CAR-T的费用和住院时间？'],
+    ['en','Relapsed lymphoma. How much would a course of CAR-T cost in China?'],
+    ['pt','Quanto custa o tratamento de linfoma recorrente com CAR-T na China? Qual o orçamento?'],
+    ['id','Berapa biaya CAR-T untuk limfoma yang kambuh di Tiongkok?'],
+    ['ms','Berapa kos CAR-T untuk limfoma berulang di China?'],
+  ] as const
+  for(const [lang,q] of cases){
+    const r=cellReview(q,provider('天津市第一中心医院','天津'))
+    const before=structuredClone(r.aning.team),b=r.aning.budget
+    const ledger=structuredClone(b.medical)
+    assert.deepEqual(noticeRequests(r),['shSinoCourse'],lang)
+    const price=courseRecord()
+    const reference=attachProviderNotice(r,lang,[price])
+    assert.ok(reference)
+    assert.match(reference.warning,lang==='zh'?/上海曜影医院/:/SinoUnited/)
+    const example=b.planComparison
+    assert.ok(example && (lang==='zh'?/上海曜影医院/:/SinoUnited/).test(example))
+    assert.deepEqual(r.aning.team,before)
+    assert.deepEqual(b.medical,ledger)
+    attachProviderNotice(r,lang,[price])
+    assert.equal(b.planComparison,example)
+    for(const invalid of [[],[price,price],[{...price,checkedAt:new Date(Date.now()-7*3600000).toISOString()}]]){
+      assert.equal(attachProviderNotice(r,lang,invalid),undefined)
+      assert.ok(!b.planComparison)
+    }
+    for(const m of b.medical)m.cny=[100,200]
+    assert.equal(attachProviderNotice(r,lang,[price]),undefined)
+    assert.ok(!b.planComparison)
+    for(const choice of ['天津市第一中心医院','只考虑公立医院','PUMCH only','hospital público','hanya Jakarta','hospital kerajaan']){
+      assert.deepEqual(noticeRequests(cellReview(q+' '+choice)),[],choice)
+    }
+  }
 })

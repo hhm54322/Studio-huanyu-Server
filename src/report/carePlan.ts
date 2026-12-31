@@ -1,6 +1,7 @@
 import { interventionAtVisit } from './visitStageCheck.js'
 import { consultationFollowUp } from './consultationFollowUp.js'
 import { withoutInstructions } from './editorial.js'
+import { receiptClaim } from './knowledgeScope.js'
 import { visitOpening } from './visitOpening.js'
 import { dentalDecision, preservationVisit } from './dentalVisit.js'
 import { recoverPurpose } from './clinicalPurpose.js'
@@ -271,7 +272,7 @@ const nextStepBenefit = /专业(?:版|报告|评估)|收费评估|付费|(?:prof
 const sold = /精确报价|准确报价|保证|锁定|精准费用|精准报价|专属通道|直接支付|升级后再确认|准确(?:率|到)|[±%％]|快速出具|无须等待|当天出|优先预约|guarantee|exact (?:cost|quote|fee)|fixed quote|precise cost|preço exato|valor exato|biaya pasti|kos tepat/i
 const tiedToTreatment = /住院天数|住院安排|手术费|手术耗材|治疗费用取决|手术和麻醉|麻醉方式|住院时间|治疗次数|放疗次数|放疗计划|手术入路|手术方式|住院与|质子放疗费|implants?|anaesthesia|surgical fees?|length of (?:your )?(?:hospital|inpatient) stay|radiation sessions|tempo de internação|internação|rawat inap|tempoh kemasukan/i
 
-export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,request=report.need) {
+export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,request=report.need,enquiry=false) {
   const a=report.aning
   const {budget:b,team:t}=a
   if(!b?.standard||triageOnly(b)||t?.timeline?.length!==4||!b.medical?.length)return
@@ -296,10 +297,10 @@ export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,reques
   const sep=lang==='zh'?'':' '
   const oral=preservationVisit([request,b.standard,b.disease].join(' ')) ?
     dentalDecision(lang,[request,b.standard,b.disease].join(' ')):undefined
-  if(notReady(b.message,review)||b.message.length<(lang==='zh'?29:68)||/^(?:Worth |Vier |Awab[, ]|这位患者|Ainda não dá para|暂(?:时)?无法|现在还无法|无法确定)|^不能确定|收费口径|唯一的前提|初诊可完成|确认能否接诊并获取|your eligibility (?:is|has been) confirmed|十分可行|我建议您先|唯一前提|前提是先|先做完|一律|诊断已经明确|唯一可行|无法判断是否适合来华|没有资料就|需先补|优先补齐|先拿到|你已带|你已经上传|资料显示你已|必须先|患者主诉|先完成.+再|cannot assess whether|cannot travel|cannot come to China|needs a diagnosis first|ke China hanya selepas/i.test(b.message) ||
+  if(enquiry||receiptClaim.test(b.message)||notReady(b.message,review)||b.message.length<(lang==='zh'?29:68)||/^(?:Worth |Vier |Awab[, ]|这位患者|Ainda não dá para|暂(?:时)?无法|现在还无法|无法确定)|^不能确定|收费口径|唯一的前提|初诊可完成|确认能否接诊并获取|your eligibility (?:is|has been) confirmed|十分可行|我建议您先|唯一前提|前提是先|先做完|一律|诊断已经明确|唯一可行|无法判断是否适合来华|没有资料就|需先补|优先补齐|先拿到|你已带|你已经上传|资料显示你已|必须先|患者主诉|先完成.+再|cannot assess whether|cannot travel|cannot come to China|needs a diagnosis first|ke China hanya selepas/i.test(b.message) ||
     (b.score===null && /评分|feasibility score/i.test(b.message)) ||
     (oral && !/牙[髓根]|根管|保(?:住|留|牙)|龋|拔牙|充填|endodont|root canal|pulp|restor|salur(?:an)? akar|restaur|canal|mempertahankan|diselamatkan/i.test(b.message))){
-    const decision = recoverPurpose(b,lang,text=>notReady(text,review))
+    const decision = enquiry || receiptClaim.test(b.message) ? undefined : recoverPurpose(b,lang,text=>notReady(text,review))
     if(oral){
       b.message=[oral.intro,value].filter(Boolean).join(sep)+'\n'+oral.priority
     } else if(decision) {
@@ -323,7 +324,7 @@ export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,reques
         'Anda atau keluarga boleh bertanya tentang hospital di China sekarang. Kami boleh membantu menyemak caj yang termasuk dalam “'+item+'” dan lawatan yang memerlukan kehadiran anda.')
       : consultationFollowUp(b,lang,request,item,evidence))
   }
-  if(notReady(b.uncertainty,review)||b.uncertainty.length<(lang==='zh'?10:21)||b.uncertainty.length>(lang==='zh'?115:325)||
+  if(enquiry||notReady(b.uncertainty,review)||b.uncertainty.length<(lang==='zh'?10:21)||b.uncertainty.length>(lang==='zh'?115:325)||
     /待核实|待确认|未提供|^(?:无法|暂时|我们手上|不确定|有待)|还无法给|唯一的不确定|其他均|唯一还不确定|需先确认|必须先|不能确定费用|we can't say|not yet clear whether/i.test(b.uncertainty))b.uncertainty=oral?.uncertainty??concern
   const upgrade=tx('初诊可以先从你的描述开始。若你希望在出发前比较方案，专业评估可以结合已有资料梳理可选医院、专科方向、收费项目和需要面诊确认的问题。',
     'You can request a visit based on what you tell us. A professional review uses the records you have to compare options, suitable centres, fees and questions for the consultation.',

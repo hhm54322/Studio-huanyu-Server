@@ -16,7 +16,7 @@ type Range=[number,number]
 
 // These labels describe the service on the appointment, never the treatment
 // for a disease. A department with no reviewed local label is not substituted.
-const departments:Record<string,[string,string,string,string]>={
+export const departments:Record<string,[string,string,string,string]>={
   '血液科':['Hematology','Hematologia','Hematologi','Hematologi'],
   '血液内科':['Hematology','Hematologia','Hematologi','Hematologi'],
   '骨科':['Orthopedics','Ortopedia','Ortopedi','Ortopedik'],
@@ -37,6 +37,12 @@ const departments:Record<string,[string,string,string,string]>={
   '中医科':['Traditional Chinese medicine','Medicina tradicional chinesa','Pengobatan tradisional Tiongkok','Perubatan tradisional Cina'],
   '肿瘤内科':['Medical oncology','Oncologia clínica','Onkologi medis','Onkologi perubatan'],
   '乳腺外科':['Breast surgery','Cirurgia da mama','Bedah payudara','Pembedahan payudara'],
+  '耳鼻喉科':['ENT','Otorrinolaringologia','THT','Otorinolaringologi'],
+  '肝脏外科':['Liver surgery','Cirurgia hepática','Bedah hati','Pembedahan hati'],
+  '肝胆外科':['Hepatobiliary surgery','Cirurgia hepatobiliar','Bedah hepatobilier','Pembedahan hepatobiliari'],
+  '脊柱外科':['Spine surgery','Cirurgia da coluna','Bedah tulang belakang','Pembedahan tulang belakang'],
+  '妇产科':['Obstetrics and gynecology','Ginecologia e obstetrícia','Obstetri dan ginekologi','Obstetrik dan ginekologi'],
+  '呼吸与危重症医学科':['Pulmonary and critical care medicine','Pneumologia e medicina intensiva','Pulmonologi dan perawatan intensif','Perubatan pernafasan dan rawatan rapi'],
 }
 export function pairRequest(input:ReportSubmissionInput){
   const p=input.basicInfo

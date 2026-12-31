@@ -188,9 +188,17 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
       /持有|先做|再决定是否|国际医疗|首选|推荐度|最快|最短|首家|直接|优选|贴合度/.test(h.highlight||'')) h.highlight=goal
     if(h.highlight===h.level || h.highlight===h.serviceLabel)delete h.highlight
     if(h.serviceLabel===h.level || (h.serviceLabel && (h.serviceLabel.length>58 ||
-       /to verify|disahkan|dikonfirmasi|a verificar|a confirmar|待确认|另核|已核实|待核|未证实/i.test(h.serviceLabel))))delete h.serviceLabel
+       /to verify|disahkan|dikonfirmasi|a verificar|a confirmar|待确认|待询|另核|已核实|待核|未证实/i.test(h.serviceLabel))))delete h.serviceLabel
     h.wait=reason.wait
-    if(placeholder(h.fee) || /^\s*[\d￥$]|[¥￥$€£]|(?:CNY|RMB|USD)\s*[\d,.]|[\d.,]+\s*(?:万|元)/iu.test(h.fee) ||
+    // Keep concrete conditional charges when retiring an old pricing status.
+    // The hospital card does not inherit a total from the general care plan.
+    const pendingFee=/待询|待报价|待估|未公布.{0,5}价|暂无报价|需向院方询价|quote pending|price (?:on request|not listed)|pricing to be confirmed/i
+    const separately=lang==='zh' ? h.fee?.match(/^[^。；\d]*(?:待询|待报价|暂无报价)[^。；\d]*[；。]([^；。￥¥$€£\d]{2,54})另(?:计|收费|收)[。 ]*$/)?.[1] :
+      lang==='en' ? h.fee?.match(/^(?:quote pending|price on request|pricing to be confirmed)[.;] +([^.;$£€\d]{2,96}?) (?:(?:are|is) )?(?:charged separately|extra)[. ]*$/i)?.[1] : undefined
+    if(separately) {
+      h.fee=separately
+      h.feeLabel=lang==='zh'?'可能另收费的项目':'Possible extra charges'
+    } else if(pendingFee.test(h.fee) || placeholder(h.fee) || /^\s*[\d￥$]|[¥￥$€£]|(?:CNY|RMB|USD)\s*[\d,.]|[\d.,]+\s*(?:万|元)/iu.test(h.fee) ||
         /向院方索取|request an itemised/i.test(h.fee)){
       const item=b.medical.find(x=>!x.cny) ?? b.medical.filter(x=>x.cny).sort((x,y)=>y.cny![1]-x.cny![1])[0]
       h.fee=item?.item||b.standard
@@ -199,8 +207,8 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
     h.profile=(h.profile||'').replace(genericProfile,'').trim()
     if(known)h.profile=department
     if(changeDirection || placeholder(h.profile) || incidental.test(h.profile) || promise.test(h.profile) || emptyReason.test(h.profile) ||
-      /合作机构资料|团队介绍|专家名单|名单含|(?:(?:dr|prof)\. )|doctor profiles|SinoUnited.{1,25}中心，血液科|治疗周期短|实际已|专家名|专科服务待|平台另列|同一院区/i.test(h.profile))h.profile=natural
-    if(changeDirection || placeholder(h.tech) || premature.test(h.tech) || promise.test(h.tech) ||
+      /合作机构资料|需院方复核接诊条件|团队介绍|专家名单|名单含|(?:(?:dr|prof)\. )|doctor profiles|SinoUnited.{1,25}中心，血液科|治疗周期短|实际已|专家名|专科服务待|平台另列|同一院区/i.test(h.profile))h.profile=natural
+    if(changeDirection || placeholder(h.tech) || /须核实|公开资料未列|需核实是否可接诊|service details (?:unavailable|not listed)/i.test(h.tech) || premature.test(h.tech) || promise.test(h.tech) ||
       crossLink.test(h.tech) || /疗效|精准度更高|独有|reported|回输到恢复|首例/.test(h.tech)){
       h.tech=review ? tx('带上已有资料，问清哪些结论可以直接采用、哪些需要补查。',
         'Bring what you have and ask which findings can be used and what else would help.',
@@ -215,7 +223,7 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
     if(placeholder(h.fit) || changeDirection || improper(h.fit) || emptyReason.test(h.fit) ||
       /快速|无需|先做|刚确诊、希望尽快|(?:首选|优先去)|先补|先查|资料齐(?:全|备)|only if you have/i.test(h.fit)) h.fit=reason.fit
     if(placeholder(h.reason) || changeDirection || improper(h.reason) || emptyReason.test(h.reason) ||
-      /先做|先补|首选|首推|优先去|直通|方案衔接|优先级|可直接|有待核|historical case|reported pathway|^可行$/i.test(h.reason)) {
+      /可同时安排|可以同时安排|can arrange.{0,45}(?:in one|at the same time)|先做|先补|首选|首推|优先去|直通|方案衔接|优先级|可直接|有待核|historical case|reported pathway|^直接对应.{0,64}诉求|verify (?:scope|access first)\b|^可行$/i.test(h.reason)) {
       h.reason=reason.question
     }
     const summary=h.choiceSummary || ''

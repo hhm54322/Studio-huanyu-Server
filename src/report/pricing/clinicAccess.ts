@@ -17,6 +17,7 @@ type Site = GeneratedReport['aning']['team']['hospitals'][number]
 type Ref = NonNullable<Evidence['references']>[number]
 const key=(s:string)=>clean(s||'').replace(/[\p{P}]+/gu,'')
 const inList=(name:string,options:string[])=>options.some(v=>key(v)===key(name))
+const breastCare=/乳腺(?:外科|专科|肿瘤|疾病|癌)|乳癌|breast (?:surgery|specialist|tumou?r|cancer|lump|clinic|carcinoma)|mastologia|(?:câncer|cirurgia|nódulo) (?:de|da) mama|payudara/iu
 function resources(h:Site,topic:string):GuideKey[]{
   if(!h?.name || !h.city)return []
   if(inList(h.city,['天津','天津市','Tianjin'])){
@@ -45,7 +46,7 @@ function resources(h:Site,topic:string):GuideKey[]{
   if(sameCentre(h,'cicams'))return ['cicamsReview','idcicams']
   if(inList(h.city,['北京','北京市','Beijing','Pequim'])){
     if(inList(h.name,['北京大学肿瘤医院','Peking University Cancer Hospital','Hospital de Câncer da Universidade de Pequim',
-      'Rumah Sakit Kanker Universitas Peking','Hospital Kanser Universiti Peking']))return ['pkucApp','idbjcancer']
+      'Rumah Sakit Kanker Universitas Peking','Hospital Kanser Universiti Peking']))return breastCare.test(topic) ? ['pkucApp','idbjcancer','pkuBreastCentre'] : ['pkucApp','idbjcancer']
     if(inList(h.name,['北京清华长庚医院','Beijing Tsinghua Changgung Hospital','Hospital Beijing Tsinghua Changgung',
        'Hospital Changgeng Tsinghua Beijing','Rumah Sakit Tsinghua Changgung Beijing','Rumah Sakit Umum Beijing Tsinghua Changgung',
        'Rumah Sakit Beijing Tsinghua Changgung','Rumah Sakit Changgeng Tsinghua Universitas Beijing']))return ['btIntl']
@@ -61,10 +62,19 @@ function resources(h:Site,topic:string):GuideKey[]{
       'Shanghai Proton and Heavy Ion Hospital','Shanghai Proton and Heavy Ion Centre','SPHIC']))return ['sphicReg']
     if(inList(h.name,['复旦大学附属中山医院','Zhongshan Hospital Affiliated to Fudan University',
       'Zhongshan Hospital, Fudan University']))return ['idsz']
+    if(breastCare.test(topic) && inList(h.name,[
+       '上海交通大学医学院附属瑞金医院','上海瑞金医院','瑞金医院','Ruijin Hospital',
+       'Ruijin Hospital, Shanghai Jiao Tong University School of Medicine',
+       'Ruijin Hospital Affiliated to Shanghai Jiao Tong University School of Medicine',
+       'Ruijin Hospital affiliated with Shanghai Jiao Tong University School of Medicine',
+       'Rumah Sakit Ruijin yang Berafiliasi dengan Fakultas Kedokteran Universitas Jiao Tong Shanghai',
+       'Hospital Ruijin','Rumah Sakit Ruijin',
+    ]))return ['ruijinBreast']
     if(inList(h.name,['复旦大学附属肿瘤医院','Fudan University Shanghai Cancer Center',
        'Rumah Sakit Kanker Afiliasi Universitas Fudan','Hospital Kanser Gabungan Universiti Fudan',
        'Hospital de Oncologia Afiliado da Universidade Fudan','Hospital Kanser Bersekutu Universiti Fudan',
-       'Hospital Kanser bersekutu dengan Universiti Fudan','Hospital de Câncer da Universidade Fudan','Centro de Câncer de Xangai da Universidade Fudan']))return ['fudanVisit','fudanPath','idshca']
+       'Hospital Kanser bersekutu dengan Universiti Fudan','Hospital de Câncer da Universidade Fudan','Centro de Câncer de Xangai da Universidade Fudan']))return breastCare.test(topic)
+      ? ['fudanVisit','fudanPath','idshca','fudanBreast'] : ['fudanVisit','fudanPath','idshca']
     if(inList(h.name,['嘉会国际肿瘤中心','上海嘉会国际肿瘤中心','Jiahui International Cancer Center',
       'Centro Internacional de Câncer Jiahui','Pusat Kanker Internasional Jiahui','Pusat Kanser Antarabangsa Jiahui']))return ['jiccVisit']
   }
@@ -131,6 +141,21 @@ export function describeAccess(report:GeneratedReport,lang:PatientLanguage,refs:
             'O centro internacional ajuda a agendar consultas diferenciadas com especialistas e oferece orientação de enfermagem. Pergunte se atende a sua especialidade e quais taxas são cobradas à parte.',
             'Pusat layanan internasional membantu pendaftaran ke klinik spesialis eksekutif dan menyediakan panduan perawat. Tanyakan apakah bidang yang Anda butuhkan tersedia dan berapa biaya tambahannya.',
             'Pusat antarabangsa membantu menempah temu janji pakar melalui perkhidmatan khas dan menyediakan bimbingan jururawat. Tanya sama ada kepakaran yang diperlukan tersedia dan berapa caj tambahannya.')
+          break
+        case 'pkuBreastCentre':
+          h.highlight=tx('保乳与乳房重建评估','Breast conservation and reconstruction','Conservação e reconstrução da mama',
+            'Konservasi dan rekonstruksi payudara','Pemuliharaan dan pembinaan semula payudara')
+          h.profile=tx('乳腺癌预防治疗中心开展超声引导下穿刺活检、保乳治疗和乳房重建。',
+            'The breast centre offers ultrasound-guided biopsy, breast-conserving treatment and breast reconstruction.',
+            'O centro realiza biópsia guiada por ultrassom, tratamento conservador e reconstrução da mama.',
+            'Pusat ini menyediakan biopsi dengan panduan USG, terapi konservasi payudara, dan rekonstruksi payudara.',
+            'Pusat ini menyediakan biopsi berpandukan ultrabunyi, rawatan pemuliharaan payudara dan pembinaan semula payudara.')
+          h.fit=tx('如需讨论手术，希望了解能否保乳或何时适合重建。',
+            'A possible choice if you want to discuss breast conservation or the timing of reconstruction.',
+            'Para quem quer discutir se é possível preservar a mama ou quando considerar a reconstrução.',
+            'Bila ingin membahas kemungkinan mempertahankan payudara atau waktu rekonstruksi.',
+            'Jika anda ingin membincangkan kemungkinan mengekalkan payudara atau masa yang sesuai untuk pembinaan semula.')
+          h.choiceSummary=[h.name,h.fit].join(' · ')
           break
         case 'pkucApp':
           h.wait=tx('部分科室可在医院应用里先咨询初诊预约',
@@ -213,6 +238,29 @@ export function describeAccess(report:GeneratedReport,lang:PatientLanguage,refs:
             'O cadastro online exige um número de celular chinês. Se não tiver, peça ajuda.',
             'Pendaftaran daring memerlukan nomor ponsel Tiongkok. Jika tidak punya, minta bantuan.',
             'Pendaftaran dalam talian memerlukan nombor telefon bimbit China. Minta bantuan jika tiada.')
+          break
+        case 'ruijinBreast':
+          h.highlight=tx('乳腺多学科评估','Multidisciplinary breast care','Avaliação multidisciplinar da mama',
+            'Penilaian payudara lintas spesialisasi','Penilaian payudara pelbagai disiplin')
+          h.profile=tx('乳腺疾病诊治中心汇集乳腺外科、整形外科、放疗、肿瘤内科、病理和影像等专科。',
+            'The breast centre brings together breast and plastic surgery, radiation oncology, medical oncology, pathology and imaging.',
+            'O centro reúne cirurgia mamária e plástica, radioterapia, oncologia clínica, patologia e diagnóstico por imagem.',
+            'Pusat payudara ini melibatkan bedah payudara, bedah plastik, radioterapi, onkologi medis, patologi, dan pencitraan.',
+            'Pusat ini menghimpunkan kepakaran pembedahan payudara, pembedahan plastik, radioterapi, onkologi perubatan, patologi dan pengimejan.')
+          h.reason=tx('若你在权衡手术和后续治疗，可先问哪些专科需要参与，能否把几次评估安排在同一趟。',
+            'If you are weighing surgery and further care, ask which specialists to see and whether their visits can fit into one trip.',
+            'Se está avaliando cirurgia e outros tratamentos, pergunte quais especialistas consultar e se pode vê-los na mesma viagem.',
+            'Jika mempertimbangkan operasi dan perawatan lanjutan, tanyakan spesialis yang diperlukan dan apakah jadwalnya bisa digabung dalam satu perjalanan.',
+            'Jika mempertimbangkan pembedahan dan rawatan lanjut, tanya pakar yang diperlukan dan sama ada konsultasi boleh dibuat dalam satu perjalanan.')
+          break
+        case 'fudanBreast':
+          h.highlight=tx('乳腺外科与综合治疗','Breast surgery and combined care','Cirurgia mamária e tratamento integrado',
+            'Bedah payudara dan perawatan terpadu','Pembedahan payudara dan rawatan bersepadu')
+          h.profile=tx('乳腺外科设有诊断和综合治疗团队，可以先咨询乳腺病灶的诊断和手术选择。',
+            'The breast surgery department has diagnostic and treatment teams. You can ask about the findings and surgical options.',
+            'O serviço de cirurgia mamária tem equipes de diagnóstico e tratamento. Você pode discutir os achados e as opções cirúrgicas.',
+            'Bagian bedah payudara memiliki tim diagnosis dan terapi. Anda dapat membahas temuan dan pilihan operasi.',
+            'Jabatan pembedahan payudara mempunyai pasukan diagnosis dan rawatan. Anda boleh membincangkan hasil pemeriksaan dan pilihan pembedahan.')
           break
         case 'fudanVisit':
           h.wait=tx('初诊可先咨询挂哪个肿瘤专病门诊',

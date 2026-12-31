@@ -20,13 +20,13 @@ const excluded = /(?:不含|不包括|另收|另计|如需|若需|另付|单独�
 const actions = {
   zh:{
     visit:'门诊先看已有资料，医生看过后再决定是否补查。新开的检查不计入这笔门诊费。',
-    charges:'门诊复核与治疗是两种预算，不要相加。复核按已有资料估算，新开的检查另计。',
+    charges:'如果这次只想复核已有资料，参考门诊费用即可。医生新开的检查另计。',
     help:'可以先向协调员说明需要哪种语言的口译或陪同，预约前确认人员、服务时间和费用。',
     daily:'帮忙记下症状的变化和想问的问题，和医生确认哪些日常活动需要调整。',
   },
   en:{
     visit:'The specialist can review your existing records first. The visit estimate excludes any new tests the doctor may request.',
-    charges:'Use the visit and treatment estimates separately. The visit covers review of existing records. New tests cost extra.',
+    charges:'If you only want a review of existing records, use the outpatient estimate. New tests cost extra.',
     help:'Tell the coordinator which language you need. Confirm interpreter availability, hours and fees before booking.',
     daily:'Help track changes in symptoms and questions to discuss. Ask the clinician about any adjustments to daily activities.',
   },

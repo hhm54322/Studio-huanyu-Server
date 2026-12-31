@@ -71,7 +71,7 @@ export function consultationListing(raw:unknown, need:string) {
   return matches.length===1?matches[0]:undefined
 }
 
-function consultationFee(id:Listing, refs:References, department?:string) {
+export function consultationFee(id:Listing, refs:References, department?:string, campus?:'west') {
   const matches=refs.filter(r=>r.id===id)
   if(matches.length!==1)return
   const ref=matches[0], today=chinaDay(Date.now())
@@ -80,11 +80,13 @@ function consultationFee(id:Listing, refs:References, department?:string) {
   if(!rates?.length || rates.some(r=>r.date<chinaDay(Date.parse(ref.checkedAt)) || r.date>chinaDay(Date.parse(ref.checkedAt)+7*86400000) ||
       !Number.isFinite(Date.parse(r.date)) || chinaDay(Date.parse(r.date))!==r.date ||
       !Number.isSafeInteger(r.cny) || r.cny<=0 || r.cny>9999))return
-  const active=rates.filter(r=>r.date>=today && (!department || r.clinic==='国际医疗('+department+')'))
+  const selected=campus==='west'?department+'门诊(西院国际医疗)':'国际医疗('+department+')'
+  if(campus && !department)return
+  const active=rates.filter(r=>r.date>=today && (!department || r.clinic===selected))
   // The same hospital directory also lists a separate west-campus clinic.
   // One fee example must come from exactly one clinic and one department.
   const clinic=active[0]?.clinic
-  const specialty=clinic?.match(/^国际医疗\(([^()]+)\)$/)?.[1]
+  const specialty=campus==='west'?clinic?.match(/^([^()]+)门诊\(西院国际医疗\)$/)?.[1]:clinic?.match(/^国际医疗\(([^()]+)\)$/)?.[1]
   if(!specialty || !internationalVisits[id].department.test(specialty) ||
       active.some(r=>r.clinic!==clinic))return
   const fees=active.map(r=>r.cny)

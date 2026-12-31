@@ -9,6 +9,8 @@ import type { GeneratedReport } from './types.js'
 
 type References = NonNullable<Evidence['references']>
 export type ArchiveIntake = {
+  hasRecords?: boolean
+  gender?: string | null
   dateOfBirth?: string | null
   visitPurpose?: string | null
   chiefComplaint?: string | null

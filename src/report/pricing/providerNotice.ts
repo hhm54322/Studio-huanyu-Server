@@ -26,6 +26,10 @@ const lymphoma = /(?:弥漫性?)?大\s*B\s*细胞淋巴瘤|滤泡(?:性|型)?淋
 const recurrence = /复发|难治|耐药|relaps|refractor|refratári|recidiv|recaída|recorrente|kambuh|refraktori|berulang/iu
 const other = /阿基仑赛|奕凯达|纳基奥仑赛|西达基奥仑赛|axicabtagene|axi[- ]cel|Yescarta|Kymriah|Breyanzi|cilta[- ]cel|tisagenlecleucel|lisocabtagene|Carvykti|tecartus|brexucabtagene|trial|investigational|试验|初治|未复发|未确诊|医保(?:报销|结算)|过往账单|历史价格|newly diagnosed|first.line only|疑似|排除|怀疑|suspected|rule out|possible lymphoma|no relaps|without relapse|not relapsed|exclud|不考虑|不接受|不适合|拒绝|不含药费|仅问医院费|仅评估|仅问初诊|assessment only|consultation only|不在上海|只考虑其他|202[0-6]\s*(年|[-/.]\d)|prior (?:bill|invoice)/iu
 
+// A named site or an exclusive location in any supported language can
+// restrict the quote even when the recommendation list contains our example.
+const restrictedChoice=/只(?:去|考虑|接受|限定|限)|指定|仅限|\b(?:only|solely|exclusively|apenas|somente|exclusivamente|hanya|sahaja|saja)\b/iu
+
 // The patient's own request is decisive. Do not infer subtype from a
 // recommended hospital, a model-suggested product or the Figma illustration.
 export function noticeFor(raw:unknown, input?:ArchiveIntake) {
@@ -38,8 +42,49 @@ export function noticeFor(raw:unknown, input?:ArchiveIntake) {
     other.test([q,b.disease,b.standard].join(' '))) return
   const remainder=q.replace(/(?:上海(?:市)?|Shanghai )?(?:嘉会国际医院|嘉会国际肿瘤中心|嘉会|Jiahui(?: International (?:Hospital|Cancer Cent(?:er|re)))?)/gi,'')
     .replace(/(?:hospital (?:charges|fees|costs)|医院(?:费|收费|开支|成本))/gi,'')
-  if(hasOtherSite(remainder)||/SinoUnited|曜影|JICC only|PUMCH|Ruijin|华山|瑞金|协和|上海之外/iu.test(remainder))return
+  if(hasOtherSite(remainder)||restrictedChoice.test(remainder)||/SinoUnited|曜影|JICC only|PUMCH|Ruijin|华山|瑞金|协和|上海之外/iu.test(remainder))return
   return 'shRelmaIntl' as const
+}
+
+// Service descriptions use their own evidence. A research profile never
+// qualifies a centre to offer an infusion or to quote a treatment package.
+type ServiceSource = 'shJiahui' | 'nkHeme'
+function serviceSource(h: Site): ServiceSource | undefined {
+  if (typeof h?.name!=='string' || typeof h.city!=='string') return
+  if (site(h)) return 'shJiahui'
+  if (/^(?:天津市第一中心医院|Tianjin First Central Hospital)$/iu.test(h.name?.trim()) &&
+      /^(?:天津市?|Tianjin)$/iu.test(h.city?.trim())) return 'nkHeme'
+}
+export function serviceRequests(raw: unknown, lang: string): ServiceSource[] {
+  if (lang !== 'zh' && lang !== 'en') return []
+  const a=(raw as GeneratedReport | undefined)?.aning
+  if (!Array.isArray(a?.team?.hospitals) || !cart.test([a.budget?.disease,a.budget?.standard].join(' '))) return []
+  return [...new Set(a.team.hospitals.flatMap(h => {
+    const id=serviceSource(h)
+    return id ? [id] : []
+  }))]
+}
+function describeService(r: GeneratedReport, lang: PatientLanguage, refs: Source[]) {
+  for (const id of serviceRequests(r,lang)) {
+    const [record,duplicate]=refs.filter(ref => ref.id===id)
+    if (!record || duplicate || !approvedReference(id,record.url) || !/^[a-f0-9]{64}$/i.test(record.digest)) continue
+    const age=Date.now()-Date.parse(record.checkedAt)
+    if (!Number.isFinite(age) || age<0 || age>6*3600000) continue
+    const cards=r.aning.team.hospitals.filter(h => serviceSource(h)===id)
+    if (cards.length!==1) continue
+    const h=cards[0]
+    if (id==='shJiahui') {
+      h.profile=lang==='zh' ? '嘉会国际肿瘤中心接诊过来自海外的淋巴瘤和骨髓瘤患者。可自费，也可咨询商业保险结算。' :
+        'The centre has treated international patients with lymphoma or myeloma. You can pay directly or ask about private insurance.'
+      h.tech=lang==='zh' ? '可请团队评估是否适合 CAR-T 治疗。询价时，可分别了解药品费和住院等医疗服务费。' :
+        'Ask the team whether CAR-T is an option for you and what you would pay for the cell product and for hospital care.'
+    } else {
+      h.profile=lang==='zh' ? '医院血液科有医生从事 CAR-T 相关研究。' :
+        'Doctors in the haematology department study CAR-T therapies.'
+      h.tech=lang==='zh' ? '先把病理和既往治疗记录交给血液科，了解医院是否接诊你这一类型的患者，以及能否安排回输。' :
+        'Share your pathology and treatment history with haematology. Ask whether the hospital accepts cases like yours and can arrange an infusion.'
+    }
+  }
 }
 
 export function attachProviderNotice(r:GeneratedReport,lang:PatientLanguage,refs:Source[],input?:ArchiveIntake) {
@@ -49,10 +94,18 @@ export function attachProviderNotice(r:GeneratedReport,lang:PatientLanguage,refs
   if(!b)return
   // A previously rendered example contains the then-current date and
   // price. Remove just this sentence group, even after a price revision.
-  const example=courseExample(lang,'\0','\0').split('\0')
-    .map(part=>part.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('[^\\n]{1,72}')
-  if(b.planComparison)b.planComparison=b.planComparison.replace(new RegExp(example+'$'),'').trimEnd()
-  attachCourse(r,lang,refs,input)
+  for (const render of [courseExample,standaloneCourse]) {
+    const example=render(lang,'\0','\0').split('\0')
+      .map(part=>part.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('[^\\n]{1,72}')
+    if(b.planComparison)b.planComparison=b.planComparison.replace(new RegExp(example+'$'),'').trimEnd()
+  }
+  describeService(r,lang,refs)
+  const guidance=attachCourse(r,lang,refs,input)
+  attachProduct(r,lang,refs,input)
+  return guidance
+}
+
+function attachProduct(r:GeneratedReport,lang:PatientLanguage,refs:Source[],input?:ArchiveIntake) {
   const id=noticeFor(r,input)
   // Refresh even if the archive carried an old drug price. Only the
   // reconciled ledger can tell whether today's subtotal excludes the drug.
@@ -70,8 +123,8 @@ export function attachProviderNotice(r:GeneratedReport,lang:PatientLanguage,refs
   h.feeLabel=tx('倍诺达®预计药费（成人）','Estimated Carteyva® drug cost for adults',
     'Custo estimado do medicamento Carteyva® para adultos',
     'Perkiraan biaya obat Carteyva® untuk dewasa','Anggaran kos ubat Carteyva® untuk dewasa')
-  h.fee=tx('若医生确认适用，2027年1月1日起回输约30万元。仅药费，未计入小计。',
-    'About CNY 300,000 if eligible for infusion on or after 1 Jan 2027. Drug only, outside the subtotal.',
+  h.fee=tx('若医生确认适用，2027年1月1日起回输的药费约30万元，住院等费用另计。',
+    'If eligible, expect about CNY 300,000 for the drug alone for infusion on or after 1 Jan 2027. Hospital care is separate.',
     'Cerca de CNY 300.000 se houver indicação para infusão a partir de 1 de janeiro de 2027. Só o medicamento, fora do subtotal.',
     'Sekitar CNY 300.000 jika memenuhi syarat untuk infus mulai 1 Januari 2027. Hanya obat, di luar subtotal.',
     'Kira-kira CNY 300,000 jika layak menerima infusi mulai 1 Januari 2027. Ubat sahaja, di luar jumlah kecil.')
@@ -84,14 +137,28 @@ const genericHospital = /(?:hospital (?:charges|fees|costs|stays?|admissions?|se
 function courseRequested(raw:unknown,input?:ArchiveIntake){
   const r=raw as GeneratedReport|undefined,b=r?.aning?.budget
   if(!r || !b || b.schedule?.reviewOnly || b.schedule?.planningOnly ||
-     !cart.test(b.standard||'') || !b.medical?.some(courseLine) ||
-     r.aning.team?.hospitals?.filter(shanghaiCentre).length!==1)return false
+     !cart.test(b.standard||'') || !b.medical?.some(courseLine))return false
   const q=[input?.chiefComplaint||r.need,input?.careNeedOther].filter(Boolean).join(' ')
   // A broad lymphoma question can get a conditional *example* at this
   // provider, never a diagnosis, prediction of eligibility or drug selection.
   if(!cart.test(q) || !requestedCourse.test(q) || !recurrence.test(q) || paediatricRequest(input?.dateOfBirth,q))return false
   const topic=[q,b.disease,b.standard].join(' ').replace(/CAR[\s‐‑–-]?T(?:[- ]?cell|细胞)?/gi,'')
   if(other.test(topic) || unrelatedCourse.test(topic))return false
+  const hospitals=r.aning.team?.hospitals ?? []
+  const attached=hospitals.filter(shanghaiCentre).length
+  if(attached>1)return false
+  if(!attached){
+    const courseQuestion=q.replace(/(?:住院|药品|药物|制剂|单采|检查|回输|预处理)(?:大约|大概|需|要|需要|的)?(?:费用|价格|预算|多少钱)|(?:hospital stay|drug|medicine|cell collection|admission|infusion) (?:price|costs?|fees?)/giu,'')
+    // The recommendation list is not the patient's hospital choice. For a
+    // non-directed course budget, give a separate, explicitly named provider
+    // example. Never put it on a different provider's card or in the ledger.
+    // Request the source before reconciliation. An old combined line may
+    // split into a priced assessment and an unquoted course. Only attach
+    // the example if a course item is still missing in the final ledger.
+    if(!/费用|价格|预算|多少钱|\b(?:costs?|prices?|budget|fees?|preço|custo|orçamento|biaya|harga|kos|anggaran|bajet)\b/iu.test(courseQuestion) ||
+       restrictedChoice.test(q) || /只(?:想|看|问)|另找|公立|普通部|医保|只去|医院|门诊|天津|北京|海南|广州|深圳|上海|外地|嘉会|协和|瑞金|复旦|华西|肿瘤中心|\b(?:just|exclusiv\w*|public|hospital|clinic|centre|center|shanghai|beijing|tianjin|hainan|shenzhen|guangzhou|público|negeri|kerajaan)\b/iu.test(q) ||
+       hospitals.some(h=>/曜影|SinoUnited/i.test(h.name)))return false
+  }
   const rest=q.replace(/(?:上海市?\s*|Shanghai\s+)?(?:曜影(?:医院|医疗)?|SinoUnited(?: Health| Hospital)?)(?:\s*国际\s*CAR-T\s*中心| International CAR-T Cent(?:er|re))?/gi,'')
     .replace(genericHospital,'')
   return !hasOtherSite(rest)
@@ -123,12 +190,52 @@ function courseAmounts(lang:PatientLanguage,offer:CourseOffer){
 }
 function courseExample(lang:PatientLanguage,price:string,month:string){
   return patientCopy(lang)(
-    `若适合治疗，上海曜影医院的国际患者套餐约 ${price}，含制剂和两次住院。请单独参考，不与表内金额相加。另收费项目见第 4 节（${month}价格）。`,
-    `If eligible, you can use Shanghai SinoUnited Hospital’s ${month} package as a separate guide. ${price} covers the product and two admissions. Do not add it to the table. See section 4 for exclusions.`,
+    `如果评估后适合做 CAR-T，可以参考上海曜影医院的国际患者套餐。${month}的套餐价约 ${price}，含制剂和两次住院的医疗费。`,
+    `If CAR-T is right for you, Shanghai SinoUnited Hospital’s ${month} package for international patients costs about ${price}. It covers the cell product and care during both hospital stays.`,
     `Se houver indicação, o pacote do Hospital SinoUnited de Xangai de ${month} custa ${price} pelo produto e duas internações. Não some esse valor à tabela. Veja o que fica de fora na seção 4.`,
     `Jika memenuhi syarat, paket Rumah Sakit SinoUnited Shanghai pada ${month} sebesar ${price} mencakup produk dan dua kali rawat inap. Jangan tambahkan ke angka di tabel. Biaya di luar paket ada di bagian 4.`,
     `Jika layak, pakej Hospital SinoUnited Shanghai pada ${month} berharga ${price} termasuk produk dan dua kemasukan ke hospital. Jangan tambah kepada angka dalam jadual. Lihat bahagian 4 untuk kos di luar pakej.`)
 }
+function standaloneCourse(lang:PatientLanguage,price:string,month:string) {
+  return patientCopy(lang)(
+    `如果评估后适合做 CAR-T，上海曜影医院的国际患者套餐约 ${price}（${month}），含制剂和采集、回输两次住院的医疗费。桥接治疗、并发症处理、延长住院、随访和差旅另计。`,
+    `For eligible international patients, Shanghai SinoUnited Hospital’s CAR-T package costs about ${price} (${month}). It covers the cell product and both hospital stays for collection and infusion. Bridging therapy, complications, extra days, follow-up and travel are separate.`,
+    `Como referência independente, o Hospital SinoUnited de Xangai cobra ${price} de pacientes internacionais elegíveis (${month}). O pacote de CAR-T inclui o produto celular e duas internações para coleta e infusão. Terapia de ponte, complicações, diárias extras, seguimento e viagens ficam à parte. Não some esse valor à tabela.`,
+    `Sebagai acuan tersendiri, paket CAR-T di Rumah Sakit SinoUnited Shanghai untuk pasien internasional yang memenuhi syarat seharga ${price} (${month}). Termasuk produk sel serta dua kali rawat inap untuk pengambilan sel dan infus. Terapi penghubung, komplikasi, hari tambahan, kontrol, dan perjalanan dibayar terpisah. Jangan tambahkan harga ini ke tabel.`,
+    `Sebagai rujukan berasingan, pakej CAR-T Hospital SinoUnited Shanghai untuk pesakit antarabangsa yang layak berharga ${price} (${month}). Pakej ini merangkumi produk sel dan dua kemasukan untuk pengumpulan sel dan infusi. Terapi perantara, komplikasi, hari tambahan, susulan dan perjalanan dicaj berasingan. Jangan tambah harga ini kepada jadual.`)
+}
+// A named package can explain the difference between an assessment and
+// treatment. These are reading aids only. Do not give a package the same
+// numerical role as the patient's bill, a foreign rate or a drug quote.
+function packageGuidance(lang:PatientLanguage,total:string,month:string){
+  const tx=patientCopy(lang)
+  return {
+    warning:tx(
+      '如果还想了解后续治疗费用，上海曜影医院为符合条件的国际患者提供 CAR-T 套餐，约 '+total+'（'+month+'），含制剂和两次住院的医疗费。',
+      'For treatment after assessment, Shanghai SinoUnited Hospital offers eligible international patients a CAR-T package at '+total+' ('+month+'). It covers the cell product and care during both hospital stays.',
+      'Para pacientes internacionais elegíveis, o pacote de CAR-T do Hospital SinoUnited de Xangai custa cerca de '+total+' ('+month+'). Inclui o produto celular e duas internações. Não some esse valor aos da tabela.',
+      'Bagi pasien internasional yang memenuhi syarat, paket CAR-T di Rumah Sakit SinoUnited Shanghai sekitar '+total+' ('+month+'). Paket mencakup produk sel dan dua kali rawat inap. Jangan tambahkan ke biaya dalam tabel.',
+      'Bagi pesakit antarabangsa yang layak, pakej CAR-T di Hospital SinoUnited Shanghai sekitar '+total+' ('+month+'). Pakej ini termasuk produk sel dan dua kemasukan ke hospital. Jangan campurkan dengan kos dalam jadual.'),
+    interpretation:[
+      tx('上海曜影医院可在出发前免费评估病历。你可以先了解是否适合到院，再决定要不要订机票。',
+        'Shanghai SinoUnited Hospital offers a free review of your records before travel. You can ask whether a visit makes sense before booking flights.',
+        'O Hospital SinoUnited de Xangai avalia seus documentos médicos gratuitamente antes da viagem. Pergunte se vale a pena ir antes de comprar as passagens.',
+        'Rumah Sakit SinoUnited Shanghai dapat meninjau rekam medis Anda secara gratis sebelum keberangkatan. Tanyakan apakah Anda perlu datang sebelum membeli tiket.',
+        'Hospital SinoUnited Shanghai menawarkan semakan rekod perubatan percuma sebelum perjalanan. Tanya sama ada anda perlu datang sebelum membeli tiket.'),
+      tx('采集细胞需住院 2 天，回输和观察需住院 21 天。两次住院之间还要留出制备细胞的时间。',
+        'The package covers 2 inpatient days for collection and 21 for infusion and monitoring. Allow time between admissions for the cells to be prepared.',
+        'O pacote cobre 2 dias de internação para coleta e 21 para infusão e observação. Reserve tempo entre as internações para o preparo das células.',
+        'Paket mencakup 2 hari rawat inap untuk pengambilan sel dan 21 hari untuk infus dan pemantauan. Sisihkan waktu di antaranya untuk penyiapan sel.',
+        'Pakej meliputi 2 hari di hospital untuk pengambilan sel dan 21 hari untuk infusi serta pemantauan. Peruntukkan masa antara dua kemasukan untuk penyediaan sel.'),
+      tx('桥接治疗、并发症处理、延长住院和后续复诊另计。可把现有病历发给我们，先帮你问清哪些费用可能与你有关。',
+        'Bridging therapy, complications, extra hospital days and follow-up cost extra. Share your records with us and we can ask which of these may apply to you.',
+        'Terapia de ponte, tratamento de complicações, diárias extras e retornos são cobrados à parte. Com seus documentos, podemos perguntar quais custos podem se aplicar ao seu caso.',
+        'Terapi penghubung, penanganan komplikasi, tambahan hari rawat dan kontrol dikenakan biaya terpisah. Kirim rekam medis Anda agar kami bisa menanyakan biaya yang mungkin berlaku.',
+        'Terapi perantara, rawatan komplikasi, hari tambahan di hospital dan rawatan susulan dicaj berasingan. Kongsikan rekod anda supaya kami boleh bertanya tentang caj yang mungkin dikenakan.'),
+    ],
+  }
+}
+
 function attachCourse(r:GeneratedReport,lang:PatientLanguage,refs:Source[],input?:ArchiveIntake){
   if(!courseRequested(r,input))return
   const [source,duplicate]=refs.filter(x=>x.id==='shSinoCourse')
@@ -138,21 +245,39 @@ function attachCourse(r:GeneratedReport,lang:PatientLanguage,refs:Source[],input
   const {published,label,total,product,admissions}=courseAmounts(lang,offer)
   const age=Date.now()-Date.parse(source.checkedAt)
   if(!Number.isFinite(age)||age<0||age>6*3600000)return
-  const h=r.aning.team.hospitals.find(shanghaiCentre)!
+  const h=r.aning.team.hospitals.find(shanghaiCentre)
   const tx=patientCopy(lang)
   const b=r.aning.budget
-  if(b.medical.some(x=>!x.cny && courseLine(x)))
-    b.planComparison=[b.planComparison,courseExample(lang,total,published)].filter(Boolean).join(' ')
+  const incomplete=b.medical.some(x=>!x.cny && courseLine(x))
+  const guidance=incomplete ? packageGuidance(lang,total,published) : undefined
+  if(incomplete)
+    b.planComparison=[b.planComparison,(h ? courseExample : standaloneCourse)(lang,total,published)].filter(Boolean).join(' ')
+  if(!h)return guidance
+  // Use the current centre's terms, not a generic ranking or an older case
+  // description. A records review does not establish eligibility for therapy.
+  if (lang==='zh' || lang==='en') {
+    const zh=lang==='zh'
+    h.profile=zh
+      ? '医院为国际患者提供 CAR-T 治疗，从采集细胞到回输后观察，分两次住院完成。'
+      : 'International patients receive CAR-T care in two hospital stays, one for cell collection and one for infusion and monitoring.'
+    h.fit=zh
+      ? '希望先了解能否接受 CAR-T 治疗、需要准备多少费用的患者。'
+      : 'People who want to check eligibility and treatment costs before travelling.'
+    h.reason=zh
+      ? '出发前可免费评估病历。如果符合治疗条件，医院可提供分项报价，方便你提前安排预算。'
+      : 'The hospital can review your records at no charge before you travel. If you are eligible, you can get an itemised quote before booking flights.'
+    h.choiceSummary=h.name+(zh?' · 出发前先评估病历和治疗费用':' · Check eligibility and costs before travelling')
+  }
   // These two stays overlap the cost table. State the total and components
   // together on this card. Do not change the ledger, routes or length of stay.
   h.feeLabel=tx(`国际患者套餐（${label}）`,`International package · ${label}`,
     `Pacote internacional · ${label}`,`Paket internasional · ${label}`,`Pakej antarabangsa · ${label}`)
-  h.fee=tx(`若分型和病情符合条件，约 ${total}。与前面的费用有重叠，不要相加。`,
-    `${total} if eligible. This overlaps the budget above. Do not add the two.`,
+  h.fee=tx(`约 ${total}，含 CAR-T 制剂和两次住院的医疗费。`,
+    `About ${total} for the CAR-T product and care during both hospital stays.`,
     `${total} se houver indicação. Há itens em comum com o orçamento acima. Não some os dois valores.`,
     `${total} jika memenuhi syarat. Sebagian biaya sudah ada di anggaran di atas. Jangan jumlahkan keduanya.`,
     `${total} jika layak. Ada kos yang sama dalam bajet di atas. Jangan campurkan kedua-dua jumlah.`)
-  h.tech=tx(`套餐含 CAR-T 制剂 ${product}，以及采集住院 2 天、回输和观察住院 21 天的医疗服务费共 ${admissions}。桥接治疗、并发症处理、额外住院、后续复诊及差旅生活费另计。`,
+  h.tech=tx(`制剂约 ${product}。两次住院的医疗服务费共 ${admissions}，含采集 2 天、回输和观察 21 天。桥接治疗、并发症处理、额外住院、后续复诊及差旅生活费另计。`,
     `The package includes the CAR-T product (${product}) and ${admissions} for both stays (2 days for collection, 21 for infusion and monitoring). Bridging therapy, complications, extra days, follow-up, travel and living costs are separate.`,
     `O pacote inclui o produto CAR-T (${product}) e ${admissions} pelas duas internações (2 dias para coleta e 21 para infusão e observação). Terapia de ponte, complicações, dias extras, retornos, viagem e estadia são à parte.`,
     `Paket mencakup produk CAR-T (${product}) dan ${admissions} untuk dua kali rawat inap (2 hari untuk pengambilan sel, 21 hari untuk infus dan pemantauan). Terapi penghubung, komplikasi, hari tambahan, kontrol, perjalanan dan biaya hidup terpisah.`,
@@ -163,4 +288,5 @@ function attachCourse(r:GeneratedReport,lang:PatientLanguage,refs:Source[],input
     'A primeira viagem dura cerca de uma semana. Com autorização médica, você pode aguardar o preparo em casa por 3 a 4 semanas e voltar para a infusão. Confirme quando poderá voar após a alta.',
     'Kunjungan pertama sekitar seminggu. Dengan izin dokter, Anda bisa pulang selama 3–4 minggu saat sel disiapkan, lalu kembali untuk infus. Tanyakan kapan aman terbang setelah keluar dari rumah sakit.',
     'Lawatan pertama sekitar seminggu. Dengan izin doktor, anda boleh pulang selama 3–4 minggu sementara sel disediakan, kemudian kembali untuk infusi. Tanya bila anda boleh terbang selepas discaj.')
+  return guidance
 }

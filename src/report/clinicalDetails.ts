@@ -20,7 +20,7 @@ export type Facts={tech:string;outcome:string}
 export function clinicalDetails(method:string,stage:Stage,lang: PatientLanguage, indication=''):Facts|undefined {
   if(!method)return
   const tx=patientCopy(lang)
-  const text=method.normalize('NFKC')
+  const text=method.normalize('NFKC').replace(/(?:不做|无需|不含|非|无)(?:椎间|脊柱)?融合(?:术)?|\b(?:without|no|sem|tanpa)\s+(?:spinal\s+)?(?:fusion|fusão|fusi|cantuman|penyatuan)\b/giu,' ')
   const radiation=beam.test(text)||carbon.test(text)||proton.test(text)
   if(stage==='planning'){
     if(radiation)return {

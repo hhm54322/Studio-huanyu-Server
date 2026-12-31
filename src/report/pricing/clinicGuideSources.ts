@@ -1,3 +1,4 @@
+import { accessMarkets } from './marketAccess.js'
 import { visible } from './projects.js'
 
 const guide = (url:string, zh:string, en:string, verify:string[]) => ({url,zh,en,verify})
@@ -5,6 +6,7 @@ const guide = (url:string, zh:string, en:string, verify:string[]) => ({url,zh,en
 // Registration, language and consultation channels are operational facts.
 // These pages never establish a clinical indication, price or score.
 export const accessSources = {
+  ...accessMarkets,
   sinoCenter:guide('https://www.suhhealth.com/articles/zh-Hans/use-case/car-t-cell-therapy-cancer-immunotherapy/',
     '上海曜影医院 CAR-T 细胞治疗国际会诊中心','Shanghai SinoUnited Hospital international CAR-T consultations',
     ['曜影医疗','CAR-T 细胞治疗国际会诊中心','服务于全球患者，提供远程评估','对于前往我们上海机构就医的国际患者',
@@ -71,6 +73,16 @@ export const accessSources = {
     '北京大学人民医院国际患者就诊指南','PKUPH international patient guide',
     ["Peking University People's Hospital",'PKUPH cannot provide telemedicine services for international patients',
       'Sending a trusted representative in Beijing with your medical records for an in-person expert consultation']),
+  pkuBreastCentre:guide('https://www.bjcancer.org/Html/Departments/Main/Detail_1212.html',
+    '北京大学肿瘤医院乳腺癌预防治疗中心','Breast Cancer Center, Peking University Cancer Hospital',
+    ['北京大学肿瘤医院乳腺癌预防治疗中心','保留乳房治疗','超声引导下的穿刺活检','乳房再造手术']),
+  fudanBreast:guide('https://www.shca.org.cn/department/intro/id/317/pid/15.shtml',
+    '复旦大学附属肿瘤医院乳腺外科','Breast surgery, Fudan University Shanghai Cancer Center',
+    ['复旦大学附属肿瘤医院乳腺外科','诊断部、综合治疗部','依托多学科临床团队']),
+  ruijinBreast:guide('https://www.rjh.com.cn/2018RJPortal/ruijin-hospital/departments-centers/Breast%20Disease%20Diagnosis%20and%20Treatment%20Center/index.shtml',
+    '上海瑞金医院乳腺疾病诊治中心','Ruijin Hospital Breast Disease Diagnosis and Treatment Center',
+    ['Ruijin Hospital','Breast Disease Diagnosis and Treatment Center',
+      'The center integrates the specialties of breast surgery, plastic surgery, radiotherapy, oncology, pathology, radiological diagnosis']),
   jiccVisit:guide('https://jicc.jiahui.com/about/4.html',
     '嘉会国际肿瘤中心预约流程','Jiahui International Cancer Center appointment guide',
     ['嘉会国际肿瘤中心','公众号','自助预约','上海嘉会国际医院','预约时段、病情描述、结算方式']),

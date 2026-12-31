@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { PoolClient } from 'pg'
 import { clickPath, routesSchema, sourceCode } from './routes.js'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { publicPath } from './source.js'
 
 const number = z
@@ -14,9 +14,11 @@ const number = z
     weight: z.number().int().min(1).max(1000),
     note: z.string().max(500),
     message: z.string().trim().max(800),
-    confirmed: z.boolean(),
+    // Keep accepting old saved rosters. Availability is entirely controlled by status.
+    confirmed: z.boolean().optional(),
   })
   .strict()
+  .transform(({ confirmed: _legacy, ...line }) => line)
 export const schema = z
   .object({
     numbers: z.array(number).max(200),
@@ -35,42 +37,30 @@ export const schema = z
       new Set(s.emails).size !== s.emails.length
     )
       c.addIssue({ code: 'custom', message: '号码、标识或邮箱重复' })
-    if (s.numbers.some((n) => ['active', 'backup'].includes(n.status) && !n.confirmed))
-      c.addIssue({ code: 'custom', message: '启用或备用前必须确认双向收发' })
     if (s.mode === 'fixed' && !s.fixed) c.addIssue({ code: 'custom', message: '请选择固定号码' })
   })
 export type Settings = z.infer<typeof schema>
 type Line = Settings['numbers'][number]
 export const initial: Settings = {
-  numbers: [
-    {
-      id: randomUUID(),
-      phone: '19402523632',
-      name: 'WA01',
-      weight: 1,
-      status: 'active',
-      confirmed: true,
-      note: '',
-      message: '',
-    },
-  ],
+  // No contact is implicitly enrolled when a new installation starts.
+  numbers: [],
   mode: 'round',
   fixed: null,
   days: 7,
   auto: false,
   emails: [],
 }
-export const active = (s: Settings) => s.numbers.filter((n) => n.status === 'active' && n.confirmed)
+export const active = (s: Settings) => s.numbers.filter((n) => n.status === 'active')
 export const enabled = (s: Settings) => active(s).filter((n) => s.mode !== 'fixed' || s.fixed === n.id)
 export const layout = (s: Settings) =>
   JSON.stringify([s.mode, s.fixed, enabled(s).map((n) => [n.id, n.weight, n.phone, n.routes || []])])
-// Only an explicitly reported technical failure can promote a tested standby.
+// Only an explicitly reported technical failure can promote a configured standby.
 export function promote(old: Settings, s: Settings, fault?: string) {
   if (!fault || !s.auto || old.mode !== s.mode || old.fixed !== s.fixed) return
   const before = enabled(old).find((n) => n.id === fault)
   const failed = s.numbers.find((n) => n.id === fault)
   if (!before || failed?.status !== 'paused' || failed.phone !== before.phone) return
-  const spare = s.numbers.find((n) => n.status === 'backup' && n.confirmed &&
+  const spare = s.numbers.find((n) => n.status === 'backup' &&
     JSON.stringify(n.routes || []) === JSON.stringify(before.routes || []))
   if (!spare) return
   spare.status = 'active'
@@ -84,6 +74,13 @@ const generic: Record<string, string> = {
   ms: 'Hai, saya ingin mengetahui lebih lanjut tentang perkhidmatan anda.',
   id: 'Halo, saya ingin mengetahui lebih lanjut tentang layanan Anda.',
   pt: 'Olá, gostaria de saber mais sobre os seus serviços.',
+}
+const reportGreeting: Record<string, string> = {
+  zh: '您好，我看过来华就医评估报告了，想了解下一步怎么预约、大概需要多少钱。',
+  en: 'Hi, I’ve read my assessment report. Could you help me plan a visit to China and estimate the cost?',
+  ms: 'Hai, saya sudah membaca laporan penilaian saya. Boleh bantu saya membuat janji temu di China dan menganggarkan kosnya?',
+  id: 'Halo, saya sudah membaca laporan penilaian saya. Bisakah Anda membantu saya membuat janji temu di Tiongkok dan memperkirakan biayanya?',
+  pt: 'Olá, já li meu relatório de avaliação. Podem me ajudar a marcar uma consulta na China e estimar os custos?',
 }
 export function attribution(q: Record<string, unknown>) {
   const token = (k: string, def: string) =>
@@ -123,7 +120,11 @@ export function matchRoutes(s: Settings, path: string | undefined) {
 
 function message(n: Line, q: Record<string, unknown>) {
   const lang = typeof q.lang === 'string' ? q.lang.toLowerCase() : 'en'
-  const greeting = clickPath(q) === '/dental-implant' ? implant : Object.hasOwn(generic, lang) ? generic[lang] : generic.en
+  const path = clickPath(q)
+  const report = path === '/report' && (q.intent === 'report' ||
+    q.entry === 'report-result-top' || q.entry === 'report-result-body')
+  const greetings = report ? reportGreeting : generic
+  const greeting = path === '/dental-implant' ? implant : Object.hasOwn(greetings, lang) ? greetings[lang] : greetings.en
   // Only the short public code is visible to customers. Never include raw acquisition data.
   return sourceCode(q) + ' ' + (n.message || greeting)
 }
@@ -153,7 +154,7 @@ export async function allocate(db: PoolClient, visitor: string, q: Record<string
     turn: number
     credits: Record<string, number>
   }
-  const { lines, scope, accepts } = matchRoutes(s, clickPath(q))
+  const { lines, scope } = matchRoutes(s, clickPath(q))
   const binding = scope + visitor
   const prior = (
     await db.query(
@@ -161,9 +162,10 @@ export async function allocate(db: PoolClient, visitor: string, q: Record<string
       [binding],
     )
   ).rows[0]
-  let line = lines.length ? active(s).find((n) => accepts(n) && n.id === prior?.line && n.phone === prior.phone) : undefined
-  if (line && prior.rapid) return destination(line, q)
+  // Even rapid and returning clicks must match the operator's current route and fixed line.
+  let line = lines.find((n) => n.id === prior?.line && n.phone === prior.phone)
   if (line && prior.expires && new Date(prior.expires).getTime() <= Date.now()) line = undefined
+  if (line && prior.rapid) return destination(line, q)
   let kind = line ? 'return' : 'failed'
   if (!line && lines.length) {
     if (s.mode === 'weighted') {

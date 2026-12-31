@@ -111,6 +111,9 @@ export const tariff = z.object({
 export type Tariff = z.infer<typeof tariff>
 export const evidence = z.object({
   exchange: exchangeSchema.optional(),
+  // Projected from one dated clinic roster. Never reuse this price on a later read.
+  screeningExample:z.enum(['female','male']).optional(),
+  visitExample:z.object({ listing:z.string(),department:z.string(),west:z.boolean(),date:z.string() }).optional(),
   // Re-resolve both channels against the same department on each read.
   consultationPair:z.object({
     listing:z.string().min(1),department:z.string().min(1).max(60),

@@ -32,7 +32,7 @@ function firstDecision(b:Budget,stage:Stage,lang:PatientLanguage,request:string)
     'Bincangkan rawatan terdahulu, perubahan terkini dan perkara yang menentukan kesesuaian terapi sel.')
   if(/鼻咽癌|nasopharyng|nasofaring|nasofarínge/iu.test(subject) ||
      /癌|恶性肿瘤|carcinoma|c[aâ]ncer|kan[ks]er/i.test(subject) &&
-     /病理.{0,12}(?:未|待)|分期.{0,8}(?:未|待)|(?:未|待).{0,9}分期|刚确诊|(?:stage|staging|est[aá]dio|estadiamento|stadium|peringkat).{0,24}(?:pending|unconfirmed|unknown|belum|pendente|desconhecido)|newly diagnosed/i.test(subject))return tx(
+     (!request.trim() || /病理.{0,12}(?:未|待)|分期.{0,8}(?:未|待)|(?:未|待).{0,9}分期|刚确诊|(?:stage|staging|est[aá]dio|estadiamento|stadium|peringkat).{0,24}(?:pending|unconfirmed|unknown|belum|pendente|desconhecido)|newly diagnosed/i.test(subject)))return tx(
     '先问清病理类型和分期能否明确，再讨论适合你的治疗选择。手头没有报告也可以先咨询。',
     'Ask what is known about the tumour type and stage before comparing treatments. You can ask for a visit even without reports.',
     'Antes de comparar tratamentos, pergunte o que já se sabe sobre o tipo do tumor e o estágio. Pode pedir uma consulta mesmo sem laudos.',
@@ -78,7 +78,7 @@ export function visitOpening(b:Budget,stage:Stage,focus:string,lang:PatientLangu
   const topic=subject && !specialty.includes(subject) && !subject.includes(specialty) ? subject : ''
   const intro=tx(
     (topic?'关于'+topic+'，':'')+(/评估$/.test(direction)?'可以先咨询在中国做'+direction+'的安排。':'来华初诊可以先联系'+direction+'。'),
-    'You can ask for a first appointment in China with '+direction+(topic?' to discuss '+topic:'')+'.',
+    'For a first visit in China, you can contact the '+direction.replace(/^[A-Z](?=[a-z])/, c=>c.toLowerCase())+' team'+(topic?' about '+topic.replace(/^[A-Z](?=[a-z])/, c=>c.toLowerCase()):'')+'.',
     'Você pode pedir uma primeira consulta na China em '+direction+(topic?' para conversar sobre '+topic:'')+'.',
     'Anda dapat menghubungi layanan '+direction+' di Tiongkok untuk konsultasi awal'+(topic?' mengenai '+topic:'')+'.',
     'Anda boleh menghubungi perkhidmatan '+direction+' di China untuk konsultasi awal'+(topic?' tentang '+topic:'')+'.')

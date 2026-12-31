@@ -9,11 +9,14 @@ import {cohortMatches,cohorts,isCohort,readStudy} from './cohorts.js'
 import { technology } from './technology.js'
 import { departmental, dentalDirectory } from './departmentProfiles.js'
 import { publicDocument } from './publicDocument.js'
-import { comparisonSource, comparisonSources, verifyComparisonSource, type ComparisonClinic } from './comparisonVisit.js'
+import { accessMarket, type Guide } from './marketAccess.js'
+import { comparisonSource, comparisonSources, verifyComparisonSource, type ComparisonSource } from './comparisonVisit.js'
 import { isDentalGuide, type GuideKey } from './clinicGuideSources.js'
 import { internationalCourse, readInternationalCourse } from './internationalCart.js'
 import { publishedGuides } from './clinicPublication.js'
-import { SourceStore } from './refresh.js'
+import { stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { dataDir, SourceStore } from './refresh.js'
 import { hip, knee, cart, spine, dental, visible, applies } from './projects.js'
 import type { Evidence } from './catalog.js'
 type Ref = NonNullable<Evidence['references']>[number]
@@ -163,7 +166,7 @@ const monitors = {
       'CAR-T费用主要包括药品费用和非药品费用两部分',
       '在嘉会国际肿瘤中心进行CAR-T治疗可通过商保、自费等方式结算',
     ],
-    zh: '上海嘉会国际肿瘤中心公开资料有外籍淋巴瘤和骨髓瘤患者案例，支持商保、自费。药品与非药品费用须分别询价，未公布全程价',
+    zh: '上海嘉会国际肿瘤中心公开资料有外籍淋巴瘤和骨髓瘤患者案例，支持商保、自费。CAR-T 费用分为药品和其他医疗服务两部分',
     en: 'Jiahui International Cancer Center, Shanghai. International lymphoma and myeloma cases, self-pay or private insurance. Request product and non-drug quotes separately',
   },
   cnOropharynx: {
@@ -567,7 +570,7 @@ const monitors = {
     url: 'https://medical.nankai.edu.cn/2023/0406/c6621a508564/page.htm',
     match: (s: string) => cart.test(s),
     verify: ['吕海容职称：主任医师', '天津市第一中心医院血液科', 'CAR-T细胞等生物免疫治疗'],
-    zh: '天津市第一中心医院血液科 · 吕海容主任医师 · CAR-T 研究方向，须另核适应证和接诊资质',
+    zh: '天津市第一中心医院血液科 · 吕海容主任医师 · CAR-T 为研究方向，预约前请先向血液科了解能否接诊',
     en: 'Tianjin First Central Hospital · Dr Lyu Hairong · CAR-T research interest. Verify indication and service eligibility',
   },
   xmuDental: {
@@ -951,6 +954,32 @@ export function timeScope(id:string,disease:string,standard:string){
 export function matchesReference(id: string, plan: string) {
   return Object.hasOwn(monitors, id) && monitors[id as Monitor].match(plan)
 }
+type Directory = keyof typeof internationalVisits
+const recentlyRequested = new Map<Directory, number>()
+// A directory response includes dated slots. Warm only a small set of
+// recently used, public catalogue IDs, with a fresh extraction every time.
+// File timestamps are used only to schedule work after a process restart.
+// Never import a prior fee or a patient query from disk.
+export async function warmVisitDirectories(startup: boolean) {
+  if (process.env.REPORT_PRICE_LOOKUP === 'false') return
+  if (startup) {
+    await Promise.all(Object.keys(internationalVisits).filter(isVisitListing).map(async id => {
+      const stamp = await stat(join(dataDir(), id + '.json')).catch(() => undefined)
+      if (stamp && !recentlyRequested.has(id)) recentlyRequested.set(id, stamp.mtimeMs)
+    }))
+  }
+  const now = Date.now()
+  const queue = [...recentlyRequested].filter(([, t]) => now >= t && now - t <= 86400000)
+    .sort((a,b) => b[1] - a[1]).slice(0, 12).map(([id]) => id)
+  const run = async () => {
+    for (let id = queue.shift(); id; id = queue.shift()) {
+      const key = id
+      await store.get(key, () => readReference(key), true, referenceVersion)
+    }
+  }
+  await Promise.all([run(),run()])
+}
+
 export async function lookupReferences(
   plan: string,
   force = false,
@@ -1001,6 +1030,7 @@ export async function lookupReferences(
       cart.test(intent))
   )
     ids.splice(ids.indexOf('btGeneral'), 1)
+  for(const id of ids) if(isVisitListing(id))recentlyRequested.set(id,Date.now())
   const rows = await Promise.all(
     ids.map((id) =>
       store.get(
@@ -1050,8 +1080,8 @@ export async function archivedVisitReferences(
   score?: { intent: string; standard: string; migrate?:boolean; disease?:string }, includePlanning = true, office = false, courses: CourseSource[] = [],
   consultation?: keyof typeof internationalVisits,
   screening = false,
-  providerNotices: ('shRelmaIntl'|'shSinoCourse')[] = [],
-  overseasClinic?: ComparisonClinic,
+  providerNotices: ('shRelmaIntl'|'shSinoCourse'|'shJiahui'|'nkHeme')[] = [],
+  comparisons: (ComparisonSource|Guide)[] = [],
   clinicAccess: GuideKey[] = [],
 ) {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return []
@@ -1059,12 +1089,10 @@ export async function archivedVisitReferences(
   if (office) { ids.add('xhVision'); ids.add('bjVision') }
   if (consultation && isVisitListing(consultation)) ids.add(consultation)
   if (screening) ids.add('btScreen')
-  for (const id of providerNotices) if (id==='shSinoCourse' || id==='shRelmaIntl') ids.add(id)
+  for (const id of providerNotices)
+    if (id==='shSinoCourse' || id==='shRelmaIntl' || id==='shJiahui' || id==='nkHeme') ids.add(id)
   for (const id of clinicAccess) if (isDentalGuide(id)) ids.add(id)
-  if(overseasClinic && comparisonSource(overseasClinic)) {
-    ids.add('sgSpecialist')
-    ids.add(overseasClinic)
-  }
+  for(const id of comparisons) if(comparisonSource(id))ids.add(id)
   for(const id of courses) ids.add(id)
   if (score && !score.migrate) {
     const { intent, standard } = score
@@ -1079,16 +1107,19 @@ export async function archivedVisitReferences(
     lookupReferences(score.intent+' '+score.standard,false,[],score.intent,score.standard,true,score.disease)
     : undefined
   const requested = [...ids]
+  if(consultation && isVisitListing(consultation))recentlyRequested.set(consultation,Date.now())
   const initial = await Promise.all(requested.map(id =>
     store.get(id, () => readReference(id), false,
       referenceVersion,
       // An explicitly requested fee can require the clinic's dated sheet.
       // Bound that work separately from optional comparison and planning data.
-      id === consultation || id === 'shSinoCourse' ? 9000 : comparisonSource(id) ? 750 : 1800),
+      // Cold appointment pages may be slower than the nine-second
+      // optional preview. Join the same in-flight request for one full read.
+      id === consultation ? 21000 : id === 'shSinoCourse' || comparisonSource(id) ? 9000 : 1800),
   ))
   const matched=(await migration)?.references ?? []
   // A short guide lookup can finish while the same request is waiting for
   // its fee sheet. Re-read validated entries together without waiting again.
   const available=initial.map((row,i)=>row ?? store.current(requested[i])).filter((r): r is Ref => !!r)
-  return [...available,...matched.filter(r=>!ids.has(r.id as Monitor)),...publishedGuides(clinicAccess)]
+  return [...available,...matched.filter(r=>!ids.has(r.id as Monitor)),...publishedGuides([...clinicAccess,...comparisons.filter(accessMarket)])]
 }

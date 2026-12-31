@@ -1,3 +1,4 @@
+import { applyVisitExample } from './pricing/visitExample.js'
 import { addComparisonVisit } from './pricing/comparisonVisit.js'
 import { applyPatientContent } from './patientContent.js'
 import { restoreAssessment } from './archiveAssessment.js'
@@ -14,7 +15,8 @@ import { alignConsultation } from './pricing/initialConsultation.js'
 import { restoreReadiness, type ArchiveIntake } from './archiveReadiness.js'
 import { removeUnquotedHospitalFees } from './pricing/check.js'
 import { importArchiveItems } from './archiveInput.js'
-import { reconcileBillingNotes } from './billingNotes.js'
+import { finishComparison } from './marketDecision.js'
+import { reconcileBillingNotes, syncBillingSummary } from './billingNotes.js'
 import { reconcileScenarios, describeDual } from './priceScenarios.js'
 import type { GeneratedReport } from './types.js'
 import type { Evidence } from './pricing/catalog.js'
@@ -22,7 +24,7 @@ import { describeItinerary } from './visitCalendar.js'
 export { needsVisitReferences } from './visitCalendar.js'
 import { total } from './aningBudget.js'
 import { contradictoryRoute, budgetScope, evaluationOnly } from './comparisonScope.js'
-import { excludesPricedItem, lowerArchOnly, excludesIntervention, interventionCharge } from './serviceScope.js'
+import { excludesPricedItem, lowerArchOnly, excludesIntervention, interventionCharge, consultationOnly, visitCharge } from './serviceScope.js'
 import { reportTerms } from './reportTerms.js'
 import { archiveTerm } from './archiveTerms.js'
 
@@ -30,8 +32,8 @@ type Data = GeneratedReport['aning']
 type Sources = NonNullable<Evidence['references']>
 type Details = Data['budget']
 const copy = {
-  zh: '此项与列明的服务范围不符，已从合计中剔除。请医院核对明细。',
-  en: 'This charge falls outside the stated scope and is excluded from the total. Confirm the breakdown with the hospital.',
+  zh: '这笔预算只涵盖本次就诊的项目。医生建议的后续检查或治疗可能另收费。',
+  en: 'This estimate covers the current visit. Further tests or treatment recommended by your doctor may cost extra.',
   id: 'Biaya di luar cakupan tidak dijumlahkan. Konfirmasikan rinciannya dengan rumah sakit.',
   ms: 'Caj di luar skop tidak dimasukkan dalam jumlah. Sahkan butiran dengan hospital.',
   pt: 'A cobrança fora do âmbito indicado foi excluída do total. Confirme os itens com o hospital.',
@@ -40,8 +42,8 @@ const assessmentLabels: Record<string,string> = {
   zh:'仅评估', en:'Assessment only', pt:'Apenas avaliação', id:'Hanya evaluasi', ms:'Penilaian sahaja',
 }
 const separateScenarios: Record<string,string> = {
-  zh:'以下分别列出不同方案的费用，不能相加。若只做评估，请仅参考评估项目的费用，是否治疗需由医生确认。',
-  en:'These are separate estimates. Do not add them together. For assessment alone, use only the assessment items. Your doctor will confirm whether treatment is appropriate.',
+  zh:'如果此次只做评估，可以先看评估费用。医生确认适合治疗后，再按建议的治疗方案准备预算。',
+  en:'For an assessment alone, use the assessment estimate. If your doctor recommends treatment, use the estimate for that treatment.',
   pt:'Os valores das opções são independentes. Não os some. Se fizer apenas a avaliação, considere só os itens de avaliação. O médico confirmará se o tratamento é indicado.',
   id:'Biaya setiap pilihan dihitung terpisah. Jangan menjumlahkannya. Untuk evaluasi saja, lihat hanya biaya evaluasi. Dokter akan memastikan apakah pengobatan diperlukan.',
   ms:'Anggaran setiap pilihan berasingan. Jangan jumlahkannya. Untuk penilaian sahaja, rujuk caj penilaian sahaja. Doktor akan mengesahkan sama ada rawatan sesuai.',
@@ -59,10 +61,12 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: str
     if (note) r.note = note
   }
   const restricted = excludesIntervention(b.standardNote)
-  const assessment = restricted || /仅评估不含治疗|(?:仅含|仅限|只含|只做).{0,18}(?:评估|检查|会诊)|不含手术|assessment only|consultation only/i.test(b.standardNote)
+  const visitOnly = consultationOnly(b.standard)
+  const assessment = visitOnly || restricted || /仅评估不含治疗|(?:仅含|仅限|只含|只做).{0,18}(?:评估|检查|会诊)|不含手术|assessment only|consultation only/i.test(b.standardNote)
   const secondary = /术中|术后|住院|重症监护|植体植入|固定修复体|牙冠|inpatient|postoperative|intensive care|perioperative|intraoperative|early outpatient follow-up|复查与随访评估/i
   const workupOnly = !/治疗情景含/.test(b.standardNote) && /仅评估不含治疗|仅含评估与筛查|仅含.{0,8}评估与检查|assessment only/i.test(b.standardNote)
-  const outsideScope = (row: Details['medical'][number]) => excludesPricedItem(b.standardNote, [row]) ||
+  const outsideScope = (row: Details['medical'][number]) => (visitOnly && !visitCharge(row.item)) ||
+    excludesPricedItem(b.standardNote, [row]) ||
     (restricted && !!row.cny && interventionCharge(row.item)) ||
     (workupOnly && /回输|细胞产品|制备|清除化疗|输注后|植骨|植体植入|固定修复体|早期复查与疗效评估|桥接或控制病情治疗|并发症监测与支持治疗|复查与随访评估|药品覆盖范围核对/.test(row.item))
   const conflict = b.medical.some(outsideScope)
@@ -75,11 +79,22 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: str
     if (kept.length) {
       b.medical = kept
       if (assessment && workupOnly && /治疗$/.test(b.standard)) b.standard = b.standard.replace(/与治疗$/, '')
-    } else b.medical = b.medical.map(row => ({...row, cny: null, note: excluded}))
+    } else if (visitOnly) b.medical = [{item:b.standard, cny:null, note:excluded}]
+    else b.medical = b.medical.map(row => ({...row, cny: null, note: excluded}))
     const stale = /合计|总计|总预算|医疗及生活|医疗与生活|total cost/i
     b.reminders = b.reminders.filter(t => !stale.test(t))
     b.patientReminders = [excluded, ...(b.patientReminders ?? []).filter(t => !stale.test(t) && t !== excluded)].slice(0, 3)
-    b.costAdvice = excluded
+    const main = kept.filter(row=>row.cny).sort((l,r)=>r.cny![1]-l.cny![1])[0]
+    b.costAdvice = !main ? excluded :
+      visitOnly && locale==='zh' ? '先把已有报告发给我们，我们可以帮你向专科确认还缺哪些资料。需要新做的检查另收费。' :
+      visitOnly && locale==='en' ? 'We can ask the specialist which records to send in advance. Any new tests would cost extra.' :
+      locale==='zh' ? assessment
+        ? '这次评估中，“'+main.item+'”是主要开支之一。可以先把已有资料发给我们，了解哪些结果能直接用于这次就诊。'
+        : '“'+main.item+'”是主要开支之一。预约前，我们可以帮你问清这项费用包含哪些服务，哪些需要另付。'
+      : locale==='en' ? assessment
+        ? 'A major cost is '+main.item+'. Share your reports with us so we can ask which results the specialist can use for this visit.'
+        : 'A major cost is '+main.item+'. We can check which services this covers and what might cost extra before you book.'
+      : excluded
   }
   // A misleading assessment suffix on an itemised treatment is distinct
   // from an assessment without a billed intervention.
@@ -214,6 +229,7 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
   }
   const request = [input?.chiefComplaint || report.need, input?.careNeedOther].filter(Boolean).join(' ')
   restoreAssessment(report,locale,extra,input)
+  const visit=applyVisitExample(report, locale, extra, input)
   reconcileCharges(report, excluded, locale, request, extra)
   refreshPair(a,extra,locale)
   reconcileRoutePrices(a,reportExchange(a.pricing?.exchange))
@@ -240,7 +256,14 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
   }
   // Clean archived wording before deriving a second cell from that wording.
   Object.assign(report, cleanReportCopy(report, locale))
-  applyPatientContent(report, locale, volumes,request,input?.dateOfBirth)
-  addComparisonVisit(report,locale as keyof typeof copy,extra,input)
+  applyPatientContent(report, locale, volumes,request,input)
+  const home=report.aning.world.routes[0]
+  if(home){
+    delete home.visitQuote
+    if(visit && home.local && home.currency==='CNY')home.visitQuote={facility:visit,scope:'consultation'}
+  }
+  addComparisonVisit(report,locale,extra,input)
+  finishComparison(report.aning,locale)
+  syncBillingSummary(report)
   return report
 }

@@ -111,7 +111,7 @@ $('#logout').onclick = async () => {
 async function save(s, fault) {
   if (
     !s.numbers.some(
-      (n) => n.confirmed && n.status === 'active' && (s.mode !== 'fixed' || s.fixed === n.id),
+      (n) => n.status === 'active' && (s.mode !== 'fixed' || s.fixed === n.id),
     ) &&
     !fault &&
     !confirm('当前配置无法接待，将停止跳转。确认保存？')
@@ -125,11 +125,9 @@ async function save(s, fault) {
 }
 const copy = () => structuredClone(state.settings)
 async function status(n, status, fault = false) {
-  if (status === 'active' && !confirm('请确认限制已解除，且已用新客户身份完成双向收发测试。')) return
   const s = copy(),
     row = s.numbers.find((v) => v.id === n.id)
   row.status = status
-  row.confirmed = status === 'active'
   await save(s, fault ? n.id : undefined)
 }
 function editor(n) {
@@ -142,8 +140,6 @@ function editor(n) {
   f.note.value = n?.note || ''
   f.routes.value = (n?.routes || []).join('\n')
   f.message.value = n?.message || ''
-  f.confirmed.checked = n?.confirmed || false
-  f.phone.oninput = f.status.onchange = () => (f.confirmed.checked = false)
   $('dialog').showModal()
 }
 const parseRoutes = (text) => [...new Set(text.split(/[，,;；\s]+/).filter(Boolean))]
@@ -158,7 +154,9 @@ form('#preview', async ({ path }) => {
   $('#candidates').replaceChildren()
   const url = new URL(path.trim(), location.origin)
   if (!/^https?:$/.test(url.protocol)) throw Error('请输入网站地址或页面路径')
-  const lang = url.pathname.split('/')[1].toLowerCase()
+  const prefix = url.pathname.split('/')[1].toLowerCase()
+  const lang = /^\/(?:report|professional-report)\/?$/.test(url.pathname)
+    ? (url.searchParams.get('lang') || '').toLowerCase() : prefix
   const country = url.searchParams.get('country')
   const { match, lines } = await request('api/preview', {
     path: url.pathname,
@@ -181,12 +179,9 @@ form('#edit', async (d) => {
     phone: d.phone.replace(/[\s()-]/g, '').replace(/^\+/, ''),
     weight: Number(d.weight),
     status: d.status,
-    confirmed: !!d.confirmed,
     note: d.note,
     message: d.message,
   }
-  if (['active', 'backup'].includes(d.status) && !line.confirmed)
-    throw Error('请先完成收发验证，或将号码设为暂停')
   if (editId) s.numbers = s.numbers.map((n) => (n.id === id ? line : n))
   else s.numbers.push(line)
   await save(s)
@@ -250,7 +245,7 @@ function showAlerts(data) {
       : !data.smtp
         ? '邮件告警暂不可用，请联系运维。'
         : ''
-  if (data.available && !data.settings.numbers.some(n => n.status === 'active' && n.confirmed &&
+  if (data.available && !data.settings.numbers.some(n => n.status === 'active' &&
       !n.routes?.length && (data.settings.mode !== 'fixed' || n.id === data.settings.fixed)))
     $('#warning').textContent = '当前没有全站通用账号，未匹配专属路由的页面无法接待。'
   $('#smtp').textContent = '当所有接待号码均不可用时，系统会向已保存的邮箱发送停投提醒。'

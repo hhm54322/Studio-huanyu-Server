@@ -36,9 +36,19 @@ function mixedCharges(method:string){
   return option.test(method) || /(?:质子|重粒子|重离子|碳离子|proton|prótons?|carbon ion|íon[s]? pesados?)\s*[/／]\s*(?:质子|重粒子|重离子|碳离子|proton|prótons?|carbon ion|íon[s]? pesados?)/iu.test(method)
 }
 
+export function marketCurrency(country:string) {
+  return currencies.find(([,pattern])=>pattern.test(country.replace(/\p{Regional_Indicator}/gu,'').trim()))?.[0]
+}
+// Missing quotes on archived rows sometimes carry a default CNY label.
+// A country can identify the currency of an empty slot only. Never reuse
+// the digits of an existing amount under a different currency.
+export function unpricedMarket(row:Route) {
+  if(row.local || row.usd)return row
+  const currency=marketCurrency(row.country)
+  return currency && currency!==row.currency ? {...row,currency} : row
+}
 export function matchedSelfPay(row:Route) {
-  const country=row.country.replace(/\p{Regional_Indicator}/gu,'').trim()
-  const currency=currencies.find(([,pattern])=>pattern.test(country))?.[0]
+  const currency=marketCurrency(row.country)
   const method=row.method
   if(!/^[A-Z]{3}$/.test(row.currency) || row.currency==='CNY' || (currency && currency!==row.currency))return false
   if(insurance.test(method) || separatePaths.test(method) || mixedCharges(method) ||
@@ -87,6 +97,7 @@ export function reconcileRoutePrices(data:Data,fx:Exchange) {
       row.usd=convertUsd(amount,row.currency,fx)
       if(row.usd?.[0]===0)row.usd=null
     }
+    row.currency=unpricedMarket(row).currency
     // A model's estimated subtotal cannot justify ranking a country.
     if(row.scores)row.scores[0]=null
   }

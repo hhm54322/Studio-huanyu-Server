@@ -67,6 +67,7 @@ test('isolated WhatsApp workflow', async (t) => {
   assert(!JSON.stringify(shown).includes(sender.password))
   await pool.query('delete from wa_sender')
   const cfg = (await state()).settings
+  assert.deepEqual(cfg.numbers, [])
   const save = async (fault?: string) => {
     const response = await post('api/save', { settings: cfg, revision: (await state()).revision, fault })
     assert.equal(response.statusCode, 200, response.body)
@@ -78,7 +79,8 @@ test('isolated WhatsApp workflow', async (t) => {
   assert.equal((await app.inject({ method: 'HEAD', url: '/go/wa' })).statusCode, 204)
   assert.equal((await app.inject({ url: '/go/wa', headers: { 'sec-purpose': 'prefetch' } })).statusCode, 204)
   const [a, b, c, d] = ['A', 'B', 'C', 'D'].map((name, i) => ({
-    ...cfg.numbers[0],
+    message: '',
+    note: '',
     name,
     id: randomUUID(),
     phone: '1202555010' + i,
@@ -131,7 +133,7 @@ test('isolated WhatsApp workflow', async (t) => {
   cfg.mode = 'fixed'
   cfg.fixed = b.id
   await save()
-  assert.equal(await path(id), a.phone)
+  assert.equal(await path(id), b.phone)
   await pool.query(
     "update wa_binding set last_click=now()-interval '4 seconds',expires=now()-interval '1 second'",
   )
@@ -163,7 +165,8 @@ test('isolated WhatsApp workflow', async (t) => {
   assert(csv.includes('未接入') && !csv.includes('secret'))
   assert.equal((await get('stats?period=yesterday')).json().summary.clicks, 0)
   assert.equal((await get('stats?period=30')).json().summary.failed, 1)
-  assert.equal((await get('stats?period=7')).json().summary.clicks, 47)
+  // The old visitor was reassigned immediately on the switch to fixed mode.
+  assert.equal((await get('stats?period=7')).json().summary.clicks, 48)
   assert.equal((await post('api/save', { settings: cfg, revision: 1 })).statusCode, 409)
   assert((await get('audit')).json().length >= 5)
   // Recovery, activation order, and reassignment to a different phone under one account.
@@ -265,9 +268,9 @@ test('isolated WhatsApp workflow', async (t) => {
   }
   // Configure an isolated synthetic roster. No external messages are sent.
   const plan = campaignSettings({ ...cfg, numbers: [] })
-  assert.ok(plan.numbers.every(n => n.status === 'paused' && !n.confirmed))
+  assert.ok(plan.numbers.every(n => n.status === 'paused' && !('confirmed' in n)))
   const [lumi, stellar, iris1, iris2] = plan.numbers
-  plan.numbers.forEach(n => { n.confirmed = true; n.status = 'active' })
+  plan.numbers.forEach(n => { n.status = 'active' })
   stellar.weight = 3
   iris2.weight = 3
   lumi.routes = ['/zh/dental/', '/en/dental', '/dental-implant']
@@ -317,6 +320,37 @@ test('isolated WhatsApp workflow', async (t) => {
   cfg.numbers.find((n: any) => n.id === lumi.id).status = 'paused'
   await save()
   assert.equal((await visit('/dental/implants', home.cookie)).phone, home.phone)
+  // No confirmation field or legacy false setting may override saved availability.
+  cfg.numbers = [{ ...a, status: 'active', routes: [] },
+    { ...b, status: 'active', routes: ['/report'], confirmed: false }]
+  await save()
+  assert.ok(cfg.numbers.every((n: any) => !('confirmed' in n)))
+  const ordinary = await visit('/')
+  assert.equal(ordinary.phone, a.phone)
+  for (const [lang, greeting] of Object.entries({
+    zh: '[CN-GEN] 您好，我看过来华就医评估报告',
+    en: '[UK-GEN] Hi, I’ve read my assessment report',
+    id: '[ID-GEN] Halo, saya sudah membaca laporan',
+    ms: '[MY-GEN] Hai, saya sudah membaca laporan',
+    pt: '[PT-GEN] Olá, já li meu relatório',
+  })) {
+    for (const entry of ['report-result-top', 'report-result-body', 'footer-report']) {
+      const clicked = await go(ordinary.cookie, '?src=site&page=patient-report&entry=' + entry +
+        '&lang=' + lang + '&intent=report&landing=/dental-implant&name=private&reportId=private')
+      assert.equal(clicked.statusCode, 302)
+      const target = new URL(clicked.headers.location!)
+      assert.equal(target.origin, 'https://wa.me')
+      assert.equal(target.pathname, '/' + b.phone)
+      assert.ok(target.searchParams.get('text')!.startsWith(greeting))
+      assert.ok(!target.href.includes('private'))
+    }
+  }
+  cfg.numbers.find((n: any) => n.id === b.id).message = 'Custom message'
+  await save()
+  assert.equal((await visit('/report', ordinary.cookie)).text, '[ID-GEN] Custom message')
+  cfg.numbers.find((n: any) => n.id === b.id).status = 'paused'
+  await save()
+  assert.equal((await visit('/report', ordinary.cookie)).phone, a.phone)
   await post('api/logout', {})
   assert.equal((await get('stats')).statusCode, 401)
   assert.equal((await get('export')).statusCode, 401)

@@ -95,8 +95,8 @@ function answers(a:ReportContent,lang:PatientLanguage):Card[] {
     s.length<=(i===0?100:345) && s.length>=(lang==='zh'?9:20)) && /[?？]$/.test(tech[0]) && !/[:：]|更贵就|supplementary costs|would you|you may ask/i.test(tech[0]) &&
     !/^\s*(?:[⚠👋]|you (?:can|should) ask|您可问)/i.test(tech[1])
   const estimate=unknown?
-    tx('目前只能算出部分医疗费用。“'+name+'”还没有计入。请医院把这一项和其他未列价项目一起写入个人报价，再安排完整预算。',
-      'The medical subtotal excludes “'+name+'”. Request a written price for this and any other unpriced items before planning the full budget.',
+    tx('医疗费小计还不含“'+name+'”。把已有资料发给我们，可以先帮你向医院了解这部分费用和可能的额外开支。',
+      'The medical subtotal excludes “'+name+'”. Share your records with us and we can ask the hospital about that cost and any extra care you may need.',
       'O subtotal médico não inclui “'+name+'”. Peça por escrito o valor desse item e dos demais itens sem preço antes de planejar o orçamento total.',
       'Subtotal medis belum termasuk “'+name+'”. Minta biaya tertulis untuk item ini dan item lain yang belum memiliki harga sebelum menyusun anggaran lengkap.',
       'Subjumlah perubatan belum termasuk “'+name+'”. Minta harga bertulis untuk perkara ini dan perkara lain yang belum dinyatakan harganya sebelum membuat bajet penuh.'):
@@ -233,12 +233,13 @@ export function completeGuide(a:ReportContent,lang:PatientLanguage) {
   const used=new Set<string>()
   const result:Cards={...base,faq:faq.map((p,i)=>{
     const prev=old?.faq?.[i]
-    // Arrival, tests, treatment time and travelling home must use the
-    // schedule after all changes, never an archived duration.
+    // Cost and timing answers must use the current items and schedule.
+    // A saved "not included" answer is stale once a source supplies the fee.
     if(!prev || i===6 || prev.some(wrongStage) || used.has(prev[0]) || used.has(prev[1]) ||
        !clean(prev[0],100,5) || !clean(prev[1],380,enough) ||
        !concerns[i].test(prev[0]) || !/[？?]$/.test(prev[0]) ||
-       (i===1 && b.medical.some(row=>!row.cny)) ||
+       (i===1 && (a.pricing?.visitExample || b.medical.some(row=>!row.cny) ||
+         /小计|另行询价|还没有计入|未列价|尚未计入|没有计入|暂未纳入|subtotal|subjumlah|not (?:yet )?(?:priced|counted)|belum (?:dihitung|dikira)|ainda não (?:incluíd|foi)/iu.test(prev[1]))) ||
        (i===3 && /合作医院|合作方|合作关系|partner|parceir|mitra|kerjasama|kerja sama/i.test(prev[1]) && !/接诊|aceit|penerimaan|accept|sahkan/i.test(prev[1])))return p
     used.add(prev[0]); used.add(prev[1])
     return prev
@@ -255,7 +256,7 @@ export function completeGuide(a:ReportContent,lang:PatientLanguage) {
   if(old?.timingLabels?.length===3 && old.timingLabels.every(v=>clean(v,100,2)))result.timingLabels=old.timingLabels
   if(old?.courseTitle && period && clean(old.courseTitle,100,3) && !/治疗全程|全部疗程|complete treatment|full course/i.test(old.courseTitle))result.courseTitle=old.courseTitle
   const consult=visitStage(b)==='consultation' || visitStage(b)==='planning'
-  if (old?.captions?.[0] && (!consult || !interventionAtVisit(old.captions[0])) && clean(old.captions[0],100,5) && !b.medical.some(row=>!row.cny))result.captions[0]=old.captions[0]
+  if (!a.pricing?.visitExample && old?.captions?.[0] && (!consult || !interventionAtVisit(old.captions[0])) && clean(old.captions[0],100,5) && !b.medical.some(row=>!row.cny))result.captions[0]=old.captions[0]
   if(old?.captions?.[3] && (!consult || !interventionAtVisit(old.captions[3])) && period && clean(old.captions[3],100,5) && !/连续住|全程在华|可以回国|can return home/i.test(old.captions[3]))result.captions[3]=old.captions[3]
   if (b.screeningOffers) {
     result.captions[0]=tx('按一套简易基础体检计','One simple basic check-up','Um check-up básico simplificado','Satu paket dasar sederhana','Satu pakej asas ringkas')

@@ -121,7 +121,7 @@ export function alignOptionalCopy(b:Episode,options:Episode['medical'],lang:Lang
     b.standardNote=b.standardNote.replace(/(一次门诊问诊查体)及医生认为必要的基础检查与复诊/,'$1')
     if (/仅换科室方向/.test(b.alternativeNote) && /检查与复诊/.test(b.alternativeNote)){
       b.alternativeNote=b.alternativeNote.replace(/可比仅换科室方向，仍只含/,'按另一个门诊情景估算，含')
-      b.planComparison='两者都是初诊评估。常规方案只计问诊查体，备选方案另含基础检查和复诊，两者不相加。'
+      b.planComparison='如果只需问诊和查体，可参考初诊费用。医生建议补查时，备选方案还包含基础检查和复诊。'
     }
   }
   // Archived captions and FAQs may still call a now-conditional line the

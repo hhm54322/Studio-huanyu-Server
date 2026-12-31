@@ -1,5 +1,6 @@
+import { applyVisitExample } from './pricing/visitExample.js'
 import { applyPatientContent } from './patientContent.js'
-import { applyScreeningMenu } from './screening.js'
+import { applyScreeningMenu, screeningSections } from './screening.js'
 import { patientLanguage, treatmentStage } from './patientContext.js'
 import { firstVisitOnly, firstVisitRule, generalQuestionRule, knowledgeScope, unsupportedCaseClaim } from './knowledgeScope.js'
 import { dentalVisit, implantTopic } from './dentalVisit.js'
@@ -97,11 +98,11 @@ export function reconcile(data: z.infer<typeof aningSchema>, locale = 'zh', exch
   reconcileRoutePrices(data,exchange)
   return data
 }
-const routeInstructions = 'routes严格按mandatoryRows逐行比较每国常规和备选，每项{country,method,currency,local,usd,tech,wait,outcome,experience}。country为给定国家名，method为具体技术，currency为三位币种，local只填当地货币的同范围自费估算[低,高]或null。usd一律填null，由系统统一换算。不得用零、押金、保险支付额、试验供药、标价上限或收费单项代替自费总额。只看已有报告的初诊不含重新阅片、切片会诊、MDT或新检查，不得套用多日到院评估或远程服务价格。对无法核定制剂的一次商业细胞治疗各地均不填整疗程价。中国用CNY，local和usd填null由明细计算。按国家和技术独立估算国际患者同疗程自费，不套用相同金额。一个金额只对应一种明确服务。两种术式或可选的大项不能共用一个区间。若同一次评估讨论多个选择，只计该次评估。tech写具体怎么做，按方法区分，不抄收费清单。clinicalFacts只解释对应技术，不代表某国疗效、医院提供或患者适用。结合原问题改写，不重复整列套话。wait写核实预约的具体环节，不预测日期。outcome写该技术对患者有意义的效果指标和限制，初诊写能弄清什么，勿承诺结果。experience写境外患者实际就医差异。不评分，不从病例量或费用推断疗效和排名。'
+const routeInstructions = 'routes严格按mandatoryRows逐行比较每国常规和备选，每项{country,method,currency,local,usd,tech,wait,outcome,experience}。country为给定国家名，method为具体技术，currency为三位币种，local只填当地货币的同范围自费估算[低,高]或null。usd一律填null，由系统统一换算。不得用零、押金、保险支付额、试验供药、标价上限或收费单项代替自费总额。只看已有报告的初诊不含重新阅片、切片会诊、MDT或新检查，不得套用多日到院评估或远程服务价格。对无法核定制剂的一次商业细胞治疗各地均不填整疗程价。中国用CNY，local和usd填null由明细计算。按国家和技术独立估算国际患者同阶段、同渠道自费，不套用相同金额。没有指定医院时，按当地一次具体自费就诊估算，有可信范围就给出，不得把没有医院正式报价等同于不能估算。指定机构仅用该院同项目依据。国际专科初诊、第二意见、外科方案制定、加做检查分开。仅有起价时不得填成固定全价。一个金额只对应一种明确服务。两种术式或可选的大项不能共用一个区间。若同一次评估讨论多个选择，只计该次评估。tech写具体怎么做，按方法区分，不抄收费清单。clinicalFacts只解释对应技术，不代表某国疗效、医院提供或患者适用。结合原问题改写，不重复整列套话。wait写核实预约的具体环节，不预测日期。outcome写该技术对患者有意义的效果指标和限制，初诊写能弄清什么，勿承诺结果。experience写当地境外患者在预约、病历语言、预付或转诊中最影响选择的一点，不重复其他国家的话。引用具体医院的规定须限定该院，不得套用到全国。不评分，不从病例量或费用推断疗效和排名。'
 const spec = {
   budget: budgetPrompt,
   world: '输出对象{routes,warning,waitSummary}。' + routeInstructions + 'warning写备选方案适用条件。waitSummary写影响排期的因素。最终三句解读将在数据核实后单独生成。',
-  hospitals: `输出对象。hospitals 按指定数量列出不同的国内候选机构，每家{name,city,level,volume,wait,fee,profile,tech,mdt,international,fit,reason,doctors}，依次为医院、城市、就诊方向、年病例量或机构定位、接诊至治疗、费用或转诊条件、概况、技术、会诊方式、国际服务、适合谁、推荐理由、对接岗位。doctors 为{role,department,duty,why}数组（岗位、科室、负责、为什么需要），按机构顺序分别3/2/1个，不增加机构凑数。selection 一句话选院指南。医院可另给出 volumeLabel、feeLabel（对应指标的简短标题），serviceLabel（已核实服务标签），highlight（适合情境短句），choiceSummary（你的哪种需求适合先问这里，依据为该院实际科室或服务，别把医院名称重复当理由），contacts（拟对接岗位简称字符串数组，按医院顺序最多5/4/4项）。不确定则省略这些可选字段，不虚构人员、数字、服务或承诺。医院fee仅写询价条件，未取得该医院报价，不能编造医院收费。每个文字字段控制在40字以内，禁止省略键。`,
+  hospitals: `输出对象。hospitals 按指定数量列出不同的国内候选机构，每家{name,city,level,volume,wait,fee,profile,tech,mdt,international,fit,reason,doctors}，依次为医院、城市、就诊方向、年病例量或机构定位、接诊至治疗、费用或转诊条件、概况、技术、会诊方式、国际服务、适合谁、推荐理由、对接岗位。fee 说明问价时要确认的具体项目和额外收费条件，tech 说明这个科室能帮患者解决什么。不要写“待询院方”“公开资料未列细节”或让患者自己核价。研究方向不能作为现有治疗能力的证明。doctors 为{role,department,duty,why}数组（岗位、科室、负责、为什么需要），按机构顺序分别3/2/1个，不增加机构凑数。selection 一句话选院指南。医院可另给出 volumeLabel、feeLabel（对应指标的简短标题），serviceLabel（已核实服务标签），highlight（适合情境短句），choiceSummary（你的哪种需求适合先问这里，依据为该院实际科室或服务，别把医院名称重复当理由），contacts（拟对接岗位简称字符串数组，按医院顺序最多5/4/4项）。不确定则省略这些可选字段，不虚构人员、数字、服务或承诺。医院fee仅写询价条件，未取得该医院报价，不能编造医院收费。每个文字字段控制在40字以内，禁止省略键。`,
   pathway: `输出对象。roles 为5个{title,description}的医生分工环节。分工的主语是医护团队或相应岗位，不得写成患者本人负责评估、诊断、判读或制定治疗计划。support 为2个全程支持岗位对象，每个为{role,department,duty,why}（岗位、科室、职责、原因）。timeline 必须是长度严格等于4的数组，每一项都是{time,title,description}，依次为出发前、落地、方案确定、治疗和回国随访（最后两项合为一步），duration 必须是表示全程时长的字符串。preparation 为5个{title,description}按重要顺序列出资料与用途。optional 有则提交的记录，background 需说明的个人背景，teamOverview 说明各岗位怎样协作，upgradeIntro 接着你眼下的选择，讲清手头哪份资料能帮你区分哪些可能、是否值得先做专业评估。避免用一串“不能确定”开头，不诊断、不承诺结果，costFactors 说明哪些材料影响估算，upgrade 解释专业评估比初评多核对什么，quoteNote 说明影响最终报价的因素。可选的 teamCaption 是团队短标题，rolesHeading 是分工标题，coordination 简述各专科如何协作，requiredRecords 写最有帮助的已有病历能解答什么，询问能否据此受理并在付款前确认交付和费用。requiredTests 只写如有可用的检查结果。未做检查也可以先咨询，不追加行前检查。teamOverview 到 quoteNote 五项分别成句，不重复，不提供未核实金额、精度或承诺。advancedQuestion 有关备选技术的患者提问，advancedAnswer 回答，family 只写一句给家属的生活建议，键值必须为非空字符串，不要提前输出家属卡片。时间线的time写阶段名或前提，不推断天数。按requiredPathway的键和数组长度返回。除数组外均为字符串。`,
 }
 
@@ -293,7 +294,7 @@ function sections(
               '分清医院、院区、科室和门店。院方的预约方式、会诊资格、年龄限制和国际服务只用该院资料，避免假设能远程会诊或承诺入院日期。' +
               '耗材列为单独项目时操作费不含耗材，包价已含的项目禁止重复列支。按需项目只放extras。' +
               (visitScope?.instruction ?? '') +
-              (budget ? '每一行原样复制mandatoryRows中的country和method，scope仅限定计价项目，tech、wait、outcome等必须与该行方法一致。不能自行更换技术、术式或分期。当地无法核实时保留同一方法，金额填null。' : '') +
+              (budget ? '每一行原样复制mandatoryRows中的country和method。逐行检查scope，tech仅写本行已含项目，另收或排除的服务不能出现在本行看诊内容中。分清是否实际实施治疗、仅评估、仅定位和计划。不要复用另一行的手术、用药、疗效或检查。wait和outcome也必须与该行方法一致。不能自行更换技术、术式或分期。当地无法核实时保留同一方法，金额填null。' : '') +
               (example ? 'example仅作患者所询部位的合作项目预算举例，各模块以同一情景为准，适用性未定，不能建议采用该术式。适用范围与包含服务均未知，其他要求如有冲突，以此规则为准。standard写单颌All-on-6即刻负重，medical只有此套餐一项，结构化金额由系统填入。只写计价范围和含项需询问；不自行拆分、承诺包含或排除任何服务，不猜备选价格。' : '') +
 
               (routesOnly ? '只输出对象{routes}。' + routeInstructions : spec[key]) +
@@ -757,6 +758,15 @@ export async function generateAning(
   // a chosen specialty/partner. Do not block unrelated drafts on a lookup.
   const candidate=topic && pairRequest(input)
   const fromDirectory=async()=>{
+    if(input.basicInfo.visitPurpose==='premium_checkup' && !context.mismatch && !context.urgent &&
+      patientLanguage(input.locale) && !(await partners).length){
+      const packages=screeningSections(input,input.locale,(await profiles).references)
+      if(packages){
+        recordSourceUse('budget')
+        recordSourceUse('hospitals')
+        return packages
+      }
+    }
     if(!candidate || (context.specialty!=='other' && !internationalVisits[candidate.listing].match(disease)) ||
        (await partners).length)return
     const pair=pairedRates(candidate.listing,(await profiles).references)
@@ -808,17 +818,30 @@ export async function generateAning(
   for (const row of w.routes) row.days = null
   const assembled = assembleAning(input, id, prices, raw, w, { ...h, ...path }, disease, await partners, context, spans)
   const origin=await sourced
-  if(origin)bindPair(assembled.aning,origin.pair)
+  if(origin && 'pair' in origin)bindPair(assembled.aning,origin.pair)
+  if(origin && 'variant' in origin && assembled.aning.pricing)
+    assembled.aning.pricing.screeningExample=origin.variant
   const request=[input.basicInfo.chiefComplaint,input.basicInfo.careNeedOther].filter(Boolean).join(' ')
   // Match any published package before writing. The writer must see which
   // items belong together and must never narrate a discarded price scenario.
   if(patientLanguage(input.locale)&&!context.mismatch)
-    applyScreeningMenu(assembled,input.locale,request,input.basicInfo.dateOfBirth)
+    applyScreeningMenu(assembled,input.locale,request,input.basicInfo.dateOfBirth,input.basicInfo)
   const details=assembled.aning.budget
   if (details.schedule) {
     const scope = budgetScope(details)
     if (scope === 'consultation') details.schedule.reviewOnly = true
     if (scope === 'planning') details.schedule.planningOnly = true
+  }
+  // A separately priced first visit must be present before authoring the
+  // guide. Its receipt and scope will be rechecked on every public read.
+  if(!origin && !context.mismatch && !context.urgent && patientLanguage(input.locale)) {
+    const visit=applyVisitExample(assembled,input.locale,prices.references ?? [],input.basicInfo)
+    if(visit){
+      const home=assembled.aning.world.routes[0]
+      home.local=total(details.medical)
+      reconcileRoutePrices(assembled.aning,reportExchange(assembled.aning.pricing?.exchange))
+      original.add(details.medical[0].note)
+    }
   }
   const basis=details.scoreBasis
   if(basis?.version===4 && !context.mismatch && basis.audit?.scope==='treatment' && basis.audit.gaps.length)
@@ -835,7 +858,7 @@ export async function generateAning(
   const localized = await localizeAdditions(assembled, input.locale, original)
   describeItinerary(localized, input.locale)
   reconcileBillingNotes(localized.aning, input.locale)
-  applyPatientContent(localized,input.locale,undefined,request,input.basicInfo.dateOfBirth)
+  applyPatientContent(localized,input.locale,undefined,request,{...input.basicInfo,hasRecords:!!(input.parsedFiles.length || input.uploadedFiles.length)})
   const previewPeople = (await partners).slice(0,3).map(m => ({
     person: m.personId,
     hospitalIndex: h.hospitals.findIndex(row => row.name === m.hospital.name && row.city === m.hospital.city),

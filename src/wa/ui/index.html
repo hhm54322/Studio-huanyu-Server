@@ -47,7 +47,7 @@
           <div class="card" id="numbers"></div>
           <form class="card" id="preview">
             <h2>分流测试</h2>
-            <p>按已保存的规则预览新访客分配。不会打开 WhatsApp，也不会占用轮次或记录点击。</p>
+            <p>按已保存的规则预览新访客分配。中文报告可输入 /report?lang=zh，无需填写报告编号。测试不会打开 WhatsApp、占用轮次或记录点击。</p>
             <div class="row">
               <label>页面地址或路径<input required name="path" maxlength="2048" placeholder="/en/dental/implants" /></label>
               <button>测试分流</button>
@@ -56,7 +56,7 @@
             <div id="candidates"></div>
           </form>
           <p>
-            先匹配路由，再按所选模式分配。权重填 1 和 3 时，每 4 位新访客分别接待 1 位和 3 位。仅在明确标记技术故障时，才可由已验证的备用号码补位。平台限制请停用并申请复审。
+            先匹配路由，再按所选模式分配。权重填 1 和 3 时，每 4 位新访客分别接待 1 位和 3 位。仅在明确标记技术故障时，才可由相同接待范围的备用号码补位。平台限制请停用并申请复审。
           </p>
         </section>
         <section id="stats" hidden>
@@ -143,8 +143,7 @@
             placeholder="留空使用页面默认文案，请勿填写来源或患者信息"
           ></textarea>
         </label>
-        <label>备注<input name="note" maxlength="500" /></label
-        ><label><input type="checkbox" name="confirmed" />已验证客户与客服双方均能收发消息</label>
+        <label>备注<input name="note" maxlength="500" /></label>
         <button>保存号码</button>
       </form>
     </dialog>

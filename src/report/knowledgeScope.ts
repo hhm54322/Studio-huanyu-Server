@@ -1,3 +1,4 @@
+import { diseases } from './knowledgeBase.js'
 import { consultationAliases, consultationTopics } from './consultationTopics.js'
 import { currentSymptoms } from './currentSymptoms.js'
 import { paediatricRequest } from './pricing/serviceTopics.js'
@@ -23,11 +24,29 @@ const additionalTopics = [
   ['体检','Health check-up','Pemeriksaan kesehatan','Pemeriksaan kesihatan','Check-up'],
   ['半口种植','Single-arch dental implants','Implan gigi satu rahang','Implan gigi satu rahang','Implantes dentários em uma arcada'],
 ] as const
-const topics=[...consultationTopics,...additionalTopics]
+const formSpecialties = [
+  ['心血管肿瘤','Cardiovascular tumours','Tumor kardiovaskular','Tumor kardiovaskular','Tumores cardiovasculares'],
+  ['神经外科','Neurosurgery','Bedah saraf','Pembedahan saraf','Neurocirurgia'],
+  ['脊柱外科','Spine surgery','Bedah tulang belakang','Pembedahan tulang belakang','Cirurgia da coluna'],
+  ['高端体检','Comprehensive health check-up','Pemeriksaan kesehatan menyeluruh','Pemeriksaan kesihatan menyeluruh','Check-up completo'],
+  ['牙科','Dentistry','Kedokteran gigi','Pergigian','Odontologia'],
+  ['心内科与心胸外科','Cardiology and cardiothoracic surgery','Kardiologi dan bedah kardiotoraks',
+    'Kardiologi dan pembedahan kardiotorasik','Cardiologia e cirurgia cardiotorácica'],
+  ['内分泌与代谢科','Endocrinology and metabolism','Endokrinologi dan metabolisme',
+    'Endokrinologi dan metabolisme','Endocrinologia e metabolismo'],
+] as const
+export const consultationNames=[...consultationTopics,...additionalTopics]
+
+export function selectedTopic(purpose:string|undefined|null,language:KnowledgeLanguage) {
+  if(!purpose || purpose==='other' || !Object.hasOwn(diseases,purpose))return
+  const topic=diseases[purpose].label
+  const label=[...additionalTopics,...formSpecialties,...consultationTopics].find(row=>row[0]===topic)?.[languages.indexOf(language)]
+  if(label)return {topic,label,language}
+}
 const normal=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/[‐‑]/g,'-')
   .replace(/[，,.。！？?!、;；：:\s]+/gu,' ').trim()
 const word=(s:string)=>new RegExp('(?<![a-zà-ÿ])'+s.replace(/[.*+?^$()|[\]\\]/g,'\\$&')+'(?![a-zà-ÿ])','gu')
-const subjects=languages.map((_,i)=>topics.flatMap(row=>{
+const subjects=languages.map((_,i)=>consultationNames.flatMap(row=>{
   const aliases=Object.hasOwn(consultationAliases,row[0]) ?
     consultationAliases[row[0] as keyof typeof consultationAliases] : []
   const forms=new Set([normal(row[i]),...aliases.map(normal)])
@@ -73,6 +92,7 @@ export type KnowledgeScope={
   topic:string;label:string;language:KnowledgeLanguage;goals:Goal[]
   focus?:Goal[]
   qualified?:true
+  selectionOnly?:true
 }
 const clinicalGoals=new Set<Goal>(['visit','consult','opinion','review','assessment','tests','treatment','procedure','options','stay'])
 const firstVisitGoals=new Set<Goal>(['visit','price','time','path','records','places','only','selfPay','stay'])
@@ -124,10 +144,18 @@ export function learningScope(input:ReportSubmissionInput){
 function recognize(input:ReportSubmissionInput,allowQualified:boolean):KnowledgeScope|undefined{
   const p=input.basicInfo, idx=languages.indexOf(input.locale as KnowledgeLanguage)
   const q=normal(p.chiefComplaint)
-  if(idx<0 || !q || q.length>190 || p.careNeedOther?.trim() || input.parsedFiles.length ||
+  if(idx<0 || q.length>190 || p.careNeedOther?.trim() || input.parsedFiles.length ||
     input.uploadedFiles.length || currentSymptoms(q) || paediatricRequest(p.dateOfBirth,q) ||
     input.selectedRegions.some(s=>!['north_america','europe','japan_korea','southeast_asia',
       'middle_east','australia_new_zealand'].includes(s)))return
+  // A selected topic without narrative is a general enquiry. It supplies
+  // neither symptoms nor a diagnosis. Keep it separate from specific goals.
+  if(!q){
+    if(p.chiefComplaint?.trim())return
+    const selected=selectedTopic(p.visitPurpose,languages[idx])
+    if(selected)return {...selected,goals:[],selectionOnly:true}
+    return
+  }
   for(const {name,label,term,rx} of subjects[idx]){
     const rest=q.replace(rx,' ')
     if(rest===q)continue
@@ -163,12 +191,13 @@ function recognize(input:ReportSubmissionInput,allowQualified:boolean):Knowledge
 // personal findings. Distinguish proposed scenarios from claims about the
 // patient. Explicitly qualified cases never pass through this shared route.
 const lateral=/(?:[左右](?:眼|耳|侧(?:乳房|乳腺|肺|膝|髋)|膝|髋|肩|手|足|腿|腕|肘|臂)|\b(?:left|right)(?:-hand)? (?:knee|hip|breast|eye|ear|leg|shoulder|arm|wrist|elbow|foot|ankle)|\b(?:lutut|pinggul|mata|telinga|bahu|payudara|kaki|tangan) (?:kanan|kiri)|\b(?:joelho|quadril|olho|ouvido|mama|anca|perna|ombro|braço) (?:direit|esquerd)[ao])/iu
+export const receiptClaim=/(?:我(?:们)?(?:手里|手上)?(?:已|已经)(?:有|收到|看到|拿到)|你已(?:经)?(?:提供|上传|发来)|(?:we|I) (?:already have|have received|have reviewed) your|you (?:have |already )?(?:submitted|uploaded)|recebemos (?:os )?seus|kami (?:sudah |telah )?(?:menerima|menyemak)|anda (?:telah|sudah) (?:mengunggah|menghantar))/iu
 const inventedHistory=/(?:您|你)(?:已(?:经)?|曾(?:经)?|之前|目前已)(?:确诊|接受|进行|做过|完成|出现|切除|使用|服用|注射|失去|缺失)|(?:您|你)的(?:化验|检查|病理|影像|结果|报告)(?:已|明确)?(?:证实|显示|提示)|\b(?:you (?:have already|previously|have previously|were diagnosed with|underwent)|your (?:test results?|scans?|pathology|biopsy|reports?) (?:show|confirm|indicate)|anda (?:telah|sudah|pernah) (?:menjalani|kehilangan|didiagnosis|menerima)|voc[eê] (?:já |anteriormente )?(?:perdeu|fez|recebeu|foi diagnosticad[oa]|passou por))\b/iu
 export function unsupportedCaseClaim(scope:KnowledgeScope,value:unknown){
   const text=typeof value==='string' ? value : JSON.stringify(value) || ''
   if(!lateral.test(scope.label) && lateral.test(text))return true
   return text.split(/["。！？.!?\n]/).some(sentence=>{
-    const i=sentence.search(inventedHistory)
+    const i=sentence.search(receiptClaim.test(sentence) ? receiptClaim : inventedHistory)
     return i>=0 && !/(?:如果|若|如|假如|一旦|是否|\b(?:if|whether|unless|bila|jika|sekiranya|apabila|caso|se)\b)[^，,]{0,38}$/iu.test(sentence.slice(0,i))
   })
 }

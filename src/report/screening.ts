@@ -1,3 +1,10 @@
+import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
+import type { ArchiveIntake } from './archiveReadiness.js'
+import type { Evidence } from './pricing/catalog.js'
+import { shortVisitAllowance } from './pricing/living.js'
+import { selectedTopic } from './knowledgeScope.js'
+import { estimate } from './aningBudget.js'
+import { team } from './aningSchema.js'
 import { menuDigest, screenedPackages, screeningMenu } from './pricing/screeningMenu.js'
 import { paediatricRequest } from './pricing/serviceTopics.js'
 import { convertUsd, reportExchange } from './pricing/exchange.js'
@@ -33,26 +40,8 @@ export function matchesScreeningMenu(report:GeneratedReport,request:string,birth
   return screeningMenu.match([b.disease,b.standard].join(' '))
 }
 
-export function applyScreeningMenu(report: GeneratedReport, lang: PatientLanguage, request: string, birth?:string|null) {
-  const {budget:b,team:t,world:w,pricing}=report.aning
+function menuCopy(lang:PatientLanguage,clinic:{name:string}) {
   const tx=patientCopy(lang)
-  const previouslyListed=b.screeningOffers
-  delete b.screeningOffers
-  if(!matchesScreeningMenu(report,request,birth) || w.routes.length<2) {
-    if(previouslyListed || pricing?.budgetBasis?.source==='btScreen') {
-      // Do not carry a stale package into a different hospital or scope.
-      for (const row of b.medical)row.cny=null
-      b.alternativeCny=null
-      for(const row of w.routes.slice(0,2))row.local=row.usd=null
-      if(pricing)delete pricing.budgetBasis
-    }
-    return
-  }
-  const evidence=pricing?.references?.find(r=>r.id==='btScreen' && r.url===screeningMenu.url && r.digest===menuDigest)
-  const age=Date.now()-Date.parse(evidence?.checkedAt||'')
-  const approved=age>=0 && age<=6*3600*1000
-  if(!approved && !previouslyListed)return
-  const clinic=t.hospitals[0]
   const simple=tx('简易基础体检套餐','Simple basic check-up','Check-up básico simplificado','Paket pemeriksaan kesehatan dasar sederhana','Pakej pemeriksaan kesihatan asas ringkas')
   const business=tx('商务体检套餐','Executive check-up packages','Check-ups executivos','Paket pemeriksaan kesehatan eksekutif','Pakej pemeriksaan kesihatan eksekutif')
   const included=tx('内科、外科、眼科、耳鼻喉科、血常规、尿常规、肝功能三项、胸部X光和多导联心电图。',
@@ -65,7 +54,7 @@ export function applyScreeningMenu(report: GeneratedReport, lang: PatientLanguag
     'Ambos incluem tomografia de tórax, ressonância da cabeça, ultrassom e consulta nutricional. Cada pacote tem sua própria lista e seu preço.',
     'Keduanya mencakup CT dada, MRI kepala, USG, dan konsultasi gizi. Daftar dan harga tiap paket berbeda.',
     'Kedua-duanya menyenaraikan CT dada, MRI kepala, ultrabunyi dan konsultasi pemakanan. Setiap pakej mempunyai senarai dan harga tersendiri.')
-  const focus=tx('血常规和心电图都已包含，无需重复相加。','The blood count and ECG are included. Count each only once.',
+  const focus=tx('套餐已含血常规和心电图。','The package includes a blood count and an ECG.',
     'O hemograma e o ECG já estão incluídos. Não some esses exames novamente.',
     'Hitung darah lengkap dan EKG sudah termasuk. Jangan menghitungnya dua kali.',
     'Kiraan darah penuh dan ECG sudah termasuk. Jangan tambah cajnya sekali lagi.')
@@ -85,6 +74,163 @@ export function applyScreeningMenu(report: GeneratedReport, lang: PatientLanguag
   const scope=tx('以'+clinic.name+'为例，以下是相互独立的整套自费项目。','These are separate self-pay packages at '+clinic.name+'.',
     'São pacotes particulares independentes do '+clinic.name+'.','Ini adalah pilihan paket terpisah untuk pasien mandiri di '+clinic.name+'.',
     'Pilihan ini ialah pakej berasingan untuk pesakit yang membayar sendiri di '+clinic.name+'.')
+  return {simple,business,included,extended,focus,after,confirm,choice,scope}
+}
+
+type Refs=NonNullable<Evidence['references']>
+function verifiedMenu(refs:Refs) {
+  const rows=refs.filter(r=>r.id==='btScreen')
+  if(rows.length!==1)return
+  const entry=rows[0],age=Date.now()-Date.parse(entry.checkedAt)
+  if(entry.url===screeningMenu.url && entry.digest===menuDigest && age>=0 && age<=6*3600*1000)return entry
+}
+
+function executivePackage(lang:PatientLanguage,variant:'female'|'male'){
+  const tx=patientCopy(lang)
+  const clinic={name:tx('北京清华长庚医院','Beijing Tsinghua Changgung Hospital','Hospital Beijing Tsinghua Changgung',
+    'Rumah Sakit Beijing Tsinghua Changgung','Hospital Beijing Tsinghua Changgung'),
+    city:tx('北京','Beijing','Pequim','Beijing','Beijing')}
+  const {simple,included,focus,after,confirm,choice,scope}=menuCopy(lang,clinic)
+  const standard=variant==='female'
+    ? tx('商务女士体检套餐',"Women's executive check-up",'Check-up executivo feminino','Paket eksekutif wanita','Pakej eksekutif wanita')
+    : tx('商务男士体检套餐',"Men's executive check-up",'Check-up executivo masculino','Paket eksekutif pria','Pakej eksekutif lelaki')
+  const department=tx('健康管理中心','Health screening centre','Centro de medicina preventiva','Pusat pemeriksaan kesehatan','Pusat saringan kesihatan')
+  const visit=tx('预约时确认检查日期和准备要求。','Confirm the appointment date and preparation instructions.',
+    'Confirme a data e o preparo para os exames.','Konfirmasikan jadwal dan persiapan pemeriksaan.',
+    'Sahkan tarikh dan persediaan untuk pemeriksaan.')
+  const results=tx('请中心提前告知何时出报告，回国后能否线上解读。',
+    'Ask when results will be ready and whether you can discuss them online from home.',
+    'Pergunte quando os resultados estarão prontos e se poderá discuti-los on-line ao voltar.',
+    'Tanyakan waktu hasil tersedia dan apakah bisa dibahas secara daring setelah pulang.',
+    'Tanya bila keputusan tersedia dan sama ada anda boleh membincangkannya dalam talian selepas pulang.')
+  const difference=tx('商务套餐列有胸部CT、头颅磁共振、超声和营养咨询。先问哪些项目适合你，再决定是否选扩展套餐。',
+    'The executive package lists chest CT, brain MRI, ultrasound and a nutrition consultation. Ask which tests are appropriate before choosing it.',
+    'O pacote executivo inclui tomografia de tórax, ressonância da cabeça, ultrassom e consulta nutricional. Pergunte quais exames fazem sentido para você.',
+    'Paket eksekutif mencakup CT dada, MRI kepala, USG, dan konsultasi gizi. Tanyakan pemeriksaan yang sesuai sebelum memilih.',
+    'Pakej eksekutif menyenaraikan CT dada, MRI kepala, ultrabunyi dan konsultasi pemakanan. Tanya ujian yang sesuai sebelum memilih.')
+  const contents=tx('包括胸部CT、头颅磁共振、超声和营养咨询等项目。',
+    'Includes chest CT, brain MRI, ultrasound and a nutrition consultation.',
+    'Inclui tomografia de tórax, ressonância da cabeça, ultrassom e consulta nutricional.',
+    'Termasuk CT dada, MRI kepala, USG, dan konsultasi gizi.',
+    'Termasuk CT dada, MRI kepala, ultrabunyi dan konsultasi pemakanan.')
+  return {clinic,standard,simple,contents,included,focus,after,confirm,choice,scope,department,visit,results,difference}
+}
+
+// For a bare selection of the screening menu there is no clinical issue to
+// infer. The hospital's published packages can supply both complete options.
+// Specific tests, symptoms, records, another centre or a different channel
+// always require their own assessment.
+export function screeningSections(input:ReportSubmissionInput,lang:PatientLanguage,refs:Refs) {
+  const p=input.basicInfo
+  if(p.visitPurpose!=='premium_checkup' || p.chiefComplaint.trim() || p.careNeedOther?.trim() ||
+     p.careNeed || p.insurance?.trim() || p.expectedTreatmentTime==='consult_only' ||
+     input.uploadedFiles.length || input.parsedFiles.length || paediatricRequest(p.dateOfBirth,'') ||
+     !verifiedMenu(refs))return
+  const variant=p.gender
+  if(variant!=='female' && variant!=='male')return
+  const tx=patientCopy(lang)
+  const {clinic,standard,simple,contents,included,focus,after,confirm,choice,scope,department,visit,results,difference}=executivePackage(lang,variant)
+  const entry=screenedPackages[variant==='female'?0:1]
+  const budget=estimate.parse({
+    disease:selectedTopic(p.visitPurpose,lang)?.label,standard,alternative:simple,message:[scope,difference].join(lang==='zh'?'':' '),next:confirm,uncertainty:after,
+    firstVisit:visit,course:results,stay:results,
+    schedule:{trips:[],arrival:null,treatmentDays:null,continuous:false,dailyLiving:true},
+    planComparison:scope,standardNote:difference,alternativeNote:focus,standardDescription:contents,alternativeDescription:included,
+    alternativeCny:[entry.simple.cny,entry.simple.cny],alternativeBasis:'independent',
+    medical:[{item:standard,chartLabel:standard,billing:'separate',cny:[entry.business.cny,entry.business.cny],note:scope}],
+    living:shortVisitAllowance(lang),extras:[],reminders:[confirm,after,choice],costAdvice:after,
+  })
+  const role=tx('主检医生','Screening physician','Médico responsável','Dokter pemeriksa','Doktor pemeriksa')
+  const sites=team.pick({hospitals:true,selection:true}).parse({
+    selection:choice,hospitals:[{...clinic,level:department,profile:department+' · '+standard+' / '+simple,
+      tech:difference,mdt:results,international:confirm,fit:choice,reason:scope,
+      wait:visit,fee:standard,volume:'',doctors:[{role,department,duty:choice,why:results}]}],
+  })
+  return {variant,budget,sites} as const
+}
+
+function refreshScreeningExample(report:GeneratedReport,lang:PatientLanguage,request:string,input?:ArchiveIntake) {
+  const {budget:b,world:w,pricing,team:t}=report.aning
+  const variant=pricing?.screeningExample
+  if(!pricing || !variant)return
+  const h=t.hospitals[0],rows=w.routes.slice(0,2),line=b.medical[0]
+  const {clinic,standard,simple,contents,included,focus,after,confirm,choice,scope,visit,results,difference}=executivePackage(lang,variant)
+  const receipt=verifiedMenu(pricing.references??[])
+  const applicable=receipt && !request.trim() && input?.visitPurpose==='premium_checkup' &&
+    input.gender===variant && !input.hasRecords && !input.chiefComplaint?.trim() &&
+    !input.careNeedOther?.trim() && !paediatricRequest(input.dateOfBirth,'') &&
+    t.hospitals.length===1 && h.name===clinic.name && h.city===clinic.city &&
+    b.medical.length===1 && b.standard===standard && line.item===standard &&
+    b.alternative===simple && rows.length===2
+  delete pricing.budgetBasis
+  const entry=screenedPackages[variant==='female'?0:1]
+  const main=entry.business.cny,other=entry.simple.cny
+  if(!applicable || !receipt) {
+    for(const item of b.medical)item.cny=null
+    b.alternativeCny=null
+    for(const row of rows)row.local=row.usd=null
+    return
+  }
+  pricing.budgetBasis={kind:'posted',source:receipt.id,checkedAt:receipt.checkedAt,digest:receipt.digest}
+  const tx=patientCopy(lang)
+  const explanation=tx('如果只需要常规检查，可以先看简易基础套餐包含哪些项目。',
+    'If you only need routine tests, start by checking what the basic package covers.',
+    'Para exames de rotina, veja também o pacote básico simplificado. Escolha um sem somar os preços.',
+    'Untuk tes rutin, bandingkan dengan paket dasar sederhana. Pilih satu paket tanpa menjumlahkan kedua harga.',
+    'Untuk ujian rutin, bandingkan pakej asas ringkas. Pilih satu pakej tanpa menjumlahkan kedua-dua harga.')
+  const demo=[scope,difference].join(lang==='zh'?'':' ')
+  b.message=demo
+  b.firstVisit=visit
+  b.course=b.stay=results
+  b.next=confirm
+  b.uncertainty=after
+  b.standardNote=choice
+  b.standardDescription=contents
+  b.alternativeDescription=included
+  b.planComparison=scope
+  if(b.guide?.faq[1]){
+    const costs=[standard+' CNY '+main.toLocaleString('en-US'),simple+' CNY '+other.toLocaleString('en-US')].join(' · ')
+    b.guide.faq[1][1]=[costs+(lang==='zh'?'。':'.'),explanation,after].join(lang==='zh'?'':' ')
+  }
+  w.interpretation=[explanation,choice,results]
+  if(b.schedule)b.schedule={trips:[],arrival:null,treatmentDays:null,continuous:false,dailyLiving:true}
+  line.cny=[main,main]
+  b.alternativeCny=[other,other]
+  b.alternativeBasis='independent'
+  b.singlePlan=false
+  for(const [i,r] of rows.entries()){
+    r.method=i?b.alternative:b.standard
+    r.currency='CNY'
+    r.local=i?b.alternativeCny:line.cny
+    r.usd=convertUsd(r.local,'CNY',reportExchange(pricing.exchange))
+    r.tech=i?included:contents
+    r.outcome=i?focus:choice
+    r.wait=b.firstVisit
+    r.experience=b.next
+  }
+}
+
+export function applyScreeningMenu(report: GeneratedReport, lang: PatientLanguage, request: string, birth?:string|null,input?:ArchiveIntake) {
+  if(report.aning.pricing?.screeningExample)return refreshScreeningExample(report,lang,request,input)
+  const {budget:b,team:t,world:w,pricing}=report.aning
+  const tx=patientCopy(lang)
+  const previouslyListed=b.screeningOffers
+  delete b.screeningOffers
+  if(!matchesScreeningMenu(report,request,birth) || w.routes.length<2) {
+    if(previouslyListed || pricing?.budgetBasis?.source==='btScreen') {
+      // Do not carry a stale package into a different hospital or scope.
+      for (const row of b.medical)row.cny=null
+      b.alternativeCny=null
+      for(const row of w.routes.slice(0,2))row.local=row.usd=null
+      if(pricing)delete pricing.budgetBasis
+    }
+    return
+  }
+  const evidence=verifiedMenu(pricing?.references??[])
+  const approved=!!evidence
+  if(!approved && !previouslyListed)return
+  const clinic=t.hospitals[0]
+  const {simple,business,included,extended,focus,after,confirm,choice,scope}=menuCopy(lang,clinic)
   const lead=tx('如你主要关心血常规和心电图，可以先看简易基础套餐。','For a blood count and ECG, first look at the simple basic package.',
     'Para hemograma e ECG, comece pelo pacote básico simplificado.','Jika tujuan utamanya hitung darah lengkap dan EKG, lihat dulu paket dasar sederhana.',
     'Jika tumpuan anda ialah kiraan darah penuh dan ECG, lihat pakej asas ringkas dahulu.')

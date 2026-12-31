@@ -72,7 +72,7 @@ export async function appFor(origin: string) {
       // rendered navigation follows the refresh, even with JS/cookies disabled.
       const params = new URLSearchParams({ wa_continue: '1' })
       for (const key of [
-        'src', 'page', 'entry', 'lang', 'country', 'channel', 'landing', 'contact_path',
+        'src', 'page', 'entry', 'lang', 'country', 'channel', 'landing', 'contact_path', 'intent',
         'utm_source', 'utm_medium', 'utm_campaign',
       ]) {
         const value = query[key]
@@ -168,7 +168,7 @@ export async function appFor(origin: string) {
             country: z.string().regex(/^[a-z]{2}$/i).optional() }).safeParse(req.body)
           if (!input.success || !routePath(input.data.path)) return reply.code(400).send({ error: '请检查页面路径和国家代码' })
           const { settings } = (await pool.query('select settings from wa_rules where id=1')).rows[0]
-          return preview(settings, { ...input.data, contact_path: input.data.path })
+          return preview(settings, { ...input.data, contact_path: input.data.path, intent: 'report' })
         }
         if (op === 'save') {
           const input = z

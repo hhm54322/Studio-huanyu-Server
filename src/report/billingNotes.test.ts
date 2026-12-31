@@ -172,11 +172,12 @@ test('unconfirmed course counts and a change of procedure do not become extra se
   b.extras=[row('Extra applications','Per application.'),row('Conversion to surgery','Excluded from this scenario.')]
   b.guide!.faq.push(['Which extra charges?', 'Conversion to surgery.'])
   reconcileBillingNotes(a,'en')
-  assert.match(b.medical[0].note,/Public base tariffs/)
-  assert.doesNotMatch(b.medical[0].note,/unconfirmed/)
-  assert.match(b.medical[1].note,/unconfirmed/)
+  assert.ok(b.medical[0].note.includes(billing.en.tariff))
+  assert.match(b.medical[0].note,/25 sessions/)
+  assert.doesNotMatch(b.medical[0].note,/add these|public base tariffs|how many sessions/i)
+  assert.match(b.medical[1].note,/how many sessions this price covers/i)
   assert.equal(b.extras.length,1)
-  assert.match(b.extras[0].note,/included count/)
+  assert.match(b.extras[0].note,/only to sessions beyond those included/)
   assert.match(b.guide!.faq[2][1],/separate quote.*Extra applications/)
 })
 

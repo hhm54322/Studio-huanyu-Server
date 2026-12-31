@@ -4,6 +4,7 @@ import {courseLookups} from '../report/pricing/courseBudget.js'
 import {retrieve} from '../report/pricing/retrieve.js'
 import type {Evidence} from '../report/pricing/catalog.js'
 import { needsOfficeSheet } from '../report/pricing/providerSheet.js'
+import { primaryVisitListing } from '../report/pricing/visitExample.js'
 import { consultationListing } from '../report/pricing/initialConsultation.js'
 import { needsRoutineRate } from '../report/pricing/officeVisit.js'
 import { clinicalService } from '../report/pricing/serviceEvidence.js'
@@ -18,12 +19,12 @@ import { needsCentreVolumes } from '../report/centreVolumes.js'
 import { safetyStatus } from '../report/triageAdvice.js'
 import { lookupVolumes } from '../report/pricing/centres.js'
 import { screeningMenu } from '../report/pricing/screeningMenu.js'
-import { comparisonClinic } from '../report/pricing/comparisonVisit.js'
+import { requestedComparisons } from '../report/pricing/comparisonVisit.js'
 import { clinicGuides, describeAccess } from '../report/pricing/clinicAccess.js'
 import { syncSiteSummary } from '../report/billingNotes.js'
 import { prepareSiteLookup } from '../report/providerGuidance.js'
 import { shanghaiCentre } from '../report/pricing/centreIdentity.js'
-import { attachProviderNotice, noticeRequests } from '../report/pricing/providerNotice.js'
+import { attachProviderNotice, noticeRequests, serviceRequests } from '../report/pricing/providerNotice.js'
 import {lockedPortrait} from './preview.js'
 import type { PartnerMatch } from './match.js'
 import { dentalDirectory } from '../report/pricing/departmentProfiles.js'
@@ -211,7 +212,11 @@ export function freeView(
   )
   patientWording(patient, locale)
   if(patientLanguage(locale) && safetyStatus(patient)!=='mismatch'){
-    attachProviderNotice(patient,locale,visits,input)
+    const guidance=attachProviderNotice(patient,locale,visits,input)
+    if(guidance && patient.aning?.world){
+      patient.aning.world.warning=guidance.warning
+      patient.aning.world.interpretation=guidance.interpretation
+    }
     describeAccess(patient,locale,visits,input)
     syncSiteSummary(patient)
   }
@@ -246,10 +251,10 @@ export async function publicReport(raw: unknown, locale: string, input?: Archive
   const planning = needsVisitReferences(raw)
   const office = needsOfficeSheet(raw, input?.chiefComplaint)
   const submitted=[input?.chiefComplaint || (raw as GeneratedReport | undefined)?.need,input?.careNeedOther].filter(Boolean).join(' ')
-  const consultation = pairSource(raw) ?? intake?.listing ?? consultationListing(raw, submitted)
-  const screening=screeningMenu.match(submitted)
-  const notices=noticeRequests(raw,input)
-  const clinic=comparisonClinic(raw,input)
+  const consultation = pairSource(raw) ?? intake?.listing ?? primaryVisitListing(raw,input) ?? consultationListing(raw, submitted)
+  const screening=screeningMenu.match(submitted) || input?.visitPurpose==='premium_checkup'
+  const notices=[...noticeRequests(raw,input), ...serviceRequests(raw,locale)]
+  const comparisons=requestedComparisons(raw,input)
   const access=clinicGuides(prepareSiteLookup(raw,locale))
   const courses = courseLookups(raw,input?.chiefComplaint)
   const tariffs: ('bj'|'bjVisit')[] = []
@@ -257,8 +262,8 @@ export async function publicReport(raw: unknown, locale: string, input?: Archive
   if(intake||needsRoutineRate(raw))tariffs.push('bjVisit')
   const [roster,details,rates,volumes] = await Promise.all([
     pool.query("SELECT data->>'name' AS name,data->>'english' AS english FROM partner_people"),
-    planning || query || office || courses.refs.length || consultation || screening || notices.length || clinic || access.length
-      ? archivedVisitReferences(query,planning,office,courses.refs,consultation,screening,notices,clinic,access) : [],
+    planning || query || office || courses.refs.length || consultation || screening || notices.length || comparisons.length || access.length
+      ? archivedVisitReferences(query,planning,office,courses.refs,consultation,screening,notices,comparisons,access) : [],
     tariffs.length ? retrieve(tariffs) : {records:[]},
     needsCentreVolumes(raw) ? lookupVolumes() : [],
   ])

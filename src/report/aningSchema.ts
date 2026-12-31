@@ -125,6 +125,13 @@ const route = z.object({
   experience: text,
   scores,
   priceComparable: z.boolean().optional(),
+  accessExample: z.object({site:text, arrangement:text, preparation:text}).optional(),
+  // Rebuilt only from checked sources on the detached patient view.
+  visitQuote: z.object({
+    facility: text,
+    scope: z.enum(['consultation','surgicalPlan','initialAssessment']),
+    from: z.boolean().optional(),
+  }).optional(),
 })
 export const resourceFactors = z.object({
   access: z.number().int().min(0).max(30),
@@ -143,6 +150,7 @@ export const factors = resourceFactors.or(z.object({
 export const budget = z.object({
   imrtSessions: z.number().int().min(1).max(365).nullish(),
   disease: text,
+  enquiryOnly: z.boolean().optional(),
   score: z.number().min(0).max(100).int().nullable(),
   message: text,
   next: checklist,

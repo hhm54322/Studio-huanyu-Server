@@ -48,7 +48,7 @@ const instructions={
     pressure:'常规眼压，单眼一次。',slit:'裂隙灯检查一次。',fundus:'单眼一般眼底镜检查一次。',basic:'普通视力一次、单眼常规眼压一次。',
     fields:'含本次初诊及表内检查，另加同一眼的眼底 OCT 和视野各一次，按费用上限估算。不含药费和治疗。',
     angiography:'含本次初诊及表内检查，另加单眼眼底 OCT 一次、眼底血管造影一次，按费用上限估算。不含造影剂等药费和治疗。',
-    extra:'医生建议加查时再安排。这个预算已含初诊，请勿重复相加。',check:'门诊已含问诊查体。需要新增哪些检查，由接诊医生结合现有资料判断。',
+    extra:'如果医生建议补查，这笔费用已包含初诊。',check:'门诊已含问诊查体。需要新增哪些检查，由接诊医生结合现有资料判断。',
   },
   en:{
     visit:'General outpatient consultation',fee:'Maximum cost per visit at a Beijing public tertiary hospital, including registration, examination, review of existing results and documentation.',
@@ -59,7 +59,7 @@ const instructions={
     pressure:'Standard tonometry of one eye.',slit:'One slit-lamp examination.',fundus:'Standard ophthalmoscopy of one eye.',basic:'One visual acuity test and tonometry of one eye.',
     fields:'Maximum estimated cost for the visit and listed tests plus one retinal OCT and one visual field test on the same eye. Medicines and treatment excluded.',
     angiography:'Maximum estimated cost for the visit and listed tests plus one retinal OCT of one eye and one fundus angiogram. Contrast, other medicines and treatment excluded.',
-    extra:'Only if recommended. This estimate includes the first visit. Do not add the two estimates.',check:'The consultation includes an examination. Your clinician can determine which new tests you need after reviewing your records.',
+    extra:'If your doctor recommends more tests, this estimate also covers your first visit.',check:'The consultation includes an examination. Your clinician can determine which new tests you need after reviewing your records.',
   },
   pt:{
     visit:'Consulta geral',fee:'Limite por consulta em hospital público terciário de Pequim. Inclui registo, avaliação física, revisão de resultados disponíveis e prontuário.',

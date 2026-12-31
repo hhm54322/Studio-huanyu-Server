@@ -39,18 +39,18 @@ const eligibility={
 const describesPackage=/含(?:制剂|细胞|产品|制备|采集|药品)|包括|涵盖|全包|整套|打包|\b(?:includ(?:es?|ing)|covers?|covering|assumes?|all-inclusive|full course|integra|inclui|incluindo|abrange|cobre|pacote|mencakup|termasuk|meliputi|merangkumi|pake[jt])\b/i
 const copy={
   zh:{
-    review:'治疗前评估项目',assess:'只计上述评估项目，不含治疗。', separate:'评估费已列在治疗明细中，不重复相加。表内小计不代表完整疗程费用。',
+    review:'治疗前评估项目',assess:'只计上述评估项目，不含治疗。', separate:'如果这次只想了解是否适合治疗，先看治疗前评估的费用。医疗费小计已含这部分评估。',
     product:'CAR-T细胞制剂',combined:'CAR-T制剂与制备质控',item:'请按适应证、具体产品和一人份自费价向接诊中心询价，核对是否已含制备和质控。',
     decision:'先让接诊中心复核病理和治疗记录，确认适用产品及自费价是否已含制备和质控。',
     limit:'小计不含细胞制剂。接诊中心需根据病理和治疗记录确认适用产品与自费价。',
-    subtotal:'已列费用不含制剂',conditions:'请先分清评估、制剂与院内费用，避免把制备费重复计入。',
+    subtotal:'已列费用不含制剂',conditions:'制剂的价格会影响整体预算。可以先请接诊中心根据病理和治疗记录，确认适合哪种产品、报价包括哪些服务。',
   },
   en:{
-    review:'Listed pre-treatment assessment',assess:'The listed assessment items exclude treatment.',separate:'These items are already in the treatment breakdown. Do not add them again. The subtotal is not a full-course price.',
+    review:'Listed pre-treatment assessment',assess:'The listed assessment items exclude treatment.',separate:'If you are deciding whether treatment is suitable, start with the assessment estimate. The medical subtotal already includes that assessment.',
     product:'CAR-T cell product',combined:'CAR-T product, manufacturing and quality control',item:'Ask the centre for the eligible product and self-pay price of one dose, including whether manufacturing and quality control are covered.',
     decision:'Ask the centre to review your pathology and treatment history, confirm the eligible product and check whether its price already includes manufacturing.',
     limit:'The self-pay subtotal excludes the cell product. Its price depends on eligibility and the product confirmed by the treating centre.',
-    subtotal:'Excludes the cell product',conditions:'Separate assessment, product and hospital charges. Check that manufacturing is counted only once.',
+    subtotal:'Excludes the cell product',conditions:'The cell product can be a major expense. Ask the centre which product is suitable based on your records and what its price covers.',
   },
   id:{
     review:'Evaluasi sebelum terapi saja',assess:'Hanya evaluasi yang tercantum, tanpa pengobatan.',separate:'Biaya evaluasi sudah tercantum dalam rincian terapi. Jangan ditambahkan lagi. Subtotal bukan biaya satu rangkaian lengkap.',
@@ -164,7 +164,7 @@ export function reconcileStages(b:Episode,lang:Language,e:EpisodeEvidence|undefi
         if(!notes)continue
         for(let i=0;i<Math.min(notes.length,3);i++)notes[i]=notes[i]
           .replace(/complications beyond the listed reserve/gi,'complication treatment')
-          .replace(/two scenario totals must not be added/gi,'do not add the visit estimate to the hospital subtotal')
+          .replace(/two scenario totals must not be added/gi,'the visit estimate covers assessment only')
       }
       // One all-inclusive product already covers manufacture. A prior artificial
       // "coverage check" is not a second payable dose. Neither is a separate

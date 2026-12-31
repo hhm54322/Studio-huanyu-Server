@@ -1,7 +1,7 @@
 import { interventionAtVisit, singleVisitDescription } from './visitStageCheck.js'
 import { contradictoryRoute, evaluationOnly } from './comparisonScope.js'
 import { clinicalDetails, immediateLoad, impliesSingleTrip } from './clinicalDetails.js'
-import { patientCopy, phaseCopy, triageOnly, visitStage, type Budget, type PatientLanguage, type ReportContent, type Stage } from './patientContext.js'
+import { patientCopy, phaseCopy, triageOnly, visitStage, treatmentStage, type Budget, type PatientLanguage, type ReportContent, type Stage } from './patientContext.js'
 import { total } from './aningBudget.js'
 import { forcesTests } from './guideReview.js'
 import type { GeneratedReport } from './types.js'
@@ -11,11 +11,16 @@ type Row = ReportContent['world']['routes'][number]
 // description of the clinical difference between two options.
 const billingText=/估算|计费|自费|费用|收费|价格|示例|成本|低于固定|公共价格|按当地|按当地币|同城|same self-pay|custo|cobrança|cota[çc]|harga|caj|\bkos\b|自费估算|预算|按次收费|费用(?:另|按|取决|核实)|报价|收费范围|含[^。]{0,45}不含|未含|药费|收费标准|费率|self[- ]pay|billing|charges?|cost estimate|tarif|estimativa de preço|biaya|bayaran|sebut harga/i
 const resultPromise=/保证|承诺|包治|一定有效|必定|能治愈|肯定能|无并发症|无副作用|you (?:will |can )?leave with|confirmed (?:assessment|treatment) path|always|guarantee|guaranteed|cura garantida|pasti (?:sembuh|berhasil)|dijamin/i
-const deferred=/仅供参考|等(?:待)?核实|需核实|以中心为准|按中心|不推断|尚无|缺乏.{0,8}依据|待资料|取决于医院|无确切|not assumed|needs? (?:to be )?(?:confirmed|verified)|to be (?:checked|confirmed)|a confirmar|perlu (?:disahkan|dikonfirmasi)/i
+const deferred=/待核(?:[。；，]|$)|待[^，。；、\n]{0,12}(?:核实|确认|查证|定价)|待定|须医生结合检查确认|(?:perlu|harus) diverifikasi|a verificar|por confirmar|仅供参考|等(?:待)?核实|需核实|以中心为准|按中心|不推断|尚无|缺乏.{0,8}依据|待资料|取决于医院|无确切|not assumed|needs? (?:to be )?(?:confirmed|verified)|to be (?:checked|confirmed)|a confirmar|perlu (?:disahkan|dikonfirmasi)/i
+// These are unanswered review instructions, not a decision the patient
+// can make after this service. Preserve uncertainty in the case history.
+const nonAnswer=/未确诊.{0,16}(?:仅|疗效)|疗效待|待(?:医生|结合|明确|病因|分型)|核实|证据不足|需确诊后|(?:group[- ](?:level )?|population )evidence|evidence only|(?:benefit|outcome|efficacy|effectiveness).{0,40}(?:verified|confirmed|unclear|pending)|(?:necessita|requer|precisa).{0,20}verifica|dados não fornecidos|evidência (?:de grupo|populacional)|efektivitas populasi|perlu (?:doktor |dokter )?(?:pengesahan|sah(?:ar)?kan|verifikasi|konfirmasi)|tiada diagnosis|hanya menyaring|belum (?:disahkan|terkonfirmasi)/iu
 const assessment = /(?:初诊|首诊|门诊咨询|阅片|第二意见|方案复核|评估|复查|会诊|资料复核|初评|分期检查|筛查|检查组合|检查与|咨询|复诊|consult|assess|evaluation|eligibility|second opinion|diagnostic review|work[- ]?up|screening|outpatient review|avaliação|segunda opinião|parecer|revisão|investigação|evaluasi|penilaian|pendapat (?:ahli|kedua)|pemeriksaan|konsultasi|semakan|penilaian)/iu
 const implemented = /全程|一疗程|完整疗程|含手术|含治疗|加(?:手术|治疗)|[与及和+]\s*(?:手术|回输|根治|切除|微创|治疗|修复|种植|照射|植入|住院治疗)|[与及和+]\s*(?:同步)?(?:IMRT|放化疗|放疗|化疗)|治疗情景|and (?:surgery|treatment|infusion|resection)|(?:full|complete) course|e (?:tratamento|cirurgia)|dan (?:operasi|rawatan|pengobatan)/iu
 const intervention = /即刻负重|穿颧|穿翼|All[\s‐‑–—-]*on[\s‐‑–—-]*[46]|确诊后治疗|负重修复|固定牙|手术|切除|减压|成形术|内固定|搭桥|消融|植入|修复|种植|义齿|放疗|化疗|矫正|置换|输注|回输|取卵|移植|康复疗程|surgery|surgical|resection|incision|fusion|replacement|radiotherapy|arthroplasty|implant|denture|operasi|pembedahan|pemasangan|cirurgia|cirúrgic|artroplastia|ressecção|implante|radioterapia|radioterapi|terapia|chemotherapy|infusion|治疗方案|疗程|IMRT|SBRT|CAR[\s‑–-]*T/iu
+const planningService=/(?:放疗|照射|治疗)(?:定位|计划制定|计划设计)|(?:radiotherapy|radiation|treatment) planning|planejamento (?:de |da )?radioterapia|perencana(?:an|an terapi) radioterapi|perancangan radioterapi/iu
 const clinicalReview = (s: string) => !implemented.test(s) &&
+  !/(?:[+＋]|\b(?:and|e|dan)\s+)\s*(?:precision\s+|precise\s+)?(?:radiotherapy|radioterapia|radioterapi|chemotherapy|quimioterapia|kemoterapi|lobectomy|lobektomi|bedah|pembedahan|operasi|treatment|terapi|rawatan|infusion)\b(?!\s+(?:indication|eligibility|assessment|planning|review|evaluation))/iu.test(s) &&
   !/(?:加|和|与|\+)\s*(?:根治性|常规)?(?:疗程|照射|手术|化疗)|[+]\s*(?:ressecção|cirurgia|lobektomi|reseksi|surgery|resection|treatment|IMRT)|术后|手术后|post[- ]?op/i.test(s) &&
   (evaluationOnly(s) || assessment.test(s))
 const postOp = /术后|手术后|切除后|治疗后|复发率|术中|住院手术|疗程结束|放疗期间|post[- ]?(?:operative|surgery)|after (?:surgery|the operation|treatment)|pós[- ]?operat|após a cirurgia|pascaoperasi|selepas pembedahan/i
@@ -80,6 +85,49 @@ export function clearUnsupportedOffer(r: Row) {
   r.local = r.usd = r.days = null
   r.tech = r.wait = r.outcome = r.experience = ''
   r.scores = [null,null,null,null,null]
+}
+
+// The amount in a domestic price row is derived from the budget, never
+// from the regional narrative. Its description must have the same origin.
+// In particular a clinic fee cannot quietly acquire a scan or biopsy.
+function budgetDescription(b:Budget,alt:boolean,visit:boolean,lang:PatientLanguage,facts?:{tech:string}) {
+  const tx=patientCopy(lang)
+  const clean=(text:string|undefined) => !!text && !unsuitable(text,visit) && !deferred.test(text) &&
+    !impliesSingleTrip(text) && !resultPromise.test(text) && !forcesTests(text) &&
+    !contradictoryRoute(alt?b.alternative:b.standard,text)
+  if(!alt){
+    const items=b.medical.map(row=>row.item).join(lang==='zh'?'、':', ')
+    if(!visit && facts?.tech)return facts.tech
+    if(items && !same(items,b.standard))return items
+    if(visit && facts?.tech)return facts.tech
+    return items
+  }
+  // An independent alternative has its own description and may not have
+  // an itemised ledger. Keep its stated inclusions even when the service
+  // is a strict extension of the first visit.
+  const note=b.alternativeNote?.trim() || ''
+  const description=b.alternativeDescription?.trim() || ''
+  const included=note.split(/[;；。]|\.\s+(?=[A-Z])/u).map(s=>s.trim())
+    .map(s=>s.replace(/^可比(?=仅?含)/u,'').replace(/，按费用上限估算$/u,''))
+    .find(s=>/^(?:仅)?(?:含|包括|涵盖|另加)|^(?:includes?|covers?|inclui|abrange|mencakup|termasuk|meliputi|merangkumi)\b/iu.test(s))
+  if(included && clean(included) && included!==note && !same(included,b.alternative) && included.length<=185)return included
+  if(visit && /(?:加做|另加|额外|补充检查|additional|plus |adiciona|tambahan|tambah |tambahkan)/iu.test(b.alternative) &&
+     clean(note) && note.length<=220)return note
+  if(planningService.test(b.alternative) && facts?.tech)return facts.tech
+  if(clean(description) && !same(description,b.alternative) && !billingText.test(description))return description
+  if(facts?.tech && clean(facts.tech))return facts.tech
+  if(clean(description) && !same(description,b.alternative))return description
+  if(clean(note) && note.length<=240 && !same(note,b.alternative))return note
+  return visit ? tx('确认此次评估需要哪些资料，哪些检查另约。',
+    'Ask which records to bring and which tests need a separate appointment.',
+    'Pergunte quais laudos levar e quais exames exigem outro agendamento.',
+    'Tanyakan dokumen yang perlu dibawa dan tes yang perlu dijadwalkan terpisah.',
+    'Tanya laporan yang perlu dibawa dan ujian yang memerlukan janji temu berasingan.') :
+    tx('请医生对照两种方案说明适用条件和治疗步骤。',
+      'Ask the specialist to compare eligibility and treatment steps for both options.',
+      'Peça ao especialista que compare as indicações e as etapas dos dois tratamentos.',
+      'Minta dokter membandingkan syarat dan tahap perawatan kedua pilihan.',
+      'Minta doktor membandingkan syarat dan langkah rawatan bagi kedua-dua pilihan.')
 }
 
 const explicitQuote = /(?:报价|标价|医院公布价|正式价格|官方价格|quoted|published rates?|hospital price list|orçamento formal|tarifa oficial|harga resmi|sebut harga rasmi)/i
@@ -181,8 +229,8 @@ export function alignComparison(report: GeneratedReport, lang: PatientLanguage) 
   const clinic=tx('问清是否包括现有资料复核和书面意见。','Ask whether records review and a written opinion are included.','Confirme se inclui análise dos documentos e parecer por escrito.','Tanyakan apakah tinjauan rekam medis dan pendapat tertulis termasuk.','Tanya sama ada semakan rekod dan pendapat bertulis disertakan.')
   const first = b.firstVisit && /\d/.test(b.firstVisit) ? b.firstVisit : ''
   const book = a.pricing?.references?.some(r=>r.id==='oncologyArrival' && r.planningDays)
-    ? tx('行前预审和远程会诊后','After pre-travel review and video consultation','Com análise e videoconsulta prévias','Setelah peninjauan dan konsultasi video sebelum berangkat','Selepas semakan dan konsultasi video sebelum perjalanan')
-    : tx('已提前预约','Booked before travel','Com agendamento prévio','Dengan janji sebelumnya','Dengan temu janji awal')
+    ? tx('如已在行前完成资料预审和远程会诊','If records review and video consultation were completed before travel','Com análise e videoconsulta prévias','Setelah peninjauan dan konsultasi video sebelum berangkat','Selepas semakan dan konsultasi video sebelum perjalanan')
+    : tx('如已提前预约','If booked before travel','Com agendamento prévio','Dengan janji sebelumnya','Dengan temu janji awal')
   const arrival = first ? book+' · '+first : ''
   const delay=tx('先确认初诊日期，再问最早可以开始治疗的时间。','Check the visit date and the earliest treatment start separately.','Confirme a data da consulta e a primeira data possível de tratamento separadamente.','Pastikan tanggal konsultasi dan waktu mulai pengobatan secara terpisah.','Sahkan tarikh konsultasi dan permulaan rawatan secara berasingan.')
   const waiting = tx('问清是否要另约检查和结果解读。','Ask if tests and a results review require separate appointments.','Pergunte se os exames e o retorno exigem agendamentos separados.','Tanyakan apakah tes dan pembahasan hasil perlu jadwal terpisah.','Tanya sama ada ujian dan semakan keputusan perlu dijadualkan berasingan.')
@@ -202,7 +250,7 @@ export function alignComparison(report: GeneratedReport, lang: PatientLanguage) 
     if(!selected)continue
     const altVisit = alt && (clinicalReview(selected) || (!!b.alternativeNote &&
       /仅(?:作|含|限|评估)|不含(?:手术|治疗)|仅做评估|assessment only|consultation only|excludes treatment|apenas (?:avaliação|consulta)|hanya (?:evaluasi|penilaian|konsultasi)/i.test(b.alternativeNote)))
-    const domesticVisit=alt ? altVisit || review && !intervention.test(selected) : review
+    const domesticVisit=alt ? altVisit || review && !intervention.test(selected) && treatmentStage(selected)==='treatment' : review
     const comparable=!home && !alt && !!singleService(b,r)
     const primary = rows[i-1]
     const twin = alt && same(r.method,primary.method)
@@ -220,7 +268,13 @@ export function alignComparison(report: GeneratedReport, lang: PatientLanguage) 
     if(home && alt && !same(r.method,selected) && !r.local) r.method=selected
     const openTreatment=alt && review && !b.alternativeCny &&
       /^(?:确诊后治疗|待定治疗|治疗另估|后续治疗|treatment after diagnosis|treatment to be decided|tratamento após confirmação|rawatan selepas diagnosis|pengobatan setelah diagnosis)(?:情景|方案|假设|场景| scenario)?[。.]?$/iu.test(selected)
-    const disputed = !home && (changed || !r.method || openTreatment ||
+    // If the only complete price is for an earlier assessment, an old
+    // alternative treatment is not a price for that assessment. Keep any
+    // matching visit quote and the destination's documented intake route.
+    const otherEpisode = alt && b.alternativeBasis === 'independent' && !!b.alternativeCny &&
+      b.medical.some(row=>!row.cny) && clinicalReview(selected) &&
+      !same(r.method,selected) && !r.visitQuote
+    const disputed = !home && (changed || !r.method || openTreatment || otherEpisode ||
       (domesticVisit && !clinicalReview(r.method) && intervention.test(r.method)) ||
       (review && !alt && !clinicalReview(r.method) && postOp.test(r.tech)) ||
       (!domesticVisit && !clinicalReview(selected) && intervention.test(selected) && kind==='consultation' &&
@@ -242,7 +296,7 @@ export function alignComparison(report: GeneratedReport, lang: PatientLanguage) 
     const assessmentOnly=independent && clinicalReview(r.method) &&
       !/疗程|(?:加|与|含|[+])(?:放疗|照射|治疗|手术|(?:同步)?(?:放化疗|化疗)|IMRT)|(?:plus|and) (?:the )?(?:procedure|treatment|surgery|infusion)/i.test(r.method)
     const visit=domesticVisit||assessmentOnly
-    const chosenStage=visit ? (stage==='planning' && !alt && !assessmentOnly ? 'planning' : 'consultation')
+    const chosenStage=visit ? ((stage==='planning' && !alt && !assessmentOnly || planningService.test(r.method)) ? 'planning' : 'consultation')
       : independent ? forLabel(r.method,b) : alt ? forLabel(selected,b) : stage
     const detail = phaseCopy(chosenStage,lang)
     const firstVisitForCourse=alt && visit && !review &&
@@ -254,7 +308,15 @@ export function alignComparison(report: GeneratedReport, lang: PatientLanguage) 
       (facts && /中心少|常规可及|可及性|粒子线；|需严格评估|可及；|确诊后才|不适用|公开|用量较少|比常规|最常见|widely available|less widely|available at (?:few|selected)|more available|unavailable|more common|limited availability/i.test(r.tech)) ||
       deferred.test(r.tech) || impliesSingleTrip(r.tech) || resultPromise.test(r.tech) ||
       /技术门槛|门槛高|更精准|更精确|更安全|更有效|更先进|更稳定|更可靠|更有优势|more accurate|more precise|more effective|mais precis|mais eficaz|lebih (?:akurat|tepat|berkesan|efektif)/i.test(r.tech)
-    if(home && b.screeningOffers) {
+    const described=home && r.local && !b.screeningOffers && !a.pricing?.screeningExample &&
+      !a.pricing?.consultationPair && !a.pricing?.visitExample && same(r.method,selected) &&
+      (alt ? b.alternativeCny : total(b.medical))
+    if(described){
+      r.tech=budgetDescription(b,alt,visit,lang,facts)
+      r.outcome=facts?.outcome || detail.outcome
+      r.experience=alt?follow:service
+      r.wait=''
+    } else if(home && b.screeningOffers) {
       r.tech=(alt?b.alternativeDescription:b.standardDescription) || r.tech
     } else if(facts && lostTech) {
       r.tech=facts.tech
@@ -278,17 +340,18 @@ export function alignComparison(report: GeneratedReport, lang: PatientLanguage) 
     if(home && !alt) r.priceComparable=!!r.local && !!total(b.medical)
     if(home && !alt && arrival){
       r.wait=arrival+(visit ? '' : tx('见医生，治疗另排',' to see a specialist. Treatment is scheduled separately.',' para a consulta. O tratamento é agendado à parte.',' untuk konsultasi. Jadwal pengobatan terpisah.',' untuk konsultasi. Rawatan dijadualkan berasingan.'))
-    }else if(unsuitable(r.wait,visit) || forcesTests(r.wait) || /先确认病理|先核实病理|to be confirmed|pending confirmation|aguarda confirmação|menunggu pengesahan/i.test(r.wait) ||
+    }else if(unsuitable(r.wait,visit) || deferred.test(r.wait) || forcesTests(r.wait) || /先确认病理|先核实病理|to be confirmed|pending confirmation|aguarda confirmação|menunggu pengesahan/i.test(r.wait) ||
       !question.test(r.wait) || same(r.wait,r.tech) || (visit && /开治|治疗|手术|surgery|treatment|tratamento|rawatan|operasi/i.test(r.wait))) {
       r.wait=alt ? visit ? waiting : fork : home && !visit ? delay : booking
     }
     if((appointment && interventionAtVisit(r.outcome)) || unsuitable(r.outcome,visit) || same(r.outcome,r.tech) || same(r.outcome,r.wait) ||
-       resultPromise.test(r.outcome) || deferred.test(r.outcome) || impliesSingleTrip(r.outcome) ||
+       resultPromise.test(r.outcome) || deferred.test(r.outcome) || nonAnswer.test(r.outcome) || impliesSingleTrip(r.outcome) ||
        (facts && same(r.outcome,detail.outcome)) || (!question.test(r.outcome) && !visit)) {
       r.outcome=facts?.outcome || detail.outcome
     }
-    if((appointment && interventionAtVisit(r.experience)) || unsuitable(r.experience,visit) || !question.test(r.experience) || same(r.experience,r.tech) || same(r.experience,r.wait)) r.experience=alt ? follow : service
+    if((appointment && interventionAtVisit(r.experience)) || deferred.test(r.experience) || unsuitable(r.experience,visit) || !question.test(r.experience) || same(r.experience,r.tech) || same(r.experience,r.wait)) r.experience=alt ? follow : service
     if (same(r.outcome,r.tech) || same(r.outcome,r.experience)) r.outcome=detail.outcome
+    if (alt && same(r.outcome,primary?.outcome) && !same(r.method,primary.method))r.outcome=detail.decision
     const country=report.countries?.[i]
     if(country?.name===r.country){
       country.wait=r.wait

@@ -34,7 +34,23 @@ export function interventionCharge(item: string) {
   return operationCharge(item) || /切除|手术费|术中|术后|植体植入|治疗实施|固定修复体|放疗全疗程|照射治疗|细胞制备|回输|intraoperative|postoperative|implant placement|cell infusion|irradiation|mastectomia|admissão cirúrgica|internação|perioperatóri|pós-alta|pós-operat|lobektomi|mastektomi|operasi|pembedahan|rawat inap|penginapan hospital|\bCABG\b/i.test(item)
 }
 
+// "Consultation only" is narrower than an assessment. A visit can include
+// discussion of an existing scan, but ordering a new scan or pre-op testing
+// is a different service. Do not apply this rule to named work-up bundles.
+export function consultationOnly(title: string) {
+  const service = (title || '').trim().replace(/(?:\s*[（(](?:仅评估|assessment only)[）)])$/i, '')
+  if (/加做|另含|和检查|及检查|加检查|含检查|\s[+＋]\s|\b(?:plus|with tests?|and tests?)\b/i.test(service)) return false
+  return /^(?:仅|只)(?:做|含|限|计)?(?:门诊|专科|国际|专家|多学科|第二意见|远程)*(?:问诊|初诊|会诊|咨询|门诊)(?:费)?$|(?:初诊|会诊|门诊)[（(· ]*仅(?:问诊|咨询)[）)]?$|\b(?:consultation|initial visit|second[- ]opinion|office visit|specialist visit)[ -]only$|^only (?:an? )?(?:initial |specialist )?consultation$/i.test(service)
+}
+
+export function visitCharge(item: string) {
+  if (/(?:[+＋]\s*|另加|加做|含|及|与)(?:新开|新增|基础)?(?:影像检查|化验|血检|抽血|心电图)|(?:[+＋]\s*|\b(?:with|plus|and|including)\s+)(?:new\s+|baseline\s+)?(?:blood tests?|lab tests?|imaging tests?|scans?|laboratory tests?|(?:CT|MRI) scan)\b(?!\s+review)/i.test(item)) return false
+  if (interventionCharge(item) || /(?:新增|加做|补做|复查)(?:影像|检查|化验|血检|CT|MRI)|术前(?:麻醉|心肺|检查)|\b(?:new|repeat) (?:scan|test|imaging|CT|MRI)|\bpre[- ]?op\w* (?:testing|an[ae]+sthe|clearance)/i.test(item)) return false
+  return /会诊|门诊|初诊|问诊|诊查|挂号|查体|病历|复核|阅片|读片|解读|意见|咨询|\b(?:consult(?:ation)?|visit|appointment|review|exam(?:ination)?|second[- ]opinion|report discussion|registration|MDT)\b/i.test(item)
+}
+
 export function inconsistentScope(x: Pick<Estimate, 'standard' | 'standardNote'> & {medical: {item: string; cny?: unknown}[]}) {
+  if (consultationOnly(x.standard) && x.medical.some(row => !visitCharge(row.item))) return true
   if (excludesIntervention(x.standardNote) && x.medical.some(row => row.cny && interventionCharge(row.item))) return true
   // An assessment cannot bill an operation its own scope explicitly rules out.
   // Rebuild the estimate, rather than just rewriting the exclusion to fit the sum.
@@ -126,7 +142,7 @@ export function assessmentRequested(text: string) {
 export const dualInstruction =
   '这是两个独立的费用情景，不是选择两种治疗。先解释仅评估可如何就医，治疗须医生评估适合才考虑。' +
   'standard必须是按用户所询技术假设实施一次治疗的完整情景，standardNote只说明这一情景的范围。medical仅列此情景各项必要费用，合并术式只算一次，材料若单列则操作费明确不含材料。' +
-  'alternative固定为仅门诊评估与已有资料复核，alternativeNote明确不含治疗，alternativeCny为该次评估独立估算。两个价格不可相加。各国同列同范围。无依据填null，不能臆造报价或适应证。'
+  'alternative固定为仅门诊评估与已有资料复核，alternativeNote明确不含治疗，alternativeCny为该次评估独立估算。两个情景单独估算，面向患者只写各自适用的就医阶段与费用范围。各国同列同范围。无依据填null，不能臆造报价或适应证。'
 
 // A request for a treatment budget is distinct from an assessment-only visit.
 export function treatmentBudgetRequested(text: string) {
@@ -295,8 +311,12 @@ export function sectionConflict(key: string, value: unknown, complaint: string) 
         /^(?:第二诊疗意见|初诊|诊断)?(?:复核|评估|检查|会诊)$/.test(standard))
       return '仅列评估，不能与完整治疗比较。按所询的治疗情景补齐核心收费项目；缺乏估价时保留项目并填null'
   }
-  if (key === 'budget' && inconsistentScope(value as Estimate))
-    return '仅评估的范围与实际治疗明细不一致'
+  if (key === 'budget') {
+    const budget = value as Estimate
+    if (consultationOnly(budget.standard) && budget.medical.some(row=>!visitCharge(row.item)))
+      return '只做初诊或会诊时仅列本次看诊与已有资料复核，不能把新增检查、术前准备或治疗算入初诊费。按需补查列入相应说明。'
+    if (inconsistentScope(budget)) return '仅评估的范围与实际治疗明细不一致'
+  }
   return ''
 }
 

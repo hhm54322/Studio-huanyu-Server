@@ -921,5 +921,13 @@ export async function auditGuide(
     }
     if (process.env.ANING_QA === '1') console.log('review retry', errors)
   }
+  // Log only structural field positions, never a patient's free text or
+  // rejected edits. Keep the public failure code independent of diagnostics.
+  const rejected = new Set(errors.flatMap(issue => {
+    const id = issue.match(/^ID (\d+) /)?.[1]
+    const label = id === undefined ? undefined : slots[Number(id)]?.label
+    return label && /^report(?:\.[A-Za-z0-9_]+){1,9}$/.test(label) ? [label] : []
+  }))
+  console.warn('Report review failed', { locale, fields: [...rejected].slice(0, 20), splitReview })
   throw Error('REPORT_SEMANTIC_REVIEW_FAILED')
 }

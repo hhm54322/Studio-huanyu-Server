@@ -6,6 +6,11 @@ import { convertUsd, reportExchange } from './exchange.js'
 import { paediatricRequest, peripheralVaricosities } from './serviceTopics.js'
 import { recordsVisit } from '../visitGuidance.js'
 import { visible } from './projects.js'
+import { isPublishedGuide } from './clinicPublication.js'
+import { accessMarkets, describeMarket, guideFor, type Guide } from './marketAccess.js'
+import { marketCurrency, unpricedMarket } from '../routeReview.js'
+import { singleVisitBudget, simpleVisitLabel, submittedVisit } from './visitExample.js'
+import { foreignVisitSource, foreignVisitSources, verifiedVisitPage, visitMarkets, hasVisitMarket, visitOffer } from './overseasVisits.js'
 
 type Ref=NonNullable<Evidence['references']>[number]
 const base='https://www.sgh.com.sg/'
@@ -16,7 +21,7 @@ const service=(slug:string,name:string,terms:string[])=>({
 
 // This evidence belongs only to an expressly named overseas comparator.
 // It is never a resource for ranking China, a domestic fee or a treatment.
-export const comparisonSources={
+const singaporeSources={
   sgSpecialist:{
     url:base+'clinic-visit/charges-and-payments/outpatient-charges',
     match:()=>false, verify:['SpecialistConsultationCharges','Non-Resident'],
@@ -29,8 +34,9 @@ export const comparisonSources={
   sgVascular:service('vascular-surgery','血管外科',['Vascular Surgery','Varicose Vein']),
   sgGastro:service('gastroenterology-and-hepatology','消化科',['Gastroenterology','Liver cancer','Pancreatic cancer']),
 }
-type ComparisonSource=keyof typeof comparisonSources
-export type ComparisonClinic=Exclude<ComparisonSource,'sgSpecialist'>
+export const comparisonSources={...singaporeSources,...foreignVisitSources}
+export type ComparisonSource=keyof typeof comparisonSources
+export type ComparisonClinic=Exclude<keyof typeof singaporeSources,'sgSpecialist'>
 export function comparisonSource(id:string):id is ComparisonSource {
   return Object.hasOwn(comparisonSources,id)
 }
@@ -54,6 +60,7 @@ function checkedFees(text:string){
 }
 export function verifyComparisonSource(id:ComparisonSource,html:string) {
   const page=visible(html).replace(/[\s\u200b\uFEFF]/gu,'')
+  if(foreignVisitSource(id))return verifiedVisitPage(id,page)
   if(!/SingaporeGeneralHospital/i.test(page))return false
   return id==='sgSpecialist'? checkedFees(page)
     : comparisonSources[id].verify.every(t=>page.toLowerCase().includes(t.replace(/\s/g,'').toLowerCase()))
@@ -72,13 +79,45 @@ const singapore=(r:{currency:string;country:string})=>r.currency==='SGD' &&
 const differentProvider=/Mount Elizabeth|Raffles Hospital|NCCS|\bNCIS\b|\bNUH\b|National University Hospital|Parkway|Gleneagles|新加坡国立大学医院|莱佛士|伊丽莎白医院|新加坡国家癌症中心/i
 export function comparisonClinic(raw:unknown,input?:ArchiveIntake):ComparisonClinic|undefined {
   const r=raw as GeneratedReport|undefined
-  if(!r?.aning?.world?.routes?.some(singapore) || !r.aning.budget || triageOnly(r.aning.budget))return
-  const request=[input?.chiefComplaint||r.need,input?.careNeedOther].filter(Boolean).join(' ')
+  if(!r?.aning?.world?.routes?.length || !r.aning.budget || triageOnly(r.aning.budget))return
+  const {text:request,request:detail,selected}=submittedVisit(r,input)
+  if((r.aning.budget.scoreBasis?.version===4 && r.aning.budget.scoreBasis.status==='urgent') ||
+    provider.test(detail) || /指定|只考虑|第二意见|远程|复诊|second opinion|telehealth|follow.up|remote|segunda opinião|pendapat kedua|opini kedua|susulan/iu.test(detail))return
+  if(/家族史|否认|排除|阴性病史|family history|negative for|ruled out|histórico familiar|riwayat keluarga|sejarah keluarga/i.test(request))return
   if(!request || paediatricRequest(input?.dateOfBirth,request) || differentProvider.test(request))return
   const matches=indications.filter(([,pattern])=>pattern.test(request))
   if(matches.length!==1)return
   const [clinic,pattern]=matches[0]
-  return pattern.test([r.disease,r.aning.budget.disease].join(' ')) ? clinic : undefined
+  const subject=[r.disease,r.aning.budget.disease].join(' ')
+  if(indications.some(([other,topic])=>other!==clinic && topic.test(subject)))return
+  // A disease selection without a complaint can produce a symptom-oriented
+  // title. It still needs independent agreement with the proposed specialty.
+  return pattern.test(subject) || (selected && pattern.test(selected) &&
+    clinic==='sgBreast' && /乳腺|breast|payudara|mama\b/i.test(r.aning.budget.standard)) ? clinic : undefined
+}
+
+export function requestedComparisons(raw:unknown,input?:ArchiveIntake):(ComparisonSource|Guide)[] {
+  const clinic=comparisonClinic(raw,input)
+  const r=raw as GeneratedReport
+  const ids=new Set<ComparisonSource|Guide>()
+  if(!r?.aning?.world?.routes || !r.aning.budget || triageOnly(r.aning.budget))return []
+  for(const row of r.aning.world.routes.slice(2)){
+    const guide=guideFor(unpricedMarket(row))
+    if(guide)ids.add(guide)
+  }
+  if(!clinic)return [...ids]
+  if(r.aning.world.routes.some((row,i)=>i>=2 && singapore(unpricedMarket(row)) && singleVisit(r,i))) {
+    ids.add('sgSpecialist')
+    ids.add(clinic)
+  }
+  if(clinic==='sgBreast' && singleVisitBudget(r.aning.budget)) {
+    for(const rawRow of r.aning.world.routes.slice(2)) {
+      const row=unpricedMarket(rawRow)
+      if(hasVisitMarket(row.currency) && marketCurrency(row.country)===row.currency && !row.local && !row.usd &&
+        simpleVisitLabel(row.method))for(const id of visitMarkets[row.currency])ids.add(id)
+    }
+  }
+  return [...ids]
 }
 
 export function currentComparison(id:ComparisonSource,sources:Ref[],now=Date.now()){
@@ -92,32 +131,26 @@ export function currentComparison(id:ComparisonSource,sources:Ref[],now=Date.now
 
 // Admit one first visit only. "Assessment" on its own is not enough: the
 // charge might include new imaging, sampling, a panel or case preparation.
-const firstLabels=[
-  /^(?:国际|普通|专科|血液科|非居民专科)?(?:门诊)?(?:初诊|首次门诊|首诊)(?:评估)?(?:与已有(?:资料|报告|病历)复核)?$/,
-  /^(?:international )?first (?:(?:general |specialist |outpatient |medical ){0,2})(?:consultation|assessment|visit|appointment)(?: and (?:existing )?(?:records?|report) review)?(?: for non-residents)?$/i,
-  /^(?:primeira consulta|consulta inicial)(?: de não residentes)?(?: com especialista)?$/i,
-  /^(?:konsultasi (?:spesialis |pakar )?(?:pertama|awal)|lawatan (?:pakar )?pertama)(?: (?:spesialis|pakar))?(?: untuk nonresiden| bagi bukan pemastautin)?$/i,
-]
-const lineItem=/^(?:普通门诊诊查费|国际初诊门诊费|国际门诊初诊费|专科初诊费|general outpatient consultation|international specialist first (?:visit|consultation))$/i
-function oneConsultation(label:string){
-  const service=label?.normalize('NFKC').replace(/^(?:Singapore General Hospital|新加坡中央医院)\s*·\s*/i,'').trim()
-  return !!service && firstLabels.some(p=>p.test(service))
-}
-const reports=/资料|记录|报告|病历|原片|复核|review|rekod|rekam medis|prontuário|laudos?/i
-const existingOnly=/不含(?:新|检查)|不包括(?:新|检查)|仅计一次|仅含一次|excludes? new|without (?:any )?(?:new |extra )?tests|not include (?:new|tests)|não inclui novos|tidak termasuk (?:ujian|pemeriksaan)/i
+const provider=/医院|诊所|医疗中心|hospital|clinic(?!al)|centre|center|klinik|clínica|rumah sakit|医院集团|\bNHS\b/iu
 function singleVisit(r:GeneratedReport,index:number) {
   const {budget:b,world:w}=r.aning
-  const row=w.routes[index]
-  if(!row || !singapore(row) || !oneConsultation(row.method) ||
-      differentProvider.test(row.method+' '+row.tech) || row.local || row.usd)return false
+  const row=w.routes[index] && unpricedMarket(w.routes[index])
+  if(!row || row.local || row.usd || marketCurrency(row.country)!==row.currency)return false
+  const method=row.method.replace(/^(?:Singapore General Hospital|新加坡中央医院)\s*·\s*/i,'')
+  if(!simpleVisitLabel(method) || provider.test(method) ||
+    differentProvider.test(method+' '+row.tech) ||
+    /(?:\b[A-Z][a-z]+\s(?:Hospital|Clinic|Centre|Center)\b|[\u4e00-\u9fa5]{2,8}(?:大学附属|人民)医院)/u.test(row.tech))return false
   if(index%2===1 && w.routes[index-1]?.country===row.country){
-    return !b.singlePlan && b.alternativeBasis==='independent' && recordsVisit(b) &&
-      oneConsultation(b.alternative)
+    return !b.singlePlan && b.alternativeBasis==='independent' && recordsVisit(b) && simpleVisitLabel(b.alternative)
   }
-  const item=b.medical?.[0]?.item||''
-  return b.medical?.length===1 && oneConsultation(b.standard?.replace(/^北京公立三级医院| in Beijing$/gi,'')) &&
-    (oneConsultation(item)||lineItem.test(item)) &&
-    (!reports.test(row.method+' '+item) || existingOnly.test(b.standardNote||''))
+  return !!r.aning.pricing?.visitExample || singleVisitBudget(b)
+}
+function diagnosticIntake(r:GeneratedReport,input?:ArchiveIntake){
+  const {request}=submittedVisit(r,input)
+  const context=[request,r.disease,r.aning.budget.disease].join(' ')
+    .replace(/(?:未|待|尚未)(?:病理)?确诊|(?:not (?:yet )?|un)confirmed|not diagnosed|未分期|待分期|分期.{0,2}待确认/giu,'')
+  return input?.gender!=='male' &&
+    !/确诊|转移|复发|术后|男性|[零一二三四0-4ⅠⅡⅢⅣ]期|(?:stage|staging|estádio|estadiamento|stadium|peringkat)\s*(?:[0-4]|[iv]+)\b|\bmale\b|confirmed|diagnosed|metasta|recurrent|masculino|diagnosticad|kambuh|lelaki|pria|telah disahkan|sudah didiagnosis/iu.test(context)
 }
 export function addComparisonVisit(r:GeneratedReport,lang:PatientLanguage,sources:Ref[],input?:ArchiveIntake){
   const w=r.aning?.world
@@ -129,18 +162,42 @@ export function addComparisonVisit(r:GeneratedReport,lang:PatientLanguage,source
     'Singapore General Hospital · Lawatan pertama pakar bagi bukan pemastautin')
   // A previously displayed reference is not evidence on the next read.
   for(const [i,row] of w.routes.entries()){
-    if(i<2||!singapore(row)||row.method!==method)continue
+    delete row.accessExample
+    if(i>=2)row.currency=unpricedMarket(row).currency
+    const guide=i>=2 && guideFor(row)
+    if(guide){
+      const matches=sources.filter(s=>s.id===guide)
+      if(matches.length===1 && matches[0].url===accessMarkets[guide].url &&
+        matches[0].summary===accessMarkets[guide].zh && isPublishedGuide(guide,matches[0]))
+        row.accessExample=describeMarket(guide,lang)
+    }
+    if(i<2 || (!row.visitQuote && (!singapore(row)||row.method!==method)))continue
+    if(row.visitQuote || row.method===method)row.method=i%2===1 ? r.aning.budget.alternative : r.aning.budget.standard
+    delete row.visitQuote
     row.local=row.usd=null
     row.priceComparable=false
     const country=r.countries?.[i]
     if(country?.name===row.country)country.fee='—'
   }
   const clinic=comparisonClinic(r,input)
-  if(!clinic || !currentComparison('sgSpecialist',sources) || !currentComparison(clinic,sources))return
-  const slots=w.routes.map((_,index)=>index).filter(i=>i>=2 && singleVisit(r,i))
-  if(slots.length!==1 || w.routes.some(v=>singapore(v) && oneConsultation(v.method) && v.local))return
+  if(!clinic)return
+  if(clinic==='sgBreast')addClinicExamples(r,lang,sources,input)
+  if(!currentComparison('sgSpecialist',sources) || !currentComparison(clinic,sources))return
+  const slots=w.routes.map((_,index)=>index).filter(i=>i>=2 && singapore(w.routes[i]) && singleVisit(r,i))
+  if(slots.length!==1 || w.routes.some(v=>singapore(v) && simpleVisitLabel(v.method) && v.local))return
   const i=slots[0], row=w.routes[i]
   row.method=method
+  row.visitQuote={facility:tx('新加坡中央医院','Singapore General Hospital','Singapore General Hospital',
+    'Singapore General Hospital','Singapore General Hospital'),scope:'consultation'}
+  row.wait=tx('按非居民身份预约专科初诊。','Book as a non-resident for the first visit.',
+    'Agende como não residente.','Daftar untuk konsultasi awal sebagai nonresiden.','Tempah sebagai bukan pemastautin.')
+  row.experience=tx('含消费税，医生级别决定诊查费。','Includes GST. Fees vary by specialist grade.',
+    'Inclui imposto. O valor depende da categoria do especialista.',
+    'Termasuk pajak. Tarif tergantung jenjang dokter.','Termasuk cukai. Caj bergantung pada gred pakar.')
+  row.outcome=tx('先讨论现有资料能否解答你的问题，新检查另计。','Review what existing results can answer. New tests are extra.',
+    'Discuta o que os resultados já mostram. Novos exames à parte.',
+    'Bahas informasi yang sudah ada. Tes baru dikenakan biaya terpisah.',
+    'Bincangkan hasil yang ada. Ujian baharu dicaj berasingan.')
   row.local=[Math.min(...range),Math.max(...range)]
   row.usd=convertUsd(row.local,'SGD',reportExchange(r.aning.pricing?.exchange))
   row.priceComparable=false
@@ -154,5 +211,36 @@ export function addComparisonVisit(r:GeneratedReport,lang:PatientLanguage,source
   if(c?.name===row.country){
     c.fee='SGD '+row.local.join('–')
     c.tech=row.tech
+  }
+}
+
+// Each clinic supplies an independent first-visit example, never a fee for the
+// patient's requested hospital, a different specialty or a conditional work-up.
+function addClinicExamples(r:GeneratedReport,lang:PatientLanguage,sources:Ref[],input?:ArchiveIntake){
+  const {budget:b,world:w}=r.aning
+  if(!r.aning.pricing?.visitExample && !singleVisitBudget(b))return
+  const {request}=submittedVisit(r,input)
+  if(/指定|只考虑|医院|诊所|医疗中心|第二意见|远程|会诊|复诊|术后|乳腺内科|肿瘤内科|放疗|化疗|hospital|clinic|center|centre|second opinion|remote|post.op|follow.up|radiotherap|chemotherap|onkologi medis|oncologia clínica|segunda opinião|pendapat kedua/iu.test(request))return
+  for(const [i,row] of w.routes.entries()){
+    const currency=row.currency
+    if(i<2 || i%2===1 || !hasVisitMarket(currency) || marketCurrency(row.country)!==currency ||
+        !singleVisit(r,i) ||
+        !visitMarkets[currency].every(id=>currentComparison(id,sources)))continue
+    if(currency==='JPY' && !diagnosticIntake(r,input))continue
+    const {value,...offer}=visitOffer(currency,lang)
+    Object.assign(row,offer)
+    row.local=[value,value]
+    row.usd=convertUsd(row.local,currency,reportExchange(r.aning.pricing?.exchange))
+    row.priceComparable=false
+    row.days=null
+    row.scores=[null,null,null,null,null]
+    const c=r.countries?.[i]
+    if(c?.name===row.country){
+      c.fee=currency+' '+value+(row.visitQuote?.from?'+':'')
+      c.tech=row.tech
+      c.wait=row.wait
+      c.service=row.experience
+      c.prognosis=row.outcome
+    }
   }
 }

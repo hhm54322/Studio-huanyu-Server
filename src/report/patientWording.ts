@@ -1,3 +1,4 @@
+import { alignCostCaption, patientCostText } from './patientCostText.js'
 import { withoutInstructions } from './editorial.js'
 import { hospitalInChinese, shanghaiCentre, shanghaiHospital } from './pricing/centreIdentity.js'
 import { copyMetadata } from './reportCopy.js'
@@ -11,6 +12,9 @@ const processPrefix=/^(?:与公示单项口径或金额有差异，须核对加�
 function zhText(value:string) {
   const clean=value
     .replace(/^(?:本|该)情景列明/g,'本次预算包括')
+    .replace(/本情景(?=只做|不含|只含|不计入|仅含)/g,'本次')
+    .replace(/另一情景才含/g,'另一种方案才包含')
+    .replace(/为备选的情景，/g,'为备选方案，')
     .replace(/费用仅为情景预算，不是报价。/g,'')
     .replace(/，且非正式报价/g,'')
     .replace(/(?:以下|以上)(?:为|仅为)自费情景预算，非正式报价[。；]?/g,'')
@@ -55,7 +59,8 @@ function zhText(value:string) {
     .replace(/口径/g,'范围')
     .replace(/核价与受理/g,'核对费用和受理条件')
     .replace(/核价/g,'确认费用')
-    .replace(/(?:[，；]?(?:也|但|仍|且|目前)?(?:(?:仅供|仅为|仅作)?(?:自费)?(?:估算|预算|参考|估价|费用估计))?[，；]?)(?:(?:暂未|尚未|未)(?:获得|取得|收到|获取|拿到)|不是|并非|不等于|非|不代表)(?:院方|医院|任何医院|该院)?(?:的)?(?:正式|实际|书面|最终)?报价(?:单)?(?=[，。；]|$)/g,'')
+    .replace(/(?:[，；]?(?:也|但|仍|且|目前)?(?:(?:仅供|仅为|仅作)?(?:自费)?(?:估算|预算|参考|估价|费用估计))?[，；]?)(?:(?:暂未|尚未|未)(?:获得|取得|收到|获取|拿到)|而非|不是|并非|不等于|非|不代表)(?:院方|医院|任何医院|该院)?(?:的)?(?:正式|实际|书面|最终)?报价(?:单)?(?=[，。；]|$)/g,'')
+    .replace(/(^|[。；，])(?:费用|以上|以下)(?:仅)?为预算而(?=[，。；]|$)/g,'$1')
     .replace(/，(?:仅供|仅作)预算(?:决策)?参考/g,'')
     .replace(/(^|[，；。])(?:仅为|仅作|以上为|费用为|以下为|以上为未取得医院报价的|本次为|按|含|可比|预估为|为|本次按|估算依据为)(?=[，；。]|$)/g,'$1')
     .replace(/(?:[；、，])+(?=[。；，])|[；，、]+$|^[。；，、：\s]+/gu,'')
@@ -194,22 +199,25 @@ export function patientWording(report:GeneratedReport, locale:string) {
   if(localizeSite)for(const h of clinics)if(shanghaiCentre(h))h.name=shanghaiHospital
   // Called only on the detached patient copy, after validation, currency
   // conversion and masking. Don't rewrite source URLs, raw intake or IDs.
-  const walk=(value:unknown):void=>{
+  const walk=(value:unknown, parent?:string):void=>{
     if(!value || typeof value!=='object')return
     for(const [k,v] of Object.entries(value)){
       if(copyMetadata.has(k)||k==='need'||k==='patientName'||k==='name')continue
-      if(typeof v!=='string'){walk(v);continue}
+      const pricedNote=parent==='medical' && k==='note' && 'cny' in value && Array.isArray(value.cny)
+      const field=Array.isArray(value)?parent:pricedNote?'medicalNote':k
+      if(typeof v!=='string'){walk(v,field);continue}
       if(/^https?:\/\//i.test(v))continue
       const text=localizeSite?hospitalInChinese(v):v
       const stripped=contingentCosts(withoutInstructions(text.replace(processPrefix,'')),locale)
-      if(stripped===v&&!derived.test(v))continue
-      const revised=plainText(stripped,locale)
-      Object.assign(value,{[k]:revised})
+      const plain=stripped===v&&!derived.test(v) ? v : plainText(stripped,locale)
+      const revised=patientCostText(plain,field,locale)
+      if(revised!==v)Object.assign(value,{[k]:revised})
     }
   }
   walk(report)
   report.disease=caseLabel(report.disease,locale)
   const b=report.aning?.budget
+  if(b)alignCostCaption(b,locale)
   if(!b?.standard || !b.patientReminders?.length)return
   if(!b.patientReminders[0]||emptyEstimate(b.patientReminders[0]) ||
     b.patientReminders[0]===b.standardNote || b.patientReminders[0]===b.patientReminders[1]) {

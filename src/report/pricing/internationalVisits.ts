@@ -28,8 +28,10 @@ export const internationalVisits = {
   imsPartialKnee: listing('单髁置换', /^骨科$/, '关节置换'),
   imsBreast: listing('乳腺癌', /^(乳腺外科|肿瘤内科)$/),
   imsLung: listing('肺癌', /^(呼吸内科|呼吸与危重症医学科|胸外科|肿瘤内科)$/),
-  imsNpc: listing('鼻咽癌', /^(耳鼻喉科|肿瘤内科)$/),
-  imsHepatic: listing('肝癌', /^(基本外科|肝脏外科|肝胆外科|肿瘤内科)$/),
+  // Consultations in a named service only. A general ENT or digestive
+  // disease profile does not establish a head-and-neck or liver cancer fee.
+  imsNpc: listing('鼻咽癌', /^肿瘤内科$/, '头颈部肿瘤'),
+  imsHepatic: listing('肝癌', /^肝脏外科$/, '肝细胞癌'),
   imsCardiacTumour: listing('心血管肿瘤', /^心外科$/, '心脏肿瘤'),
   imsNeuro: listing('神经外科', /^神经外科$/),
   imsSpine: listing('脊柱外科', /^(骨科|脊柱外科)$/),

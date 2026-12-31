@@ -13,30 +13,30 @@ type Report = GeneratedReport['aning']
 export const billing = {
   zh: {
     change: '改变治疗方案需单独询价，以下仅列原方案可能另收的费用。',
-    overlap: '如与其他项目包含同一次服务，只计一次。请核对明细后再加收。',
-    variable: '仅按实际需要的项目另计，未确定项目和数量前不能合计。',
+    overlap: '这项服务可能已包含在原方案中，预约时可以先问清是否另收费。',
+    variable: '额外费用取决于医生建议加做哪些项目、需要几次。',
     planning: '治疗计划评估',
-    additive: '按基准方案加下列附加费估算，基准费用只计一次。未列明的服务需另询。',
-    uncertain: '请核实附加服务与原方案的重叠范围，确认前不列合计。',
+    additive: '这笔费用已包含原方案和下方列出的附加服务。',
+    uncertain: '如果需要加做项目，先了解原方案已包含哪些服务、哪些要另收费。',
     priced: '表中已有金额为自费估算，正式报价需向医院确认。',
     largest: '主要开支预计是',
-    tariff: '公示基本项目与自费估算的收费范围可能不同。差额未核实，两者不可相加。',
-    quantity: '请确认这笔费用包含几次。', threshold: '先核实已含次数，再按超出次数加收。',
-    separate: '以上按明细分开收费估算，已包含的服务不应重复收费。',
+    tariff: '基础项目的价格可能只含部分服务，比较费用时请留意具体包含哪些项目。',
+    quantity: '预约前可以先问清这笔费用包括几次。', threshold: '超过套餐所含次数的部分另收费。',
+    separate: '这里按单项估算。如果医院提供套餐，可以先看看套餐包含哪些服务。',
     reason: '可咨询该科室能否提供本次所需的评估和服务，具体范围需院方确认。',
   },
   en: {
     change: 'A change of procedure needs a separate quote. Possible extras for the current plan include',
-    overlap: 'Count the same service only once. Check for overlap with other items before adding this fee.',
-    variable: 'Only the additional services needed are billed. A total depends on the items and quantities confirmed.',
+    overlap: 'Your plan may already include this service. Ask whether the hospital charges extra for it.',
+    variable: 'Extra costs depend on which services you need and how often.',
     planning: 'Treatment planning assessment',
-    additive: 'The estimate includes the base once plus the listed surcharge. Confirm the cost of any unlisted services.',
-    uncertain: 'Confirm which services overlap with the base before estimating a combined cost.',
+    additive: 'This estimate covers the original plan and the extra services listed below.',
+    uncertain: 'If you need extra services, ask which ones your plan covers and which cost extra.',
     priced: 'Amounts shown are self-pay estimates. Confirm the formal quote with the hospital.',
     largest: 'One of the main costs is',
-    tariff: 'Public base tariffs may cover different services from the self-pay estimate. The difference is unverified. Do not add these figures.',
-    quantity: 'The included count is unconfirmed. This estimate is provisional.', threshold: 'Confirm the included count before applying this fee to extra sessions.',
-    separate: 'The estimate assumes separate billing for the listed items. Do not pay again for included services.',
+    tariff: 'A basic service price may cover only part of your care. Check which services each price covers.',
+    quantity: 'Ask how many sessions this price covers.', threshold: 'This fee applies only to sessions beyond those included in your plan.',
+    separate: 'These estimates are for individual services. If the hospital offers a package, check what it includes.',
     reason: 'Ask this department whether it can provide the assessment and services you requested. Confirm the exact scope directly.',
   },
   pt: {
@@ -113,7 +113,8 @@ const priorLine = /(?:表中按分开收费估算。若该项已含在其他收�
 type ScopeBudget = Pick<Report['budget'],'standardNote'|'medical'|'costAdvice'|'guide'>
 export function alignBundleScope(b:ScopeBudget, locale:keyof typeof billing){
   const label=billing[locale].separate
-  const clear=(s:string)=>(s??'').replace(priorTotal,'').trim()
+  const clear=(s:string)=>(s??'').replace(priorTotal,'')
+    .replace(/以上按明细分开收费估算，已包含的服务不应重复收费。|The estimate assumes separate billing for the listed items\. Do not pay again for included services\./gi,'').trim()
   let separate=false
   for (const row of b.medical) {
     const old=row.note??''
@@ -295,7 +296,13 @@ export function syncBillingSummary(report: GeneratedReport) {
   for (const [i, r] of world.routes.entries()) {
     const country = report.countries?.[i]
     if (country && country.name === r.country) {
-      if (r.currency) country.fee = r.local ? r.currency + ' ' + r.local.join('–') : '—'
+      if (r.currency) country.fee = r.local ? r.currency + ' ' + [...new Set(r.local)].join('–') + (r.visitQuote?.from ? '+' : '') : '—'
+      if (r.visitQuote) {
+        country.tech=r.tech
+        country.wait=r.wait
+        country.service=r.experience
+        country.prognosis=r.outcome
+      }
       if (team.timeline?.[3]) country.follow = team.timeline[3].description
     }
   }
