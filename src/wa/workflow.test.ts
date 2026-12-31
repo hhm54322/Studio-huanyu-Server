@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID, randomBytes } from 'node:crypto'
 import pg from 'pg'
+import { campaignSettings } from './preset.js'
 import { implant } from './routing.js'
 
 test('isolated WhatsApp workflow', async (t) => {
@@ -108,7 +109,7 @@ test('isolated WhatsApp workflow', async (t) => {
   assert.equal(dest.pathname, '/' + a.phone)
   assert.equal(first.headers['referrer-policy'], 'no-referrer')
   assert.equal(dest.origin, 'https://wa.me')
-  assert.deepEqual([...dest.searchParams], [['text', implant]])
+  assert.deepEqual([...dest.searchParams], [['text', '[UK-IMP] ' + implant]])
   assert(!dest.href.includes('secret'))
   const id = 'hy_wa=' + first.cookies[0].value
   const seeded = await app.inject({ url: link, headers: { cookie: 'hy_wa_seed=' + first.cookies[0].value } })
@@ -202,14 +203,14 @@ test('isolated WhatsApp workflow', async (t) => {
     '&landing=/dental-implant&contact_path=/dental-implant&channel=paid&utm_source=facebook&utm_medium=cpc&utm_campaign=' + campaign
   const expected = '【独立站】Facebook 付费广告\n种植牙落地页（英文） → 右上角咨询按钮\n广告活动 · ' + campaign
   const urlForAd = new URL((await go('', tags + '&lang=en')).headers.location!)
-  assert.deepEqual([...urlForAd.searchParams], [['text', implant]])
+  assert.deepEqual([...urlForAd.searchParams], [['text', '[UK-IMP] ' + implant]])
   assert.equal(urlForAd.hash, '')
   const adFilter = '?utm_campaign=' + campaign
   const click = (await get('stats' + adFilter)).json()
   assert.equal(click.details[0].description.summary, expected)
   assert.equal(click.groups[0].description.summary, expected)
   assert.equal(click.details[0].tracking,
-    'HY1 | lang=en | topic=dental | page=patient-dental-implant-landing | entry=implant-landing-booking | channel=paid | landing=/dental-implant | contact_path=/dental-implant | utm_source=facebook | utm_medium=cpc | utm_campaign=' + campaign)
+    'HY1 | lang=en | topic=dental | code=[UK-IMP] | page=patient-dental-implant-landing | entry=implant-landing-booking | channel=paid | landing=/dental-implant | contact_path=/dental-implant | utm_source=facebook | utm_medium=cpc | utm_campaign=' + campaign)
   const adCsv = (await get('export' + adFilter)).body
   assert(adCsv.includes(expected.replaceAll('\n', ' · ')) && adCsv.includes(click.details[0].tracking))
   // Older rows do not identify a language. Do not invent it or split their group.
@@ -233,7 +234,7 @@ test('isolated WhatsApp workflow', async (t) => {
     const direct = await go('', '?src=direct' + params)
     for (const response of [site, direct]) {
       assert.equal(response.statusCode, 302)
-      assert.deepEqual([...new URL(response.headers.location!).searchParams], [['text', greeting]])
+      assert.deepEqual([...new URL(response.headers.location!).searchParams], [['text', '[' + ({ en: 'UK', id: 'ID', ms: 'MY', zh: 'CN', pt: 'PT' } as Record<string, string>)[lang] + '-GEN] ' + greeting]])
     }
   }
   const operators = (await get('stats?utm_campaign=private-tag')).json()
@@ -242,9 +243,9 @@ test('isolated WhatsApp workflow', async (t) => {
   cfg.numbers.find((n: any) => n.id === b.id).message = 'My custom greeting'
   await save()
   const custom = await go('', '?src=site&page=patient-home&entry=floating&lang=en')
-  assert.deepEqual([...new URL(custom.headers.location!).searchParams], [['text', 'My custom greeting']])
+  assert.deepEqual([...new URL(custom.headers.location!).searchParams], [['text', '[UK-GEN] My custom greeting']])
   const repeated = await go('hy_wa=' + custom.cookies[0].value, tags)
-  assert.equal(repeated.headers.location, custom.headers.location)
+  assert.deepEqual([...new URL(repeated.headers.location!).searchParams], [['text', '[UK-IMP] My custom greeting']])
   assert.equal((await get('stats?entry=floating')).json().details[0].description.place, '首页（英文） → 悬浮咨询按钮')
   await pool.query(
     "update wa_event set at=(date_trunc('day',now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai') - interval '12 hours' where id=(select min(id) from wa_event)",
@@ -262,6 +263,60 @@ test('isolated WhatsApp workflow', async (t) => {
     )
     assert.equal(exported.length - 2 - r.totals.length - r.groups.length, r.summary.clicks + r.summary.failed)
   }
+  // Configure an isolated synthetic roster. No external messages are sent.
+  const plan = campaignSettings({ ...cfg, numbers: [] })
+  assert.ok(plan.numbers.every(n => n.status === 'paused' && !n.confirmed))
+  const [lumi, stellar, iris1, iris2] = plan.numbers
+  plan.numbers.forEach(n => { n.confirmed = true; n.status = 'active' })
+  stellar.weight = 3
+  iris2.weight = 3
+  lumi.routes = ['/zh/dental/', '/en/dental', '/dental-implant']
+  Object.assign(cfg, plan)
+  await save()
+  assert.deepEqual(cfg.numbers[0].routes, ['/dental', '/dental-implant'])
+  assert.equal((await post('api/save', { revision: (await state()).revision, settings: {
+    ...cfg, numbers: [{ ...lumi, routes: ['/report?token=private'] }],
+  } })).statusCode, 400)
+  const snapshot = async () => (await pool.query(
+    'select credits,turn,(select count(*) from wa_event) as clicks,(select count(*) from wa_binding) as bindings from wa_rules',
+  )).rows[0]
+  const beforePreview = await snapshot()
+  const result = (await post('api/preview', { path: '/zh/dental/implants', lang: 'zh', country: 'us' })).json()
+  assert.equal(result.match, '/dental')
+  assert.deepEqual(result.lines.map((n: any) => n.weight), [1,3])
+  assert.ok(result.lines.every((n: any) => n.text.startsWith('[US-IMP] ')))
+  assert.deepEqual(await snapshot(), beforePreview)
+  const visit = async (p: string, visitor = '', extra = '') => {
+    const response = await go(visitor, '?src=site&contact_path=' + encodeURIComponent(p) + '&lang=id' + extra)
+    assert.equal(response.statusCode, 302)
+    const url = new URL(response.headers.location!)
+    return { cookie: 'hy_wa=' + response.cookies[0].value, phone: url.pathname.slice(1), text: url.searchParams.get('text')! }
+  }
+  const groupA = [], groupB = []
+  for (let i = 0; i < 4; i++) {
+    groupA.push((await visit(i % 2 ? '/dental-implant' : '/en/dental/doctors/wan-qiancheng')).phone)
+    groupB.push((await visit(i % 2 ? '/why-china' : '/')).phone)
+  }
+  assert.deepEqual(groupA.sort(), [lumi.phone, stellar.phone, stellar.phone, stellar.phone].sort())
+  assert.deepEqual(groupB.sort(), [iris1.phone, iris2.phone, iris2.phone, iris2.phone].sort())
+  const home = await visit('/')
+  const dental = await visit('/dental/implants', home.cookie, '&country=uk')
+  assert.match(dental.text, /^\[UK-IMP\] /)
+  assert.notEqual(home.phone, dental.phone)
+  assert.equal((await visit('/dental-implant', home.cookie)).phone, dental.phone)
+  const why = await visit('/zh/why-china', home.cookie)
+  assert.match(why.text, /^\[ID-ONC\] /)
+  assert.equal(why.phone, home.phone)
+  assert.equal((await visit('/dentalist', home.cookie)).phone, home.phone)
+  cfg.numbers[1].routes.push('/dental/implants')
+  await save()
+  assert.equal((await visit('/dental/implants')).phone, stellar.phone)
+  cfg.numbers[1].status = 'paused'
+  await save()
+  assert.equal((await visit('/dental/implants')).phone, lumi.phone)
+  cfg.numbers.find((n: any) => n.id === lumi.id).status = 'paused'
+  await save()
+  assert.equal((await visit('/dental/implants', home.cookie)).phone, home.phone)
   await post('api/logout', {})
   assert.equal((await get('stats')).statusCode, 401)
   assert.equal((await get('export')).statusCode, 401)

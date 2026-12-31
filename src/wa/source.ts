@@ -23,6 +23,9 @@ const pages: Record<string, string> = {
   'patient-guide': '就医指南',
   'patient-news': '新闻与资讯',
   'patient-about': '关于我们',
+  'patient-contact': '联系我们',
+  'patient-privacy': '隐私政策',
+  'patient-terms': '服务条款',
 }
 const buttons: Record<string, string> = {
   'implant-landing-booking': '右上角咨询按钮',
@@ -39,6 +42,7 @@ const buttons: Record<string, string> = {
   'm06-whatsapp': '提交咨询后联系人工',
   'm08-whatsapp': '阿宁引导后联系人工',
   floating: '悬浮咨询按钮',
+  'static-footer': '静态页脚咨询按钮',
   'footer-shared': '页脚咨询按钮',
   'why-china-consult': '页面底部咨询按钮',
   'footer-report': '报告页脚咨询按钮',
@@ -79,6 +83,9 @@ const paths = new Set([
   '/guides/visa',
   '/news',
   '/about',
+  '/contact',
+  '/terms',
+  '/privacy',
 ])
 export function publicPath(value: unknown) {
   return typeof value === 'string' && (paths.has(value) || /^\/dental\/doctors\/[a-z-]{1,64}$/.test(value))
@@ -114,7 +121,7 @@ type Source = {
   utm_source: string
   utm_medium: string
   utm_campaign: string
-  source_context?: { lang?: string; channel?: string; landing?: string; contact_path?: string } | null
+  source_context?: { code?: string; lang?: string; channel?: string; landing?: string; contact_path?: string } | null
 }
 function channelName(row: Source) {
   const source = row.utm_source?.trim() || ''
@@ -160,6 +167,7 @@ export function trackingSource(row: Source) {
     'HY1',
     'lang=' + (context.lang || 'en'),
     ...(row.src === 'landing' ? ['topic=dental'] : []),
+    ...(context.code ? ['code=' + context.code] : []),
     'page=' + row.page,
     'entry=' + row.entry,
     'channel=' + (row.src === 'landing' && context.channel === 'unknown' ? 'meta' : context.channel),

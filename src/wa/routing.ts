@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { PoolClient } from 'pg'
-import { randomUUID } from 'node:crypto'
+import { clickPath, routesSchema, sourceCode } from './routes.js'
+import { createHash, randomUUID } from 'node:crypto'
 import { publicPath } from './source.js'
 
 const number = z
@@ -9,6 +10,7 @@ const number = z
     name: z.string().trim().min(1).max(60),
     phone: z.string().regex(/^[1-9]\d{6,14}$/),
     status: z.enum(['active', 'paused', 'backup', 'restricted']),
+    routes: routesSchema,
     weight: z.number().int().min(1).max(1000),
     note: z.string().max(500),
     message: z.string().trim().max(800),
@@ -43,7 +45,7 @@ export const initial: Settings = {
   numbers: [
     {
       id: randomUUID(),
-      phone: '639672862651',
+      phone: '19402523632',
       name: 'WA01',
       weight: 1,
       status: 'active',
@@ -61,14 +63,15 @@ export const initial: Settings = {
 export const active = (s: Settings) => s.numbers.filter((n) => n.status === 'active' && n.confirmed)
 export const enabled = (s: Settings) => active(s).filter((n) => s.mode !== 'fixed' || s.fixed === n.id)
 export const layout = (s: Settings) =>
-  JSON.stringify([s.mode, s.fixed, enabled(s).map((n) => [n.id, n.weight, n.phone])])
+  JSON.stringify([s.mode, s.fixed, enabled(s).map((n) => [n.id, n.weight, n.phone, n.routes || []])])
 // Only an explicitly reported technical failure can promote a tested standby.
 export function promote(old: Settings, s: Settings, fault?: string) {
   if (!fault || !s.auto || old.mode !== s.mode || old.fixed !== s.fixed) return
   const before = enabled(old).find((n) => n.id === fault)
   const failed = s.numbers.find((n) => n.id === fault)
   if (!before || failed?.status !== 'paused' || failed.phone !== before.phone) return
-  const spare = s.numbers.find((n) => n.status === 'backup' && n.confirmed)
+  const spare = s.numbers.find((n) => n.status === 'backup' && n.confirmed &&
+    JSON.stringify(n.routes || []) === JSON.stringify(before.routes || []))
   if (!spare) return
   spare.status = 'active'
   if (s.mode === 'fixed') s.fixed = spare.id
@@ -96,19 +99,50 @@ export function attribution(q: Record<string, unknown>) {
     lang,
     channel: token('channel', 'unknown').toLowerCase(),
     landing: publicPath(q.landing),
-    contact_path: publicPath(q.contact_path),
+    contact_path: publicPath(clickPath(q)),
+    code: sourceCode(q),
   }
   return { src, page, entry, source_context, utm_source: utm[0], utm_medium: utm[1], utm_campaign: utm[2] }
 }
-// Everything in wa.me's text field is visible to the customer. Keep click
-// metadata out of this function, including on rapid repeat navigations.
-function destination(n: Line, greeting: string) {
-  return 'https://wa.me/' + n.phone + '?' + new URLSearchParams({ text: n.message || greeting })
+// A group of accounts serving several routes shares its cursor and binding.
+// Only configured IDs can create keys. Never use arbitrary URLs as storage keys.
+export function matchRoutes(s: Settings, path: string | undefined) {
+  const available = enabled(s)
+  let match = ''
+  for (const n of available) {
+    for (const route of n.routes || []) {
+      if (route.length > match.length && (route === path || path?.startsWith(route + '/'))) match = route
+    }
+  }
+  const accepts = (n: Line) => match ? n.routes?.includes(match) : !n.routes?.length
+  const lines = available.filter(accepts)
+  const scope = match ? createHash('sha256')
+    .update(s.numbers.filter(accepts).map(n => n.id).sort().join(',')).digest('hex') + ':' : ''
+  return { match, lines, scope, accepts }
+}
+
+function message(n: Line, q: Record<string, unknown>) {
+  const lang = typeof q.lang === 'string' ? q.lang.toLowerCase() : 'en'
+  const greeting = clickPath(q) === '/dental-implant' ? implant : Object.hasOwn(generic, lang) ? generic[lang] : generic.en
+  // Only the short public code is visible to customers. Never include raw acquisition data.
+  return sourceCode(q) + ' ' + (n.message || greeting)
+}
+
+export function preview(s: Settings, q: Record<string, unknown>) {
+  const { match, lines } = matchRoutes(s, clickPath(q))
+  const weight = (n: Line) => s.mode === 'weighted' ? n.weight : 1
+  const total = lines.reduce((sum, n) => sum + weight(n), 0)
+  return {
+    match,
+    lines: lines.map(n => ({ name: n.name, phone: n.phone, weight: weight(n), total, text: message(n, q) })),
+  }
+}
+
+function destination(n: Line, q: Record<string, unknown>) {
+  return 'https://wa.me/' + n.phone + '?' + new URLSearchParams({ text: message(n, q) })
 }
 export async function allocate(db: PoolClient, visitor: string, q: Record<string, unknown>) {
   const a = attribution(q)
-  const { lang } = a.source_context
-  const greeting = a.src === 'landing' ? implant : Object.hasOwn(generic, lang) ? generic[lang] : generic.en
   // Serialize rule changes, binding checks and cursor advancement across processes.
   const {
     settings: s,
@@ -119,15 +153,16 @@ export async function allocate(db: PoolClient, visitor: string, q: Record<string
     turn: number
     credits: Record<string, number>
   }
-  const lines = enabled(s)
+  const { lines, scope, accepts } = matchRoutes(s, clickPath(q))
+  const binding = scope + visitor
   const prior = (
     await db.query(
       `select *,clock_timestamp()-last_click < interval '3 seconds' as rapid from wa_binding where visitor=$1`,
-      [visitor],
+      [binding],
     )
   ).rows[0]
-  let line = lines.length ? active(s).find((n) => n.id === prior?.line && n.phone === prior.phone) : undefined
-  if (line && prior.rapid) return destination(line, greeting)
+  let line = lines.length ? active(s).find((n) => accepts(n) && n.id === prior?.line && n.phone === prior.phone) : undefined
+  if (line && prior.rapid) return destination(line, q)
   if (line && prior.expires && new Date(prior.expires).getTime() <= Date.now()) line = undefined
   let kind = line ? 'return' : 'failed'
   if (!line && lines.length) {
@@ -137,29 +172,33 @@ export async function allocate(db: PoolClient, visitor: string, q: Record<string
         total = 0
       for (const n of lines) {
         total += n.weight
-        credits[n.id] = (credits[n.id] || 0) + n.weight
-        if (credits[n.id] > credits[best.id]) best = n
+        credits[scope + n.id] = (credits[scope + n.id] || 0) + n.weight
+        if (credits[scope + n.id] > credits[scope + best.id]) best = n
       }
-      credits[best.id] -= total
+      credits[scope + best.id] -= total
       line = best
       await db.query('update wa_rules set credits=$1 where id=1', [credits])
     } else {
-      line = lines[turn % lines.length]
-      await db.query('update wa_rules set turn=$1 where id=1', [(turn % lines.length) + 1])
+      const cursor = (scope ? credits[scope + 'turn'] || 0 : turn) % lines.length
+      line = lines[cursor]
+      if (scope) {
+        credits[scope + 'turn'] = cursor + 1
+        await db.query('update wa_rules set credits=$1 where id=1', [credits])
+      } else await db.query('update wa_rules set turn=$1 where id=1', [cursor + 1])
     }
     kind = 'new'
     await db.query(
       `insert into wa_binding(visitor,line,phone,expires) values($1,$2,$3,clock_timestamp()+$4::int * interval '24 hours')
    on conflict(visitor) do update set line=excluded.line,phone=excluded.phone,expires=excluded.expires,last_click=clock_timestamp()`,
-      [visitor, line.id, line.phone, s.days],
+      [binding, line.id, line.phone, s.days],
     )
   } else if (line)
-    await db.query('update wa_binding set last_click=clock_timestamp() where visitor=$1', [visitor])
+    await db.query('update wa_binding set last_click=clock_timestamp() where visitor=$1', [binding])
   else if (prior?.rapid && !prior.line) return
   else
     await db.query(
       `insert into wa_binding(visitor) values($1) on conflict(visitor) do update set line=null,phone=null,last_click=clock_timestamp()`,
-      [visitor],
+      [binding],
     )
   await db.query(
     `insert into wa_event(visitor,kind,line,name,phone,src,page,entry,utm_source,utm_medium,utm_campaign,source_context)
@@ -167,5 +206,5 @@ export async function allocate(db: PoolClient, visitor: string, q: Record<string
     [visitor, kind, line?.id, line?.name, line?.phone, a.src, a.page, a.entry,
       a.utm_source, a.utm_medium, a.utm_campaign, a.source_context],
   )
-  return line ? destination(line, greeting) : undefined
+  return line ? destination(line, q) : undefined
 }

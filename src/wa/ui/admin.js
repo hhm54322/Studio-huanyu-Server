@@ -140,11 +140,35 @@ function editor(n) {
   f.weight.value = n?.weight || 1
   f.status.value = n?.status || 'active'
   f.note.value = n?.note || ''
+  f.routes.value = (n?.routes || []).join('\n')
   f.message.value = n?.message || ''
   f.confirmed.checked = n?.confirmed || false
   f.phone.oninput = f.status.onchange = () => (f.confirmed.checked = false)
   $('dialog').showModal()
 }
+const parseRoutes = (text) => [...new Set(text.split(/[，,;；\s]+/).filter(Boolean))]
+$('#route-choice').onchange = (e) => {
+  const field = $('#edit').elements.routes
+  field.value = parseRoutes(field.value + '\n' + e.target.value).join('\n')
+  e.target.value = ''
+}
+form('#preview', async ({ path }) => {
+  const result = $('#decision')
+  result.textContent = ''
+  $('#candidates').replaceChildren()
+  const url = new URL(path.trim(), location.origin)
+  if (!/^https?:$/.test(url.protocol)) throw Error('请输入网站地址或页面路径')
+  const lang = url.pathname.split('/')[1].toLowerCase()
+  const country = url.searchParams.get('country')
+  const { match, lines } = await request('api/preview', {
+    path: url.pathname,
+    lang: ['en', 'zh', 'ms', 'id', 'pt'].includes(lang) ? lang : 'en',
+    country: country && /^[a-z]{2}$/i.test(country) ? country : undefined,
+  })
+  result.textContent = !lines.length ? '没有可用的接待号码' : match ? '匹配路径 ' + match : '使用全站通用账号'
+  if (lines.length) table('#candidates', ['账号', '号码', '新访客分配', '预填消息'],
+    lines.map(n => [n.name, '+' + n.phone, n.weight + ' / ' + n.total, n.text]))
+})
 $('#cancel').onclick = () => $('dialog').close()
 $('#add').onclick = () => editor()
 form('#edit', async (d) => {
@@ -152,6 +176,7 @@ form('#edit', async (d) => {
     id = editId || crypto.randomUUID()
   const line = {
     id,
+    routes: parseRoutes(d.routes),
     name: d.label,
     phone: d.phone.replace(/[\s()-]/g, '').replace(/^\+/, ''),
     weight: Number(d.weight),
@@ -225,6 +250,9 @@ function showAlerts(data) {
       : !data.smtp
         ? '邮件告警暂不可用，请联系运维。'
         : ''
+  if (data.available && !data.settings.numbers.some(n => n.status === 'active' && n.confirmed &&
+      !n.routes?.length && (data.settings.mode !== 'fixed' || n.id === data.settings.fixed)))
+    $('#warning').textContent = '当前没有全站通用账号，未匹配专属路由的页面无法接待。'
   $('#smtp').textContent = '当所有接待号码均不可用时，系统会向已保存的邮箱发送停投提醒。'
   table(
     '#history',
@@ -239,6 +267,10 @@ async function load() {
   $('#actor').textContent = state.actor
   const s = state.settings,
     f = $('#rules').elements
+  $('#decision').textContent = ''
+  $('#candidates').replaceChildren()
+  $('#route-choice').replaceChildren(new Option('选择页面添加，可多次选择', ''),
+    ...Object.entries(state.routeChoices).map(([path, name]) => new Option(name + ' · ' + path, path)))
   const choices = () => s.numbers.map((n) => new Option(n.name + ' +' + n.phone, n.id))
   f.fixed.replaceChildren(new Option('未指定', ''), ...choices())
   f.fixed.value = s.fixed || ''
@@ -256,12 +288,12 @@ async function load() {
   $('#mail').elements.emails.value = s.emails.join('\n')
   table(
     '#numbers',
-    ['接待名称', '号码', '状态', '权重', '今日点击', '累计分配', '操作'],
+    ['接待名称', '号码', '状态', '权重', '适用路由', '今日点击', '累计分配', '操作'],
     s.numbers.map((n) => {
       const a = state.lines.find((v) => v.phone === n.phone),
         badge = el('em', names[n.status])
       badge.className = n.status
-      return [n.name, '+' + n.phone, badge, n.weight, a?.today || 0, a?.total || 0, buttons(n)]
+      return [n.name, '+' + n.phone, badge, n.weight, n.routes?.join('\n') || '全站通用', a?.today || 0, a?.total || 0, buttons(n)]
     }),
   )
   showAlerts(state)
@@ -281,6 +313,7 @@ function sourceCell(row) {
   const heading = el('strong', channel)
   heading.prepend(el('span', origin))
   box.append(heading)
+  if (row.source_context?.code) box.append(el('strong', row.source_context.code))
   if (place) box.append(el('div', place))
   if (row.utm_campaign) box.append(el('div', '广告活动 · ' + row.utm_campaign))
   const details = el('details')

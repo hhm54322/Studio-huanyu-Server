@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { randomBytes, createHash, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { z } from 'zod'
-import { allocate, schema, enabled } from './routing.js'
+import { routeChoices, routePath } from './routes.js'
+import { allocate, schema, enabled, preview } from './routing.js'
 import { pool, tx, report, exportRows, deliver, change } from './storage.js'
 const derive = promisify(scrypt)
 const random = () => randomBytes(32).toString('hex')
@@ -71,7 +72,7 @@ export async function appFor(origin: string) {
       // rendered navigation follows the refresh, even with JS/cookies disabled.
       const params = new URLSearchParams({ wa_continue: '1' })
       for (const key of [
-        'src', 'page', 'entry', 'lang', 'channel', 'landing', 'contact_path',
+        'src', 'page', 'entry', 'lang', 'country', 'channel', 'landing', 'contact_path',
         'utm_source', 'utm_medium', 'utm_campaign',
       ]) {
         const value = query[key]
@@ -162,6 +163,13 @@ export async function appFor(origin: string) {
           await pool.query('delete from wa_session where token=$1', [token])
           return { ok: true }
         }
+        if (op === 'preview') {
+          const input = z.object({ path: z.string().max(192), lang: z.enum(['en','zh','ms','id','pt']),
+            country: z.string().regex(/^[a-z]{2}$/i).optional() }).safeParse(req.body)
+          if (!input.success || !routePath(input.data.path)) return reply.code(400).send({ error: '请检查页面路径和国家代码' })
+          const { settings } = (await pool.query('select settings from wa_rules where id=1')).rows[0]
+          return preview(settings, { ...input.data, contact_path: input.data.path })
+        }
         if (op === 'save') {
           const input = z
             .object({ revision: z.number().int(), settings: schema, fault: z.string().uuid().optional() })
@@ -169,7 +177,7 @@ export async function appFor(origin: string) {
           if (!input.success)
             return reply
               .code(400)
-              .send({ error: '配置无效，请检查号码、权重、固定接待和邮箱是否有效且不重复' })
+              .send({ error: '配置无效，请检查号码、路由、权重、固定接待和邮箱是否有效且不重复' })
           const { revision, settings, fault } = input.data
           if (!(await tx((db) => change(db, actor, revision, settings, fault))))
             return reply.code(409).send({ error: '配置已被其他管理员更新，请刷新后再试' })
@@ -208,6 +216,7 @@ export async function appFor(origin: string) {
           ).rows
           return {
             ...row,
+            routeChoices,
             actor,
             alerts,
             lines,

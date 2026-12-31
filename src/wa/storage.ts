@@ -60,11 +60,13 @@ export async function change(db: PoolClient, actor: string, revision: number, s:
   s.numbers = s.numbers.map((n) => (n.status === 'active' ? ordered[index++] : n))
   const current = enabled(s)
   let turn = layout(old) === layout(s) ? row.turn : 0
-  if (old.mode === 'round' && s.mode === 'round' && row.turn && previous.length && current.length) {
-    const last = (row.turn + previous.length - 1) % previous.length
-    for (let step = 0; step < previous.length; step++) {
-      const prior = previous[(last - step + previous.length) % previous.length]
-      const position = current.findIndex((n) => n.id === prior.id && n.phone === prior.phone)
+  const beforeGlobal = previous.filter(n => !n.routes?.length)
+  const afterGlobal = current.filter(n => !n.routes?.length)
+  if (old.mode === 'round' && s.mode === 'round' && row.turn && beforeGlobal.length && afterGlobal.length) {
+    const last = (row.turn + beforeGlobal.length - 1) % beforeGlobal.length
+    for (let step = 0; step < beforeGlobal.length; step++) {
+      const prior = beforeGlobal[(last - step + beforeGlobal.length) % beforeGlobal.length]
+      const position = afterGlobal.findIndex((n) => n.id === prior.id && n.phone === prior.phone)
       if (position >= 0) {
         turn = position + 1
         break
