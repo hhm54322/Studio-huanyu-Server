@@ -4,7 +4,7 @@ import { total } from './aningBudget.js'
 import { importArchiveItems, lookupArchive } from './archiveInput.js'
 import { archiveCaption } from './archiveLocale.js'
 import { specifiesSite } from './archiveStage.js'
-import { restoreEmptyEstimate } from './archiveEstimates.js'
+import { restoreEpisode } from './archiveEstimates.js'
 import { consultationQuestion } from './consultationQuestion.js'
 import { reconcileStages } from './pricing/stageBudget.js'
 import type { Episode } from './pricing/episode.js'
@@ -94,30 +94,34 @@ const surgery=()=>empty('胰头癌','胰十二指肠切除术',['术前CT','术�
 const enquiry='胰头癌手术，想了解医院、费用和住院时间'
 test('a complete self-pay example replaces an empty episode as one unit, once, with no inherited comparison',()=>{
   const a=surgery()
-  restoreEmptyEstimate(a,'zh',enquiry)
-  assert.deepEqual(total(a.budget.medical),[116500,258000])
-  assert.equal(a.budget.medical.length,7)
+  restoreEpisode(a,'zh',enquiry)
+  assert.deepEqual(total(a.budget.medical),[115000,162000])
+  assert.equal(a.budget.medical.length,1)
+  assert.equal(a.pricing?.budgetBasis?.basis,'inpatient-iqr')
+  assert.equal(a.pricing?.budgetBasis?.sample,432)
+  assert.equal(a.pricing?.budgetBasis?.median,135400)
+  assert.match(a.budget.standardNote,/2021–2025/)
   assert.equal(a.world.routes[0].local,null)
   assert.equal(a.pricing?.budgetBasis?.kind,'self-pay')
   const after=structuredClone(a)
-  restoreEmptyEstimate(a,'zh',enquiry)
+  restoreEpisode(a,'zh',enquiry)
   assert.deepEqual(a,after)
 })
 test('never substitute an ordinary surgery scenario on a different scope or over an existing charge',()=>{
   for(const context of ['深圳','指定医院','仅咨询费用','在国际部','拒绝手术','已有肝转移','要求腹腔镜','希望做机器人手术','已有手术后复查记录']){
     const a=surgery()
-    restoreEmptyEstimate(a,'zh',enquiry+'，'+context)
+    restoreEpisode(a,'zh',enquiry+'，'+context)
     assert.equal(total(a.budget.medical),null,context)
   }
   for(const change of ['named','narrower','priced','alternative','conditional','other language']){
     const a=surgery(),b=a.budget
     if(change==='named')b.standardNote='华南某医院收费'
-    if(change==='narrower')b.medical.pop()
+    if(change==='narrower')b.medical=b.medical.filter(x=>x.item!=='术后住院')
     if(change==='priced')b.medical[0].cny=[200,500]
     if(change==='alternative')b.alternativeCny=[70,90]
     if(change==='conditional')b.medical[0].billing='conditional'
     const before=structuredClone(a)
-    restoreEmptyEstimate(a,change==='other language'?'en':'zh',enquiry)
+    restoreEpisode(a,change==='other language'?'en':'zh',enquiry)
     assert.deepEqual(a,before,change)
   }
 })
@@ -126,12 +130,12 @@ test('a negative finding cannot mask a separate positive finding or a new questi
   for(const finding of ['无远处转移','未见淋巴结及远处转移','PET-CT没有明确肝转移证据']){
     const a=surgery()
     a.budget.medical[3].billing='bundlable'
-    restoreEmptyEstimate(a,'zh',finding+'。'+enquiry)
-    assert.deepEqual(total(a.budget.medical),[116500,258000])
+    restoreEpisode(a,'zh',finding+'。'+enquiry)
+    assert.deepEqual(total(a.budget.medical),[115000,162000])
     assert(a.budget.medical.every(r=>r.billing==='separate'))
     for(const change of ['本次又发现肺转移','不排除远处转移','分期为Ⅳ期','T3N2M1']){
       const x=surgery()
-      restoreEmptyEstimate(x,'zh',finding+'，'+change+'。'+enquiry)
+      restoreEpisode(x,'zh',finding+'，'+change+'。'+enquiry)
       assert.equal(total(x.budget.medical),null,change)
     }
   }
@@ -141,18 +145,24 @@ test('the IMRT example requires a full supported course and never substitutes fo
   const npc=()=>empty('鼻咽癌','初次调强放疗',['病理','头颈MRI','EBV DNA','放疗定位','计划设计','IMRT照射','营养支持'])
   for(const q of ['鼻咽癌放疗','鼻咽癌放疗后复发','鼻咽癌，要放疗联合化疗','鼻咽癌放疗30次照射']){
     const a=npc()
-    restoreEmptyEstimate(a,'zh',q)
-    assert.deepEqual(total(a.budget.medical),q==='鼻咽癌放疗'?[55600,117400]:null,q)
+    restoreEpisode(a,'zh',q)
+    assert.deepEqual(total(a.budget.medical),q==='鼻咽癌放疗'?[56944,60304]:q==='鼻咽癌放疗30次照射'?[51904,51904]:null,q)
   }
 })
 test('an initial work-up is never presented as the price of an unspecified drug regimen',()=>{
   const a=empty('鼻咽癌','化疗联合免疫治疗',['病理会诊','头颈MRI','EBV DNA','化疗联合免疫药物'])
-  restoreEmptyEstimate(a,'zh','鼻咽癌化疗联合免疫治疗，了解医院、费用和周期')
-  assert.deepEqual(total(a.budget.medical),[3200,8500])
+  restoreEpisode(a,'zh','鼻咽癌化疗联合免疫治疗，了解医院、费用和周期')
+  assert.deepEqual(total(a.budget.medical),[1160,1160])
   assert.doesNotMatch(a.budget.standard,/化疗|用药|免疫/)
   assert.match(a.budget.standardNote,/三项/)
   assert.equal(a.budget.alternativeCny,null)
   assert.equal(a.budget.schedule?.dailyLiving,true)
+  assert.equal(a.budget.living.length,4)
+  const prior=empty('鼻咽癌','化疗联合免疫治疗',['病理会诊','头颈MRI','EBV DNA','化疗联合免疫药物'])
+  prior.budget.living=[{item:'住宿',cny:[3000,8000],note:'十天住宿合计。'}]
+  restoreEpisode(prior,'zh','鼻咽癌化疗联合免疫治疗，了解医院、费用和周期')
+  assert(!prior.budget.schedule?.dailyLiving)
+  assert.deepEqual(prior.budget.living[0].cny,[3000,8000])
 })
 
 function course():Episode {
@@ -247,26 +257,27 @@ test('invalid archived example lines are not pricing evidence and a structured t
 test('matching initial self-pay episodes have the same coverage and figures in English',()=>{
   const operation=()=>empty('Pancreatic cancer','Open Whipple procedure',['Contrast CT','Surgical pathology','Whipple procedure','Anaesthesia','Inpatient stay','Follow-up'])
   const primary=operation()
-  restoreEmptyEstimate(primary,'en','Pancreatic cancer. Interested in the cost of an open Whipple procedure.')
-  assert.deepEqual(total(primary.budget.medical),[116500,258000])
+  restoreEpisode(primary,'en','Pancreatic cancer. Interested in the cost of an open Whipple procedure.')
+  assert.deepEqual(total(primary.budget.medical),[115000,162000])
   assert.doesNotMatch(JSON.stringify(primary.budget.medical),/\p{Script=Han}/u)
-  assert.match(primary.budget.standardNote,/Adjuvant care/)
+  assert.match(primary.budget.standardNote,/chemotherapy after surgery/)
+  assert.match(primary.budget.medical[0].note,/Middle half/i)
   for(const qualifier of ['at Shanghai Cancer Hospital','in a private clinic','after surgery','for recurrent disease','with liver metastases','using the robotic approach']) {
     const named=operation()
-    restoreEmptyEstimate(named,'en','Pancreatic cancer. Whipple procedure '+qualifier)
+    restoreEpisode(named,'en','Pancreatic cancer. Whipple procedure '+qualifier)
     assert.equal(total(named.budget.medical),null,qualifier)
   }
   const npc=empty('Nasopharyngeal carcinoma','Conventional IMRT',[
     'Pathology review','Head and neck MRI','EBV DNA','Simulation','IMRT planning','IMRT delivery','Support'
   ])
-  restoreEmptyEstimate(npc,'en','Nasopharyngeal carcinoma. Cost of a first course of IMRT.')
-  assert.deepEqual(total(npc.budget.medical),[55600,117400])
+  restoreEpisode(npc,'en','Nasopharyngeal carcinoma. Cost of a first course of IMRT.')
+  assert.deepEqual(total(npc.budget.medical),[56944,60304])
   assert.doesNotMatch(JSON.stringify(npc.budget.medical),/\p{Script=Han}/u)
   const workup=empty('Nasopharyngeal carcinoma','Chemotherapy and immunotherapy',[
     'Pathology review','Head and neck MRI','EBV DNA','Chemotherapy and immunotherapy medicines and drugs'
   ])
-  restoreEmptyEstimate(workup,'en','Nasopharyngeal cancer. I am considering chemotherapy and immunotherapy.')
-  assert.deepEqual(total(workup.budget.medical),[3200,8500])
+  restoreEpisode(workup,'en','Nasopharyngeal cancer. I am considering chemotherapy and immunotherapy.')
+  assert.deepEqual(total(workup.budget.medical),[1160,1160])
   assert.doesNotMatch(workup.budget.standard,/chemotherapy|immunotherapy/i)
   assert.match(workup.budget.standardNote,/three initial tests/)
   assert.equal(workup.budget.alternativeCny,null)
@@ -275,7 +286,7 @@ test('matching initial self-pay episodes have the same coverage and figures in E
 test('an adult budget example cannot overwrite a child’s request, a specified dose or a different clinic', () => {
   for (const text of ['16岁，', '儿童患者，', '']) {
     const data = surgery()
-    restoreEmptyEstimate(data,'zh',text+enquiry,text ? null : new Date().toISOString().slice(0,10))
+    restoreEpisode(data,'zh',text+enquiry,text ? null : new Date().toISOString().slice(0,10))
     assert.equal(total(data.budget.medical), null, text)
   }
   for (const [lang, label, items, request] of [
@@ -291,12 +302,12 @@ test('an adult budget example cannot overwrite a child’s request, a specified 
       if(conflict==='site')a.budget.medical[3].note=lang==='zh'?'仅国际病房':'For the international ward'
       if(conflict==='paid')a.budget.medical[0].cny=[410,430]
       const original=structuredClone(a)
-      restoreEmptyEstimate(a,lang,request)
+      restoreEpisode(a,lang,request)
       assert.deepEqual(a,original,lang+' '+conflict)
     }
     const candidate=make()
-    restoreEmptyEstimate(candidate,lang,request)
-    assert.deepEqual(total(candidate.budget.medical),[55600,117400])
+    restoreEpisode(candidate,lang,request)
+    assert.deepEqual(total(candidate.budget.medical),[56944,60304])
   }
 })
 
@@ -313,9 +324,9 @@ test('a historic illustration is not an actual charge and cannot erase another a
   }
   const q='确诊鼻咽癌，未治疗，想了解来华治疗选择。'
   const a=create(), original=a.budget
-  restoreEmptyEstimate(a,'zh',q)
+  restoreEpisode(a,'zh',q)
   assert.equal(a.budget,original)
-  assert.deepEqual(total(a.budget.medical),[55600,117400])
+  assert.deepEqual(total(a.budget.medical),[56944,60304])
   for(const change of ['真实收费','一项已确认','剂量冲突','排除检查','个体渠道']){
     const x=create()
     if(change==='真实收费')x.budget.medical[4].note='实际收费，现有发票。'
@@ -323,7 +334,7 @@ test('a historic illustration is not an actual charge and cannot erase another a
     if(change==='剂量冲突')x.budget.imrtSessions=15
     if(change==='排除检查')x.budget.medical[1].note='不含头颈MRI'
     const before=structuredClone(x)
-    restoreEmptyEstimate(x,'zh',q+(change==='个体渠道'?'希望走国际部门诊。':''))
+    restoreEpisode(x,'zh',q+(change==='个体渠道'?'希望走国际部门诊。':''))
     assert.deepEqual(x,before,change)
   }
 })

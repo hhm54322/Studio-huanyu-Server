@@ -5,6 +5,7 @@ import { recoverPurpose } from './clinicalPurpose.js'
 import { clearUnsupportedOffer, outsideService } from './patientComparison.js'
 import type { GeneratedReport } from './types.js'
 import type { ArchiveIntake } from './archiveReadiness.js'
+import { restoreTests } from './pricing/examScope.js'
 
 // If both services were estimated independently but the writer picked the
 // wrong visit, keep the complete quote for the requested visit. Never infer
@@ -54,7 +55,6 @@ export function selectRequestedVisit(b:Budget,lang:'zh'|'en',request:string,care
     b.schedule.treatmentDays=null
     b.schedule.trips=[]
     b.schedule.continuous=false
-    b.schedule.dailyLiving=true
   }
   return true
 }
@@ -62,16 +62,18 @@ export function selectRequestedVisit(b:Budget,lang:'zh'|'en',request:string,care
 export function restoreRequestedVisit(report:GeneratedReport,lang:string,request:string,input?:ArchiveIntake){
   const {budget:b,world,team,alert,pricing}=report.aning
   if((lang!=='en'&&lang!=='zh')||alert||triageOnly(b)||input?.visitPurpose==='premium_checkup'||
-    pricing?.budgetBasis?.source||pricing?.screeningExample||pricing?.consultationPair||
-    !selectRequestedVisit(b,lang,request,input?.careNeed))return false
+    pricing?.budgetBasis?.source||pricing?.screeningExample||pricing?.consultationPair)return false
+  const exams=!input?.hasRecords&&restoreTests(report.aning,lang,request)
+  if(!exams&&!selectRequestedVisit(b,lang,request,input?.careNeed))return false
   const zh=lang==='zh'
-  b.message=recoverPurpose(b,lang,line=>later.test(line)||/费用|报价|手术费|cost|price|fees?/i.test(line))||b.planComparison!
-  b.next=zh?'可以把已有资料和最想解决的问题发给我们，我们会帮你核对接诊科室、门诊费用和检查安排。'
+  b.message=exams?b.standardDescription!:recoverPurpose(b,lang,line=>later.test(line)||/费用|报价|手术费|cost|price|fees?/i.test(line))||b.planComparison!
+  if(!exams)b.next=zh?'可以把已有资料和最想解决的问题发给我们，我们会帮你核对接诊科室、门诊费用和检查安排。'
     :'Send us the records you have and what you want to clarify. We can check the department, visit fee and possible tests.'
-  b.course=zh?'专科初诊与意见复核':'Consultation and review'
-  if(!b.uncertainty||later.test(b.uncertainty))b.uncertainty=b.costAdvice
+  b.course=exams?b.standard:zh?'专科初诊与意见复核':'Consultation and review'
+  if(exams||!b.uncertainty||later.test(b.uncertainty))b.uncertainty=b.costAdvice
   if(b.guide){
     b.guide.courseTitle=b.course
+    if(exams)b.guide.captions[0]=b.standard
     for(const i of [1,2,4,6])b.guide.faq[i]=['','']
   }
   const focus=zh?'请医生比较不同建议的依据，说明哪些检查结果会改变下一步选择。'
@@ -94,7 +96,7 @@ export function restoreRequestedVisit(report:GeneratedReport,lang:string,request
     delete row.visitQuote
     const service=i%2?b.alternative:b.standard
     row.method=i<2?service:outsideService(service,true,i%2===1,lang)
-    if(i===0){row.local=b.medical[0].cny;row.currency='CNY'}
+    if(i===0){row.local=exams?null:b.medical[0].cny;row.currency='CNY'}
   }
   report.advantages=[{label:b.standard,value:b.standardNote}]
   report.concerns=[{concern:team.advancedQuestion,solution:team.advancedAnswer}]

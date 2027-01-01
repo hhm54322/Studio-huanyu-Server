@@ -17,7 +17,7 @@ import {restoreDailyLiving, tripAllowance} from './pricing/living.js'
 import { alignVisitDescription } from './pricing/visitItems.js'
 import { alignConsultation } from './pricing/initialConsultation.js'
 import { restoreReadiness, type ArchiveIntake } from './archiveReadiness.js'
-import { restoreEmptyEstimate, isolateMixedCharges } from './archiveEstimates.js'
+import { restoreEpisode, isolateMixedCharges } from './archiveEstimates.js'
 import { archiveVisit, withoutGenericRequest } from './archiveStage.js'
 import { importArchiveItems, restoreReferral } from './archiveInput.js'
 import { finishComparison } from './marketDecision.js'
@@ -285,7 +285,8 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
       for(const [i,row] of a.world.routes.entries())row.method=i%2?b.alternative:b.standard
     }
   }
-  restoreEmptyEstimate(a,locale,request,input?.dateOfBirth)
+  if(!input?.hasRecords && input?.visitPurpose!=='premium_checkup')
+    restoreEpisode(a,locale,request,input?.dateOfBirth)
   isolateMixedCharges(a,locale,request,input?.dateOfBirth)
   const recordedService=b.standard
   const restoredVisit=restoreAssessment(report,locale,extra,input)

@@ -110,7 +110,15 @@ export function finishComparison(a:ReportContent,lang:PatientLanguage) {
   if(!example && (!available || !fee || !b.standard || !home.local || b.screeningOffers || a.pricing?.consultationPair))return
   const amount=money(fee!,'CNY')
   const primary=example ? home.visitQuote!.facility : b.standard.replace(/(?<=\p{Script=Han})估算$/u,'')
-  const summary=tx('在中国，按“'+primary+'”估算，本次医疗费约 '+amount+'，另留出食宿和交通费。',
+  const history=a.pricing?.budgetBasis
+  const observed=history?.basis==='inpatient-mean'||history?.basis==='inpatient-iqr'
+  const summary=observed && history.period && history.sample && (lang==='zh'||lang==='en')
+    ? lang==='zh'
+      ? '中国一家医院 '+history.period+' 年的 '+history.sample+' 例同类手术中，'+
+        (history.basis==='inpatient-mean'?'平均每次住院费用为 ':'中间一半患者的住院费用为 ')+amount+'。可先向接诊医院核对目前的自费预算。'
+      : 'At one hospital in China, '+history.sample+' patients underwent similar surgery in '+history.period+'. '+
+        (history.basis==='inpatient-mean'?'The mean bill per admission was ':'The middle half of hospital bills fell within ')+amount+'. Ask the treating hospital for its current self-pay estimate.'
+    : tx('在中国，按“'+primary+'”估算，本次医疗费约 '+amount+'，另留出食宿和交通费。',
     'In China, the estimated medical cost for “'+primary+'” is '+amount+'. Allow separately for travel, meals and accommodation.',
     'Na China, “'+primary+'” tem custo médico estimado de '+amount+'. Reserve também para transporte, alimentação e hospedagem.',
     'Di Tiongkok, perkiraan biaya medis untuk “'+primary+'” adalah '+amount+'. Sisihkan biaya perjalanan, makan, dan penginapan.',

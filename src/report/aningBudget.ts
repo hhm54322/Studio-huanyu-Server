@@ -6,6 +6,8 @@ import { orderLiving, relevantLiving } from './pricing/living.js'
 import { meaningfulBudgetText } from './feeLabels.js'
 import { alignIncludedCharges } from './patientCostText.js'
 import { reconcileScenarios } from './priceScenarios.js'
+import { extendDraft } from './pricing/quantity.js'
+import { incompatibleSites } from './pricing/rangeBasis.js'
 import { isAlternative, overlapsBase } from './chargeScope.js'
 import type { Evidence } from './pricing/catalog.js'
 export { isOptionalReserve } from './chargeScope.js'
@@ -63,7 +65,7 @@ function structuredReminders(value: unknown) {
 // A focused rewrite cannot add to a different field. Some replies echo
 // explicitly unpriced conditions inside medical. Keep each condition once
 // in extras, preserving the original wording and both independent row caps.
-export function normalizeBudgetDraft(draft:DraftRow, fields?:string[]) {
+export function normalizeBudgetDraft(draft:DraftRow, fields?:string[], locale='zh', allowIncomplete=false) {
   const mayEdit = (key:string) => !fields || fields.includes(key)
   if (mayEdit('reminders') && !Array.isArray(draft.reminders)) {
     const combined = Object.hasOwn(draft, 'reminders') ? draft.reminders : draft.remarks
@@ -75,10 +77,20 @@ export function normalizeBudgetDraft(draft:DraftRow, fields?:string[]) {
   for (const key of ['medical','living','extras']) {
     const rows=draft[key]
     if (!mayEdit(key) || !Array.isArray(rows)) continue
-    draft[key]=rows.map(row => rowObject(row) && Object.hasOwn(row,'cny')
-      ? {...row,cny:draftAmount(row.cny)} : row)
+    draft[key]=rows.map(row => {
+      if(!rowObject(row))return row
+      const normalized:DraftRow=Object.hasOwn(row,'cny')?{...row,cny:draftAmount(row.cny)}:row
+      return key==='medical'&&normalized.unitCny!=null
+        ?extendDraft({...normalized,unitCny:draftAmount(normalized.unitCny)},locale,allowIncomplete):normalized
+    })
   }
   const {medical,extras}=draft
+  // Optional metadata does not survive the public row schema. Check it
+  // before projection. Only the incompatible rows need a new estimate.
+  if(mayEdit('medical')&&Array.isArray(medical)){
+    const supplied=medical.filter(rowObject).filter(r=>r.cny!=null&&r.billing!=='conditional'&&r.billing!=='included')
+    for(const row of incompatibleSites(supplied))row.cny=allowIncomplete?null:undefined
+  }
   if (!mayEdit('medical') || !Array.isArray(medical) || medical.length>25 ||
       !Array.isArray(extras) || extras.length>16) return
   const fixed:unknown[]=[]
@@ -208,11 +220,12 @@ export function budgetTask(fields?: string[], treatment=false, knownLiving=false
     '全份估算只用一个自费渠道。普通、国际、特需只能选一种，不用斜线合写，不把不同渠道作为区间两端。评估能否手术要依据术前信息，术后病理只指导后续治疗。未指定机构的自费估算不能称为院方报价，指定机构必须有同院同渠道同范围依据。只在金额字段写价格，不输出合计、推测的行程或评分。缺少必需项价格时保留该项，不称为全程总价。',
     need('medical','living','alternativeCny') && 'cny和alternativeCny只允许包含两个数字的JSON数组或null。数组依次填人民币元下限和上限，最多两位小数。数组、数字和null都不能加引号。requiredShape里的上下限是类型提示，不能原样输出或写成区间文字。金额相同也写两个数，不能用零代表未知。',
     plan && '术后另定的用药只写在extras和未含项。药费列入medical时，在项目名写出药物或类别及本次实际估算的月数、周期数或给药次数。“起始用药”“按每周期”“医生再定用量”不是数量。只在有明确计价数量时计入总额，不从常见疗程推算。',
-    plan && '已纳入medical的独立收费项目写成已列入本次预算，不能在合计或问答中又说另计。整包已含的服务不得再列。材料、药品、操作只在独立计费时分列，核心药品或制剂须单列或明确已含，不用技术费替代。按次、侧、周期或疗程标明数量和适用前提。',
+    need('medical') && '先固定一种自费就医安排。medical每行cny是该项在本次范围内的全部金额。上下限须对应同一服务、同一计价数量及相容的费用情景，不拼接不同医院、病房、耗材等级、术式、额外治疗或并发症的极值。有依据的宽区间保留原值。说明实际影响因素，不自行压缩或按比例放大。已计入的项目不要再说另计。',
+    need('medical') && '按日、次、侧、颌或周期收费时，写出所计数量。可线性计费且数量明确时，可填unitCny、unit和quantity，cny填null，由系统计算。不得用在华天数当住院天数、用封顶次数当治疗次数。住院合计写明一次住院，天数未定不要编造天数或把日价当总额。医师未确定的加项单列条件。研究观察值只供同阶段参考，不冒充医院报价。药品核对品名、规格、包装及数量，不假设赠药、折扣或商保。',
     treatment && need('medical') && '先列核心治疗或明确含核心治疗的整项，再列单独收费的必要环节。主治疗缺价时仍在medical保留该行并填null，不能移到extras。独立的初诊或会诊若已在alternative单独报价，不能再加入medical。不同阶段药物写清实际用量和时长。',
     need('medical') && 'medical只列standard实际计费的1至9项，整包可单列一行。备选方案只在alternativeCny填一次整项金额，备选的操作、住院、配套项目都不得写进medical。不同术式、技术或路径不能合并计算。联合治疗须明确先后关系及适用前提。不得将extras或标为conditional的行复制到medical。可选项目只在按需项目中说明条件。项目名、图表简称和备注须指向相同的收费服务，不把另收费的项目写进包含项。',
     need('extras') && 'extras最多16项，只写符合原提问的按需服务及何时需要，金额固定null。保留院区、渠道、项目组合、范围、单位和数量，不拆成单项凑价，不假设套餐除外项。',
-    need('medical','extras') && '同一服务只有一种计价方式。已给整程或整包金额时，其含项不可再逐行相加。只在院方拆开收费时才收的项目放extras。按次单价不能当疗程合计，计划验证与治疗时的影像引导要区分。',
+    need('medical','extras') && '同一服务只有一种计价方式。整包已含的项目不得重复计费。只在院方拆开收费时才收的项目放extras。按次单价不能当疗程合计，计划验证与治疗时的影像引导要区分。',
     (need('extras') || alternative) && '升级差价须基于同一方案，只允许一个upgrade。替换项目和独立方案各有范围。',
     !preTravel && need('planComparison','standard','alternative') && 'planComparison只比较上面两项实际服务。备选为初诊就说明面诊解决什么、何时才按治疗费估算，不要改为比较两种术式。两项都是治疗时，只解释影响选择的一个实际区别，如治疗部位、操作方式或后续安排。收费范围只写在各自Note和明细，比较句不承诺包含项目。用通俗的完整名称，术前选择和术后决定分开说。每种治疗的适用条件只写在各自的Description里，不合并成共同前提，不虚构一个仅做评估的方案。只有一种可选服务时写明下一步依据，不把以后再定费用当作第二方案。',
     need('standardNote','reminders','extras') && '区分住院期间与出院后的检查、药费和复查。若只在出院后另计，明细、提醒和问答都写出院后，不能省略时间或改成术后。尚未预约的服务不写成必需开支。',

@@ -5,6 +5,7 @@ import { constants } from 'node:fs'
 import { join } from 'node:path'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 import { dataDir } from './pricing/refresh.js'
+import { incompatibleEstimate } from './pricing/rangeBasis.js'
 import { firstVisitOnly, knowledgeLanguage, learningScope, unsupportedCaseClaim, type KnowledgeLanguage, type KnowledgeScope } from './knowledgeScope.js'
 import { reusableVisitContent } from './visitStageCheck.js'
 
@@ -39,6 +40,12 @@ function reusable(session:Session,body:unknown,kind:KnowledgeKind){
   if(!body || typeof body!=='object')return false
   const text=JSON.stringify(body)
   if(Buffer.byteLength(text)>maxSize-1024 || forbidden.test(text))return false
+  // Apply on reads as well as writes. Context checks have no duration
+  // limit: an old incompatible draft cannot re-seed a corrected section.
+  if(kind==='budget' && 'medical' in body && Array.isArray(body.medical)) {
+    if(body.medical.some(r=>!r || typeof r.item!=='string'||typeof r.note!=='string') ||
+       incompatibleEstimate(body as Parameters<typeof incompatibleEstimate>[0]))return false
+  }
   if(kind!=='interval' && (!session.scope || unsupportedCaseClaim(session.scope,text) ||
      (firstVisitOnly(session.scope) && !reusableVisitContent(body))))return false
   const copy=text.normalize('NFKC').toLowerCase()

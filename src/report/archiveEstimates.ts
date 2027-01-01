@@ -1,311 +1,203 @@
 import type { GeneratedReport } from './types.js'
 import type { Budget, PatientLanguage } from './patientContext.js'
-import { outsideGeneralClinic } from './pricing/selfPay.js'
 import { mixedLine } from './includedServices.js'
-import { paediatricRequest } from './pricing/serviceTopics.js'
-import { caseFacts, partnerInquiry } from './caseFacts.js'
-import { npcLedger, withoutIllustrativeLimit } from './pricing/courseBudget.js'
+import { invalidAlternative } from './clinicalIntent.js'
+import { shortVisitAllowance } from './pricing/living.js'
+import { withoutIllustrativeLimit } from './pricing/courseBudget.js'
 import { clearUnsupportedOffer } from './patientComparison.js'
-import { specifiesSite } from './archiveStage.js'
+import { episodeMatch, investigationMatch, statedFractions, type Match } from './pricing/episodeMatch.js'
+import { applyBill, episodeLedger, postoperativeLimit, type EpisodeBill } from './pricing/episodeLedger.js'
+import type { Evidence } from './pricing/catalog.js'
 
-// A new draft and a re-opened report share a single eligibility check.
-// Each example is a complete de-identified self-pay estimate. No price
-// is transplanted into another list or attributed to a named hospital.
-type Lines=readonly [string,number,number,string][]
-type Example={key:string,service:string,note:string,items:Lines,decision:string,alternative?:[string,string]}
-const pancreatic:Example={
-  key:'ordinary-pancreaticoduodenectomy-v1',
-  service:'胰十二指肠切除术及围手术期照护',
-  note:'按公立三级医院普通部自费估算。包括术前评估、一次手术与住院、术后病理和早期复查。术后辅助治疗、并发症救治和国际部服务另计。',
-  decision:'先让胰腺外科医生结合增强影像和病理判断能否切除。选定术式后，可再核对住院和监护费用。',
-  items:[
-    ['专科门诊与多学科第二意见',3000,12000,'含一次影像、病理复核和多学科讨论。'],
-    ['术前增强影像与肿瘤标志物',3500,9000,'按胰腺增强CT或MRI和肿瘤标志物检查估算，已有结果可先交给医生。'],
-    ['术前心肺、麻醉和输血前评估',2500,6000,'按一次术前评估计算，如需进一步检查，费用另计。'],
-    ['胰十二指肠切除与麻醉',60000,120000,'含常规手术、麻醉、术中耗材及输血。腹腔镜或机器人手术需另行估算。'],
-    ['术后住院与监护',40000,90000,'按普通病房为主、必要时接受重症监护估算。住院时间会影响费用。'],
-    ['术后病理与免疫组化',4000,12000,'常规病理和免疫组化，另做的分子检测单独收费。'],
-    ['术后早期复查',3500,9000,'按出院前后的影像、血检和一至三次门诊复查估算。'],
-  ],
-}
-// One complete, de-identified estimate for a standard initial nasopharyngeal
-// episode. No prices migrate across episodes. This is NOT a hospital tariff.
-const initialNpc:Lines=[
-  ['病理复核',800,2500,'活检切片会诊及免疫组化一次，完整的外院资料可先交接诊医生复核。'],
-  ['头颈部增强MRI',900,2200,'鼻咽和颈部增强扫描一次，已有影像先交医生复核。'],
-  ['血浆EBV DNA及化验',400,1200,'一次基线检查，含血常规、肝肾功能和电解质。'],
-  ['放疗定位与固定',1500,3500,'按一次体位固定、CT模拟定位和热塑膜估算。'],
-  ['放疗计划设计',4000,9000,'一套靶区勾画、剂量设计和计划验证。'],
-  ['调强放疗照射',45000,90000,'按一个完整常规疗程估算，具体分次由医生根据分期和放疗计划确定。'],
-  ['必要支持治疗',3000,9000,'疗程内的口腔护理、营养指导和黏膜反应处理，不含并发症救治。'],
-]
-const radiation:Example={
-  key:npcLedger,service:'鼻咽癌评估与常规调强放疗（IMRT）',
-  note:'按公立医院普通部全额自费估算。含治疗前复核、定位和计划、一个常规照射疗程及必要支持。不含化疗、住院、额外复查和粒子治疗。',
-  items:initialNpc,decision:'可以先请放疗科看病理和近期影像，再确认具体分次、计划设计和治疗期间的复查安排。',
-}
-const investigation:Example={
-  key:'npc-pathology-mri-ebv-v1',service:'鼻咽癌病理复核、头颈部MRI和血浆EBV DNA检查',
-  note:'按公立三级医院普通部自费估算，仅含列出的三项。其他分期检查、给药前评估和后续治疗另计。',
-  items:[
-    ['病理会诊与切片复核',1500,4000,'按现有切片复核估算，不含重新取样。'],
-    ['鼻咽及头颈部MRI',1200,3000,'取决于检查部位和扫描序列。可先请医生判断原片能否沿用。'],
-    ['血浆EBV DNA定量',500,1500,'按一次检查估算，后续复查另计。'],
-  ],
-  decision:'先请肿瘤科结合病理、分期影像和既往用药判断是否适合化疗联合免疫治疗。确定药名、用量和周期后，我们可以帮你向接诊医院了解每周期的药费和给药费。',
-  alternative:['化疗联合免疫治疗评估','带上既往用药、疗效和不良反应记录。药物选择、治疗周期和是否需要住院都会影响费用。'],
-}
-const special=/特需|国际部|国际门诊|私立|报销|保险直付|指定|儿童|小儿|仅(?:想|咨询|考虑|需|问|要)|只(?:想|考虑|问|需|要)|\b(?:vip|insured|private|only)\b/i
-const past=/复发|姑息|再照射|二次放疗|再次手术|二次手术|追加照射|放疗后|已(?:做过?|接受过?|完成|经)(?:放疗|手术)|术后|无法切除|不能切除|不可切除|机器人|腹腔镜|微创|复治|大分割|短程|立体定向|既往放疗|(?:\d+|[一二三四五六七八九十]+)\s*(?:次照射|次放疗|次分割)|SBRT|VMAT|TOMO/i
-const provider=/医院|诊所|医学中心|分院|院区|协和|复旦|北大|华西|瑞金|和睦家|嘉会|私立|国际门诊|国际部|特需|出具的报价|hospital|clinic|medical cent(?:er|re)/i
-const declinedProcedure=/(?:不想|不接受|不愿|不考虑|拒绝|不适合|不能|暂不|不要|不做|不希望)[^，。,；;!?！？]{0,12}(?:手术|切除|Whipple|放疗|照射)|(?:手术|切除|放疗)(?:禁忌|不可行)/i
-// Only the full unpriced draft can be replaced. A line that might be
-// bundled is never added to the replacement. A confirmed inclusion, an
-// optional service or any existing price keeps the original episode intact.
-function conflictsWithPrimary(text:string) {
-  // Remove only a complete negative finding. "Cannot rule out", a second
-  // positive finding or a later change of stage must still stop the match.
-  const findings=text.normalize('NFKC').replace(
-    /(?:未见|未发现|没有|无)(?:明显|明确)?(?:[局部区域邻近]*淋巴结(?:转移)?(?:、|和|及|或|与))?(?:远处|肺|肝|脑|骨)转移(?:灶|征象|证据)?(?=[\s，,。；;、或和及与]|$)/g,' ')
-  return /(?:转移性|(?:远处|肺|肝|脑|骨)转移|局部晚期|IV[AB]?期|四期|M1(?:[abc])?(?=\W|$)|stage\s*IV\b|distant metastas)/i.test(findings)
-}
+type Data=GeneratedReport['aning']
 type Draft=Omit<Budget,'score'>
-function eligibleLedger(b:Draft,request:string,birth?:string|null) {
-  if(!request || paediatricRequest(birth,request) || !b.medical?.length || b.medical.some(x=>x.cny || x.billing==='included' || x.billing==='conditional') ||
-    b.alternativeCny || b.extras?.some(r=>r.cny) || b.screeningOffers ||
-    specifiesSite(request) || special.test(request) || past.test(request) || declinedProcedure.test(request) ||
-    provider.test([b.standard,b.standardNote,...b.medical.map(x=>x.item+x.note)].join(' ').replace(/公立(?:三甲|三级)?医院普通部/g,'')))return
-  if(outsideGeneralClinic(request,b.standard,b.standardNote,...b.medical.flatMap(m=>[m.item,m.note])) || /(?:指定|特需|国际部|国际门诊|私立)/u.test(b.standard)) return
-  return true
+const repriceable=(id?:string):id is Match['source']=>!!id && ['xhImrt','pdAdmission','vatsAdmission','conservingAdmission','bjWorkup'].includes(id)
+const isPaid=(rows:Draft['medical'])=>rows.some(x=>x.cny!=null)
+const treatmentEstimate=(b:Draft)=>b.medical.length>1 && b.medical.every(r=>!!r.cny || r.billing!=='included'&&r.billing!=='conditional')
+const quoteNumber=/(?:已确认|实际支付|已支付|已缴费|首付款|发票|报价单|患者提供|原始收据|[Ii]nvoice|amount paid|quoted by|paid deposit)/i
+
+// Keep the clinical reasoning, including questions about subsequent
+// treatment. Remove sentences about the superseded price and inclusions.
+function clinicalLead(text:string|undefined, fallback:string, zh:boolean){
+  const fragments=(text||'').split(/\n+/).map(p=>p.split(zh?/(?<=[。！？])/:/(?<=[.!?])\s+/)
+    .filter(s=>!/(?:费用|付费|自费|预算|开支|额外收费|花费|报价|价目|单价|价格|计入|包含|另计|首月|本次只|方案[一二]|两种方案|备选|国际部|普通部|特需|[¥￥$€£]|\d\s*(?:万?元|美元)|\b(?:charges?|costs?|fees?|covers?|included?|includes|prices?|estimates?|budget|quoted?|first month|CNY|RMB|USD|alternative|both options|VIP)\b)/iu.test(s))
+    .join(zh?'':' ').trim()).filter(Boolean)
+  return fragments[0]&&fragments[0].length>=(zh?15:45)?fragments.join('\n'):fallback
 }
 
-function match(b:Draft,request:string) {
-  const services=b.medical.map(x=>x.item)
-  const has=(...patterns:RegExp[])=>patterns.every(pattern=>services.some(s=>pattern.test(s)))
-  if(/胰[腺头]/.test(request) && /胰[腺头]/.test(b.disease) && /胰十二指肠切除|Whipple/i.test(b.standard) &&
-      /手术|切除|Whipple/i.test(request) && !/全胰|胰体尾/.test(b.disease+request) && !conflictsWithPrimary(b.disease+' '+request) &&
-      !/机器人|腹腔镜|微创|胰体尾|全胰|化疗|辅助放疗|靶向治疗|联合切除/.test([b.standard,...services].join(' ')) &&
-      has(/胰十二指肠切除|Whipple/i,/麻醉/,/住院/,/复查/,/病理/,/CT|MRI/))return pancreatic
-  if(!/鼻咽癌/.test(request) || !/鼻咽癌/.test(b.disease))return
-  // A row title may identify the exam group, with the precise test in
-  // an inclusion clause. A test listed as an exclusion cannot qualify.
-  const tests=b.medical.map(r=>r.item+' '+(/^(?:含|包括|包含)/.test(r.note)
-    ? r.note.split(/另计|除外|不含|未含|不包括|另付|[；;。]/)[0] : ''))
-  if(![/病理/,/头颈.*MRI|MRI.*头颈/i,/EBV[ -]?DNA/i].every(test=>tests.some(s=>test.test(s))))return
-  const history=caseFacts(request)
-  const radiationQuestion=history.requested.includes('radiation') || /放疗|调强|IMRT/i.test(partnerInquiry(request)) ||
-    (history.reported.includes('nasopharyngeal_cancer') && /想了解|希望|咨询/.test(request) && /来华治疗/.test(request))
-  if(/调强放疗|IMRT/i.test(b.standard) && radiationQuestion &&
-    !history.requested.some(t=>t!=='radiation') &&
-    !/转移|复发|化疗|联合|免疫|粒子|辅助|姑息/.test(b.standard+b.disease) &&
-    !/同步放化疗|联合化疗|姑息/.test(request) && !conflictsWithPrimary(request) &&
-    has(/定位/,/计划/,/照射/,/支持/) && !services.some(s=>/化疗|手术|粒子|靶向/.test(s)))return radiation
-  if(/化疗联合免疫/.test(b.standard) && /化疗/.test(request) && /免疫/.test(request) &&
-    has(/化疗.*免疫.*药物/) && !/不(?:愿|要|考虑|想|接受).{0,10}(?:化疗|免疫)/.test(request))return investigation
-}
-
-// One self-pay scenario, in one language, with no prices from the draft.
-// Where a treatment is still undecided, show only the expressly named
-// initial work-up. The later therapy has its own scope and no inherited fee.
-export function useSelfPayEpisode(b:Draft,lang:PatientLanguage,request:string,birth?:string|null) {
-  return applySelfPayEpisode(b,b,lang,request,birth)
-}
-
-function applySelfPayEpisode(b:Draft,original:Draft,lang:PatientLanguage,request:string,birth?:string|null) {
-  if(lang!=='zh' && lang!=='en')return
-  if(!eligibleLedger(original,request,birth))return
-  const source=lang==='zh'?match(original,request):englishEpisode(original,request)
-  if(!source)return
-  // This estimate is for a conventional initial course, never a reader's
-  // prescribed dose or a specified fraction count. A structured guess
-  // outside the conventional example cannot select this estimate either.
-  if(source===radiation) {
-    const sessions=b.imrtSessions
-    const text=[request,original.standard,original.standardNote,...original.medical.map(r=>r.item+' '+r.note)].join(' ').normalize('NFKC')
-    if((sessions!=null && (!Number.isInteger(sessions) || sessions<33 || sessions>35)) ||
-      /\d+(?:\.\d+)?\s*(?:c?Gy\b|次\s*(?:IMRT|照射|放疗|分割)|(?:fractions?|sessions?)\b)|(?:分割|照射|放疗|IMRT)\s*(?:约|共)?\s*\d+\s*次|短程|低分割|大分割|再照射|追加剂量|hypofraction|re[- ]irradiation|boost only/i.test(text))return
+// A line classified as paid, invoiced, provider-specific or packaged is
+// never transplanted. Only replace a self-pay illustration as an entire
+// episode. This runs before downstream writing, and on the detached copy
+// when opening older reports.
+export function useSelfPayEpisode(b:Draft,lang:PatientLanguage,request:string,birth?:string|null,
+  prior?:Evidence['budgetBasis']) {
+  if(lang!=='zh'&&lang!=='en'||!b.medical?.length || b.screeningOffers || b.schedule?.reviewOnly&&prior?.source!=='bjWorkup' ||
+      b.schedule?.planningOnly || b.extras?.some(x=>x.cny&&(x.billing==='upgrade'||x.billing==='replacement'||quoteNumber.test(x.note))) || quoteNumber.test(request) ||
+      b.medical.some(x=>quoteNumber.test(x.item+' '+x.note))||
+      /两种方案|比较两|两套费用|分别报价|两种术|compare (?:the |both )?(?:two |treatment )?(?:approaches|options|costs)|\bversus\b|\bvs\.?\s/i.test(request))return
+  if(lang==='en'&&/\p{Script=Han}/u.test(b.standard))return
+  if(prior?.source && !repriceable(prior.source) && prior.source!=='bj' &&
+      !/^(?:ordinary-pancreaticoduodenectomy|initial-npc-workup-imrt|npc-pathology-mri-ebv)-v1$/.test(prior.source))return
+  const raw=withoutIllustrativeLimit(b) as Draft, mixed=raw.medical.some(mixedLine)
+  if(!mixed && !repriceable(prior?.source)){
+    if(!treatmentEstimate(raw))return
+    const priced=raw.medical.filter(x=>x.cny)
+    // A missing delivery line can be repriced together with its old
+    // simulation/plan as a coherent service. A lone paid test cannot.
+    if(priced.length>0 && priced.length!==raw.medical.length && prior?.source!=='bj' &&
+       !priced.some(x=>/放疗定位|放疗计划|IMRT plan|simulation/i.test(x.item)))return
+    if(!priced.length && (b.alternativeCny || /(?:单独报价|另有报价|医院收费|院方收费)/.test(b.standardNote||'')))return
+    if(raw.medical.some(r=>r.billing==='included'||r.billing==='conditional'||r.billing==='replacement'||
+       r.billing==='upgrade'||/医院套餐|套餐总价|合同价|quoted package|fixed package price/i.test(r.item+' '+r.note)))return
   }
-  const plan=lang==='zh'?source:englishCopy(source)
-  b.standard=plan.service
-  b.medical=plan.items.map(([item,lo,hi,note])=>({item,cny:[lo,hi],note,billing:'separate'}))
-  b.standardNote=plan.note
-  b.extras=[]
-  if(plan.alternative) {
-    b.alternative=plan.alternative[0]
-    b.alternativeNote=plan.alternative[1]
-    b.schedule={trips:[],arrival:null,treatmentDays:null,continuous:false,dailyLiving:true}
-    delete b.alternativeDescription
+  // The provider printed in a verified historical reference does not make
+  // it the requested site. Recheck the receipt, service and current source
+  // without using that display text as intake or as price evidence.
+  const key=prior?.source
+  const previous=repriceable(key)?episodeLedger({source:key,fractions:b.imrtSessions??undefined},lang==='zh'):undefined
+  const same=previous&&b.standard===previous.standard&&b.medical.length===previous.medical.length&&
+    b.medical.every((r,i)=>r.item===previous.medical[i].item)
+  const matched=!!same&&key!=='bjWorkup'?{...raw,standardNote:'',medical:raw.medical.map(r=>({...r,note:''}))}:raw
+  const match:Match|undefined=same&&key==='bjWorkup'&&!/医院报价|院区|invoice|quoted by/i.test(request)
+    ?{source:key}:episodeMatch(matched,request,birth) ?? investigationMatch(matched,request,birth)
+  if(!match)return
+  if(repriceable(key)&&match.source!==key)return
+  const zh=lang==='zh', bill=episodeLedger(match,zh)
+  if(!bill)return
+  // A new total only replaces the primary episode. A separate particle
+  // option still goes through its own tariff and assessment checks. A
+  // later drug course, in contrast, is not a competing surgical option.
+  const beamChoice=match.source==='xhImrt' && !b.singlePlan &&
+    /质子|重离子|粒子放疗|proton|heavy[ -]ion|carbon[ -]ion|particle (?:therapy|radiation)/i.test(b.alternative)
+  const separateChoice=beamChoice || !b.singlePlan && !!b.alternativeCny && !invalidAlternative(b.alternative,request) &&
+    (!bill.basis.basis?.startsWith('inpatient-') || /初诊|咨询|会诊|outpatient|consultation/i.test(b.alternative) ||
+      !!b.alternative&&request.includes(b.alternative)) &&
+    b.alternativeBasis==='independent' && !/术后|巩固|辅助化疗|后续治疗|先手术|系统治疗|after (?:discharge|surgery)|post[- ]?operative|adjuvant|added to|plus the base|额外加收/i.test(b.alternative)&&
+    !/差额|差价|增量|另加|on top|difference|supplement/i.test(b.alternativeNote)
+  const other=b.alternativeNote
+  applyBill(b,bill,zh)
+  // Keep genuine contingencies for the care team. A former paid line can
+  // never become an extra on top of the new complete admission.
+  b.extras=(b.extras||[]).filter(row=>!row.cny&&row.billing==='conditional'&&
+    /^(?:如需|若需|若医生|如果|若发生|如出现|仅在|if |when |only if )/i.test(row.note))
+  if(!separateChoice){
+    b.singlePlan=true
+    b.alternativeCny=null
     b.alternativeBasis='variable'
+    b.alternative=zh?'评估后再决定治疗方案':'Decide on treatment after assessment'
+    b.alternativeNote=bill.advice
+    delete b.alternativeDescription
+  }else{
+    b.alternativeNote=other.replace(/(?:上面|上述|本次|前面)?的?(?:手术|住院|治疗)预算已包含[^。]*。?|(?:the )?(?:surgery|admission) (?:budget|estimate) already includes [^.]*\./gi,'').trim()
   }
-  b.message=b.costAdvice=plan.decision
-  b.next=lang==='zh'
-    ? source===pancreatic?'付费专业评估可请肝胆胰外科医生复核手术条件，并帮你核对住院与监护费用。':
-      source===radiation?'付费专业评估可匹配放疗科医生，帮你核对定位、计划和全程照射的费用。':
-      '付费专业评估可匹配肿瘤内科医生，结合具体用药方案核对每周期费用。'
-    : source===pancreatic?'An optional paid review can help match a pancreatic surgeon and check admission and monitoring costs.':
-      source===radiation?'An optional paid review can help find a radiation oncologist and check the cost of simulation, planning and treatment.':
-      'An optional paid review can help find a medical oncologist and check the cost per cycle of the proposed drug regimen.'
-  b.uncertainty=plan.note
-  const extra=lang==='en' ? (source===radiation ? 'The number of treatment sessions depends on review of the scans and stage.'
-      :source===pancreatic?'The approach, length of stay and monitoring needs can change this amount.'
-      :'Drug treatment is a separate stage. Ask about drug, administration and follow-up costs per cycle once a regimen is proposed.')
-    :plan===radiation ? '定位和照射按本次常规疗程估算，具体次数由放疗科根据影像和分期决定。'
-    :plan===pancreatic ? '手术方式、住院天数和监护安排会影响费用。'
-    :'检查后再根据病理和分期讨论用药，按每周期的药物、给药和复查费用另行估算。'
-  b.reminders=[plan.note,extra,plan.decision]
-  b.patientReminders=[...b.reminders]
-  b.planComparison=plan.alternative?.[1]||plan.note
-  delete b.imrtSessions
-  delete b.standardDescription
-  delete b.guide
-  return plan
+  if(match.source==='bjWorkup'){
+    const missingLiving=!b.living?.length
+    if(missingLiving)b.living=shortVisitAllowance(lang)
+    b.schedule={trips:[],arrival:null,treatmentDays:null,continuous:false,dailyLiving:missingLiving||b.schedule?.dailyLiving}
+    b.course=zh?'治疗前资料复核与检查':'Record review and testing before treatment'
+    b.alternativeNote=bill.decision
+  }
+  delete b.firstMonthIncluded
+  delete b.followingStage
+  b.planComparison=beamChoice ? zh?'放疗科可以根据靶区位置和周围器官的受照剂量，比较不同照射方式的利弊。':
+    'The radiation team can compare the plans by checking coverage of the target and the dose to nearby organs.' :bill.decision
+  b.message=clinicalLead(b.message,bill.decision,zh)
+  b.uncertainty=bill.advice
+  return bill
 }
 
-export function restoreEmptyEstimate(a:GeneratedReport['aning'],locale:PatientLanguage,request:string,birth?:string|null) {
-  const {budget:b,pricing:p,world:w}=a
-  if(!p?.flags?.includes('no_matched_episode_quotes') || p.budgetBasis?.source ||
-     p.consultationPair || p.screeningExample || p.visitExample || a.alert ||
-     (b.scoreBasis && 'status' in b.scoreBasis && b.scoreBasis.status==='urgent'))return
-  const old=b.standard
-  const plan=applySelfPayEpisode(b,withoutIllustrativeLimit(b),locale,request,birth)
-  if(!plan)return
-  delete p.optionalPrices
-  delete p.scenarios
-  p.budgetBasis={kind:'self-pay',source:plan.key}
+function clearPrevious(a:Data) {
+  const {budget:b,world:w}=a
   for(const [index,r] of w.routes.entries()){
     clearUnsupportedOffer(r)
+    delete r.visitQuote
     if(index<2 && /^(?:中国|China|🇨🇳)/i.test(r.country)){
-      r.method=index?b.alternative:plan.service
-      r.tech=index?b.alternativeNote:plan.note
-    }else if(r.method===old || plan.alternative)r.method=''
+      r.method=index?b.alternative:b.standard
+      r.tech=index?b.alternativeNote:b.standardDescription||b.standardNote
+      r.currency='CNY'
+    }
+    r.local=r.usd=null
+    r.scores=[null,null,null,null,null]
   }
   w.interpretation=[]
+  w.warning=b.standardNote
   w.waitSummary=''
 }
 
-// An open operation and a preoperative review are not independent add-ons.
-// This is the same de-identified ordinary self-pay example in both languages.
-// The clinic-specific branch must never receive any number from this example.
-const openEpisodeEnglish=[
-  ['Specialist consultation and multidisciplinary second opinion','One review of imaging and pathology by the team.'],
-  ['Contrast scan and tumour markers','One pancreatic CT or MRI with tumour markers. Bring prior results for review.'],
-  ['Preoperative checks','One heart, lung, anaesthesia and transfusion assessment.'],
-  ['Open Whipple procedure and anaesthesia','Includes routine surgical supplies and transfusion. Minimally invasive and robotic approaches have different costs.'],
-  ['Inpatient care and monitoring','Based on a standard ward with intensive monitoring if needed. The length of stay affects this amount.'],
-  ['Surgical pathology and immunohistochemistry','Routine testing after surgery. Molecular tests are separate.'],
-  ['Early follow-up','Imaging, blood tests and one to three visits around discharge.'],
-] as const
+export function bindEpisode(p:Evidence,bill:EpisodeBill) {
+  delete p.scenarios
+  delete p.optionalPrices
+  p.budgetBasis=bill.basis
+}
 
-export function isolateMixedCharges(a:GeneratedReport['aning'],lang:PatientLanguage,request:string,birth?:string|null) {
+export function restoreEpisode(a:Data,locale:PatientLanguage,request:string,birth?:string|null) {
+  const {budget:b,pricing:p}=a
+  if(!p||p.consultationPair||p.screeningExample||p.visitExample||a.alert||
+      b.scoreBasis&&'status' in b.scoreBasis&&['urgent','mismatch'].includes(b.scoreBasis.status))return
+  const id=p.budgetBasis?.source
+  const bill=useSelfPayEpisode(b,locale,request,birth,p.budgetBasis)
+  if(!bill){
+    if(repriceable(id)){
+      for(const item of b.medical)item.cny=null
+      p.budgetBasis={kind:'partial'}
+      clearPrevious(a)
+    }
+    return
+  }
+  bindEpisode(p,bill)
+  clearPrevious(a)
+}
+
+export function isolateMixedCharges(a:Data,lang:PatientLanguage,request:string,birth?:string|null) {
   if(lang!=='en'&&lang!=='zh')return
-  const b=a.budget,p=a.pricing
+  const b=a.budget
+  if(!b.medical.some(mixedLine))return
+  restoreEpisode(a,lang,request,birth)
   const mixed=b.medical.filter(mixedLine)
   if(!mixed.length)return
-  const zh=lang==='zh'
-  const named=specifiesSite(request)||special.test(request)||
-    /(?:international|private) (?:clinic|service|department)|[a-z]+ (?:cancer cent(?:re|er)|hospital)|指定医院/i.test(request)
-  const target=[b.standard,request].join(' ')
-  const eligible=!!p && !p.budgetBasis?.source && !a.alert && !named && !paediatricRequest(birth,request) &&
-    /whipple|胰十二指肠切除|pancreaticoduodenectomy/i.test(request) &&
-    /whipple|胰十二指肠切除|pancreaticoduodenectomy/i.test(b.standard) &&
-    /open (?:approach|surgery|whipple|pancreaticoduodenectomy)|开腹/i.test(b.standard) &&
-    /surgery|住院|入院|admission|inpatient/i.test(request) &&
-    /pancrea|胰头|胰腺/i.test(target) && !/机器人|腹腔镜|复发|再手术|拒绝手术|既往切除|姑息|robotic|laparoscop|palliative|recurrent|reoperation|vascular resection|no surgery|declined surgery|prior whipple/i.test(target) &&
-    !conflictsWithPrimary(target.replace(/\bno (?:evidence of )?distant metastas(?:is|es)\b/gi,'')) &&
-    b.medical.every(r=>mixed.includes(r)||/multidisciplinary|\bMDT\b|多学科/i.test(r.item)) &&
-    /multidisciplinary|\bMDT\b|多学科/i.test(b.alternative) && !b.extras?.some(r=>r.cny)
-  if(!eligible){
-    for(const r of mixed){
-      r.cny=null
-      r.note=zh?'普通部和国际部收费不同，需要按实际接诊渠道单独询价。':
-        'The general and international services have different fees. Ask for the price for the clinic you plan to attend.'
-    }
-    if(p)delete p.budgetBasis
-  }else{
-    const items=pancreatic.items.map(([item,lo,hi,note],i)=>({
-      item:zh?item:openEpisodeEnglish[i][0],cny:[lo,hi] as [number,number],
-      note:zh?note:openEpisodeEnglish[i][1],billing:'separate' as const}))
-    // Replace the entire invalid episode, not one line. No numeric field
-    // from the mixed-channel proposal survives in this example.
-    b.medical=items
-    b.extras=[]
-    b.standard=zh?pancreatic.service:'Open Whipple procedure and perioperative care'
-    b.standardNote=zh?pancreatic.note:'Self-pay example for the general service of a public tertiary hospital. Includes preoperative assessment, one operation and admission, pathology and early follow-up. International services, adjuvant treatment and major complications are separate.'
-    b.alternative=items[0].item
-    b.alternativeCny=[...items[0].cny]
-    b.alternativeNote=items[0].note
-    b.alternativeBasis='independent'
-    delete b.alternativeDescription
-    delete b.standardDescription
-    b.planComparison=zh?'只做评估可先看会诊费用。手术预算已经包含这次会诊。':
-      'For a review alone, use the consultation figure. That visit is already included in the surgical budget.'
-    b.costAdvice=zh?pancreatic.decision:'The length of admission and monitoring can change costs. Ask whether your existing scans can be used.'
-    b.patientReminders=b.reminders=[b.standardNote,b.costAdvice,b.planComparison]
-    if(b.guide){
-      b.guide.captions[0]=zh?'含会诊、手术住院及早期复查':'Includes review, surgery, admission and early follow-up'
-      for(const [i,[q]] of b.guide.faq.entries()){
-        if(/cost extra|额外|另收/i.test(q))b.guide.faq[i][1]=zh?'额外分子检测、术后辅助治疗和并发症救治可能增加费用。':'Additional molecular testing, postoperative therapy and treatment of complications may increase costs.'
-        else if(/budget|medical cost|费用/i.test(q))b.guide.faq[i][1]=b.standardNote
-      }
-    }
-    p.budgetBasis={kind:'self-pay',source:pancreatic.key}
+  for(const r of mixed){
+    r.cny=null
+    r.note=lang==='zh'?'按实际选择的普通部或国际部单独核价。':
+      'Ask for the rate at your chosen clinic, general or international.'
   }
-  for(const [i,r] of a.world.routes.entries()){
-    clearUnsupportedOffer(r)
-    if(eligible)r.method=i%2?b.alternative:b.standard
-    if(i<2)r.tech=i?b.alternativeNote:b.standardNote
-  }
-  a.world.interpretation=[]
-  a.world.waitSummary=''
-}
-function englishEpisode(b:Draft,request:string) {
-  const items=b.medical.map(r=>r.item)
-  const has=(...patterns:RegExp[])=>patterns.every(pattern=>items.some(item=>pattern.test(item)))
-  const bill=[b.standard,...items].join(' ')
-  if (/\p{Script=Han}/u.test(bill) ||
-      /\b(?:previously treated|after (?:surgery|radiotherapy)|recurrent|palliative|relapse|re[- ]irradiation|repeat surgery|unresectable|inoperable|previous irradiation|children|child|paediatric|pediatric|hypofractionated|short course|external quote|specific hospital|not interested in|decline|declined|refuse|not a candidate)\b|\d+\s*(?:fractions?|sessions?)\b/i.test(request) ||
-      /\b(?:no|without|avoid|do not want|not planning|do not plan) (?:an? |any )?(?:surgery|radiotherapy|chemotherapy|radiation|treatment)\b/i.test(request) ||
-      /robotic|laparoscop|minimally invasive|combined resection|total pancreatectomy|stereotactic|VMAT|TOMO|SBRT|proton|carbon ion|brachytherapy/i.test(request+' '+bill))return
-  const pancreas=/pancrea(?:s|tic)|\bPDAC\b/i, surgery=/pancrea(?:tic)?oduodenectomy|\bwhipple\b/i
-  if(pancreas.test(request) && pancreas.test(b.disease) && surgery.test(b.standard) &&
-     /surgery|resection|whipple|pancrea(?:tic)?oduodenectomy/i.test(request) &&
-     !/metastas|stage IV|M1\b|body or tail|tail of|multivisceral/i.test(b.disease+' '+request) &&
-     !/chemotherapy|immunotherapy|radiotherapy|targeted therapy/i.test(bill) &&
-     has(surgery,/an[ae]+sthe/i,/inpatient|admission|hospital stay/i,/follow[- ]?up/i,/patholog/i,/\b(?:CT|MRI)\b/i))return pancreatic
-  const npc=/nasopharyn|\bNPC\b/i
-  if(!npc.test(request) || !npc.test(b.disease) || !has(/patholog|slide review/i,/head.*neck.*MRI|MRI.*head.*neck/i,/EBV[ -]?DNA/i))return
-  if(/IMRT|intensity[- ]modulated/i.test(b.standard) && /IMRT|radiotherapy|radiation/i.test(request) &&
-     !/metastas|stage IV|M1\b|chemo|immuno|adjuvant|induction|surgery|targeted therapy/i.test(bill+' '+request+' '+b.disease) &&
-     has(/simulation/i,/planning/i,/delivery|irradiation|radiation sessions/i,/support/i))return radiation
-  if([request,b.standard].every(s=>/chemo/i.test(s)&&/immunotherap/i.test(s)) &&
-     has(/chemo.*immunotherap.*(?:medication|drug)|(?:medication|drug).*chemo.*immunotherap/i))return investigation
+  if(a.pricing)delete a.pricing.budgetBasis
+  clearPrevious(a)
 }
 
-function englishCopy(source:Example):Example {
-  const isSurgery=source===pancreatic, isBeam=source===radiation
-  const labels=isSurgery?openEpisodeEnglish:isBeam?[
-    ['Pathology review','One slide review with immunohistochemistry. Bring any previous reports for review.'],
-    ['Contrast-enhanced head and neck MRI','One scan. Ask if the team can use an existing study.'],
-    ['Plasma EBV DNA and laboratory tests','One baseline assessment, including a blood count and liver and kidney tests.'],
-    ['Simulation and immobilisation','One CT simulation, positioning and a thermoplastic mask.'],
-    ['Radiation treatment planning','One plan, including target delineation, dose planning and verification.'],
-    ['IMRT delivery','One conventional course. The radiation oncologist determines the number of sessions.'],
-    ['Supportive care during treatment','Oral care, nutritional guidance and mucosal care. Complications are separate.']
-  ]:[
-    ['Pathology review','One review of existing biopsy slides and immunohistochemistry.'],
-    ['Contrast-enhanced head and neck MRI','The area and sequences affect the cost. Ask if previous scans can be used.'],
-    ['Plasma EBV DNA test','One test. Follow-up testing is separate.']
-  ]
-  return {
-    key:source.key,
-    service:isSurgery?'Open Whipple procedure and perioperative care':isBeam?'Nasopharyngeal assessment and conventional IMRT':'Pathology review, head and neck MRI and plasma EBV DNA testing',
-    decision:isSurgery?'Ask a pancreatic surgeon to check the scans and pathology for resectability before planning admission and monitoring.':
-      isBeam?'A radiation oncologist can review the pathology and scans before discussing the number of sessions, planning and follow-up.':
-      'Ask the oncologist to review pathology, scans and prior treatment before choosing a drug regimen. We can help check the cost of each cycle.',
-    note:isSurgery?'Self-pay estimate for general care at a public tertiary hospital. Includes assessment, a single surgical admission, pathology and early follow-up. Adjuvant care, complications and international services are separate.':
-      isBeam?'Self-pay estimate for a public general department. Includes assessment, simulation, planning, conventional IMRT and routine support. Excludes chemotherapy, hospital admission, additional follow-up and particle therapy.':
-      'Self-pay estimate for these three initial tests at a public general department. Additional tests, medicines, administration and subsequent treatment are separate.',
-    items:source.items.map(([,low,high],i)=>[labels[i][0],low,high,labels[i][1]]),
-    ...(source.alternative?{alternative:['Assessment for chemotherapy and immunotherapy','The medicines, doses and possible admission determine the cost of each cycle.'] as [string,string]}:{})
+export function explainEpisode(a:Data,locale:'zh'|'en',request:string){
+  const {budget:b,pricing:p,world:w}=a
+  const source=p?.budgetBasis?.source
+  if(!p||!repriceable(source)||!isPaid(b.medical))return
+  const zh=locale==='zh'
+  const bill=episodeLedger({source,
+    fractions:b.imrtSessions??undefined},zh)
+  if(!bill||p.budgetBasis?.digest!==bill.basis.digest)return
+  const after=source==='conservingAdmission'&&/术后放疗|全乳(?:照射|放疗)|radiotherapy|radiation/i.test(request)
+    && !/不(?:需|做|要|想|考虑)(?:术后|全乳)?放疗|partial breast|hypofraction|大分割|短程|不含放疗|no radiotherapy|without radiation/i.test(request)
+  const count=after?statedFractions(request):undefined
+  const cap=after&&(count===undefined||count===25)?postoperativeLimit(zh):undefined
+  const clinical=source==='conservingAdmission'&&/内分泌|激素治疗|hormone|endocrine/i.test(request)
+    ?zh?'内分泌治疗需结合受体结果选药，可再核对每月自费金额。':
+      'The receptor results guide the choice of endocrine therapy. Ask for the monthly cost once the medicine is selected.'
+    :undefined
+  const answer=[cap,clinical].filter(Boolean).join(zh?'':' ')
+  b.standard=bill.standard
+  b.standardNote=bill.standardNote
+  b.medical=bill.medical
+  b.costAdvice=bill.advice
+  b.next=bill.action
+  b.patientReminders=b.reminders=[bill.advice,bill.limits,bill.action]
+  if(b.guide){
+    b.guide.captions[0]=bill.caption
+    b.guide.faq[1]=[zh?'这笔费用包括哪些服务？':'What does this amount cover?',bill.standardNote]
+    // Pricing notes are deliberately currency-free. A regional ceiling can
+    // answer a question about the next phase, never supply an invoice row.
+    const earlier=b.guide.faq[2]
+    if(answer)b.guide.faq[2]=[zh?'术后还要准备哪些费用？':'Which costs come after surgery?',answer]
+    else if(!earlier || !/靶向|术后化疗|内分泌|targeted|endocrine|adjuvant/i.test(earlier[0]) ||
+        !/未计入|不包括|不含|另计|not included|excludes?|separate/i.test(earlier[1]) ||
+        /[¥￥$€£]|\d\s*万?元|\b(?:CNY|USD|RMB)\b/i.test(earlier[1]))
+      b.guide.faq[2]=[zh?'哪些情况会改变费用？':'What can change the cost?',bill.advice+(zh?'':' ')+bill.limits]
   }
+  if(w.routes[0])w.routes[0].method=bill.standard
 }

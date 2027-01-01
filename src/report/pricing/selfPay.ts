@@ -5,7 +5,15 @@ const paidShare = /(?:医疗保险|医保|社保|商保|保险|统筹基金)(?:�
 const noBenefit = /(?:未计入?|不计入?|不含|不涉及|不考虑|不扣除|不适用|无需|没有|非)(?:任何)?(?:医保|保险|社保|商保)(?:报销|赔付|支付|抵扣|结算|补贴)?(?:后|标准|价|金额)?|(?:不按|并非|不是)报销后(?:个人)?自付|(?:excluding|before|without|not based on|does not include|no)\s+(?:an? )?(?:(?:medical|health|private) )?(?:insurance (?:reimbursement|payment|benefits?)|co[- ]?pay(?:ment)?s?|reimbursement)\b/giu
 
 export function insuredAmount(...values: (string | undefined)[]) {
-  return values.some(value => typeof value === 'string' && paidShare.test(value.replace(noBenefit, '')))
+  return values.some(value => typeof value === 'string' &&
+    (paidShare.test(value.replace(noBenefit, '')) || dependentDiscount(value)))
+}
+
+// Free packs, insurer rebates and assistance programmes are conditional.
+// An explicit gross price before assistance remains a self-pay charge.
+export function dependentDiscount(value:string) {
+  const gross=value.replace(/(?:未(?:计入|考虑|含|扣除)|不(?:包含|计入|考虑|含|扣除|涉及|享受|依赖|按)|无|除外)(?:任何|患者)?(?:赠药|慈善援助|药品援助|援助计划|折扣)(?:政策)?|(?:without|before|excluding|not including|no) (?:any )?(?:discounts?|(?:free|donated) (?:packs?|medication|doses?)|(?:patient |drug )?assistance(?: programs?)?)/gi,'')
+  return /赠药(?:后|政策|影响|减免|方案)|援助后|慈善(?:赠药|援助)(?:减免|后|价)|折后价|优惠后|扣除(?:赠药|援助|折扣)|(?:after|net of|with|depends? on|includes?) (?:a |any )?(?:discounts?|(?:free|donated) (?:packs?|medication|doses?)|(?:patient |drug )?assistance(?: programs?)?)/i.test(gross)
 }
 
 const specialClinic = /国际(?:医疗|诊疗|门诊|医院|病房|专科|部|中心)|特需|私立|外宾(?:门诊|病房)|商保直付|医保报销|医保结算|\bVIP\b|\bprivate(?! insurance)\b|\binternational(?:[- ]+(?:medical|patient|healthcare|outpatient|inpatient|care|specialist|health)){0,3}[- ]+(?:clinic|department|service|ward|centre|center|unit|outpatient|inpatient|channel|wing|hospital|rate|fee)s?\b|clínica particular|serviço privado|(?:departamento|serviço|clínica|hospital|consulta) internacional|(?:klinik|saluran|jabatan|wad|hospital) antarabangsa|(?:klinik|jalur|layanan|rumah sakit) internasional/iu

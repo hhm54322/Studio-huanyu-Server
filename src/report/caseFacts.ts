@@ -231,7 +231,7 @@ function clauses(text: string) {
       )
       .replace(/、(?=(?:但|再|仍|还|现)?(?:需要|拟行|建议|计划|准备|考虑|可能需|尚未|未接受))/g, '，')
       .replace(
-        /\s+(?=and\s+(?:now\s+)?(?:needs?|requires?|will need|may need|has been advised to)\b)/gi,
+        /\s+(?=and\s+(?:now\s+)?(?:(?:I|we|he|she)\s+)?(?:needs?|requires?|will need|may need|has been advised to|wants?|wish(?:es)?|hopes? to|plans? to|(?:am |are |is )?considering)\b)/gi,
         '，',
       )
       .replace(/(?<=[\u3400-\u9fff])(?=(?:而我|我本人|但我)(?:确诊|患有|未|已|无|有|是))/g, '，')

@@ -1,5 +1,7 @@
 import { refreshClinicGuides } from './clinicPublication.js'
 import { refreshServiceGuides } from './servicePublication.js'
+import { refreshEpisodeSources } from './episodeSources.js'
+import { refreshPharmacy } from './pharmacy.js'
 import { bAll } from "./benchmarks.js"
 import {refreshDiscovery} from './discovery.js'
 import { eligible, serviceGroups, type Group } from './departmentFees.js'
@@ -257,8 +259,13 @@ export function startPriceRefresh() {
     void refreshClinicGuides().catch(()=>console.warn('Clinic guide refresh unavailable'))
     void refreshServiceGuides().catch(()=>console.warn('Self-pay guide refresh unavailable'))
     void refreshDiscovery().catch(()=>console.warn('Literature discovery unavailable'))
-    const { fees, counts, refs, exchange } = await refreshAll()
+    const [{ fees, counts, refs, exchange }, episodeMissing, pharmacyMissing] = await Promise.all([
+      refreshAll(),refreshEpisodeSources().catch(()=>['episode-sources']),
+      refreshPharmacy().catch(()=>['pharmacy-sources']),
+    ])
     const missing = [
+      ...episodeMissing,
+      ...pharmacyMissing,
       ...(!exchange ? ['ecb-daily'] : []),
       ...fees.missing,
       ...refs.flags,
@@ -295,11 +302,7 @@ export function startPriceRefresh() {
     } catch {
       console.error('Report scheduler audit failed')
     }
-    if (
-      stopped ||
-      (!fees.missing.length && counts.length === centreIds.length && !refs.flags.length && exchange)
-    )
-      return
+    if (stopped || !missing.length) return
     cancelRecovery = scheduleRecovery(
       missing.map(id => id.replace(/^missing_reference:/, '')),
       async ids => {
@@ -307,6 +310,8 @@ export function startPriceRefresh() {
           retrieve(fees.missing.filter(id => ids.includes(id) && canCollect(id)), refreshTariff),
           refreshVolumes(centreIds.filter(id => ids.includes(id))),
           refreshReferences(ids),
+          refreshEpisodeSources(undefined,ids),
+          refreshPharmacy(undefined,ids),
           ids.includes('ecb-daily') ? refreshExchange() : null,
         ])
       },

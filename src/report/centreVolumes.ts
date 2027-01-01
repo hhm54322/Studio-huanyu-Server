@@ -13,7 +13,7 @@ const identities = {
       'Pusat Pencegahan dan Rawatan Kanser Universiti Sun Yat-sen',
       'Centro de Prevenção e Tratamento do Câncer da Universidade Sun Yat-sen',
       'Centro de Prevenção e Tratamento do Cancro da Universidade Sun Yat-sen'],
-    scope: /鼻咽癌|鼻咽恶性|nasopharyn(?:x|geal)|nasofaring|nasofarínge/i,
+    scope: /鼻咽(?:部)?(?:非角化(?:性|型)?|鳞状细胞|低分化)?(?:鳞癌|癌|恶性)|nasopharyn(?:x|geal)|nasofaring|nasofarínge/i,
   },
   cicams: {
     cities: ['北京','北京市','Beijing','Pequim'],

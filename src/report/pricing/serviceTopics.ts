@@ -35,3 +35,13 @@ export function paediatricRequest(birth: string|undefined|null, text:string, now
   return /儿童|小儿|小孩|未成年|青少年|儿科|未满\s*(?:18|十八)|婴幼儿|婴儿|幼儿|p[ae]+di[áa]tric|pediatria|infantil|\b(?:child(?:ren)?|infant|toddler|adolescent)\b|under 18|criança|kanak-kanak|\banak\b/iu.test(text) ||
     statedAges(text).some(age=>age<18)
 }
+
+export function patientAge(intake: string, dob?: string | null) {
+  if (paediatricRequest(dob, intake)) return 0
+  if (dob && Number.isFinite(Date.parse(dob))) {
+    const now = new Date(new Date().getTime() + 8 * 3600000).toISOString().slice(0, 10)
+    return Number(now.slice(0, 4)) - Number(dob.slice(0, 4)) - Number(now.slice(5) < dob.slice(5))
+  }
+  const stated = statedAges(intake)
+  return stated.length === 1 ? stated[0] : Number.NaN
+}

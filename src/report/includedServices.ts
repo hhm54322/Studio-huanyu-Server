@@ -183,7 +183,12 @@ export function mixedLine(line: Line) {
             // A separate upgrade in the same sentence does not change the
             // selected ward or its price. An unrelated exclusion after the
             // mixed-channel title must not authorise it.
-            if (/(?:不含|排除|未含|不适用|exclude[sd]?|not included|does not cover)[^，,]{0,38}$/i.test(before)) return false
+            // An exclusion can introduce a long comma-separated list.
+            // Follow the last inclusion/exclusion in this clause instead
+            // of truncating it at the first comma or a character count.
+            const statement=before.split(/\b(?:but|however|whereas|while)\b|但是|但|另按|而是/iu).at(-1)!
+            const switchWords=statement.match(/不(?:包含|包括|含|适用)|未(?:包含|含|计入)|排除|包含|包括|含有|计入|按(?:照)?(?:上述|所选)?(?:渠道)?收费|\b(?:exclude[sd]?|excluding|not included|does not (?:cover|include)|without|includes?|covers?|billed (?:at|for)|based on|charged at)\b/gi)
+            if (/^(?:不|未|排除|exclud|not included|does not|without)/i.test(switchWords?.at(-1)??''))return false
             if (/(?:若|如果|转入|升级|改住|改为|upgrade|move to|transfer to|\bif\b)/i.test(before) &&
                 /另计|另收|加收|另付|extra|additional|charged separately/i.test(after)) return false
             return true

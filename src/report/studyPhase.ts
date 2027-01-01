@@ -1,4 +1,4 @@
-import { statedAges, paediatricRequest } from './pricing/serviceTopics.js'
+import { patientAge } from './pricing/serviceTopics.js'
 import { caseFacts } from './caseFacts.js'
 import { stageOneNpc, prognosisQuestion } from './clinicalIntent.js'
 import {
@@ -24,16 +24,6 @@ function validStudy(refs: Sources, id: string, source: VerifiedStudy) {
       /^[0-9a-f]{64}$/i.test(x.digest) &&
       now >= Date.parse(x.checkedAt),
   )
-}
-
-function patientAge(intake: string, dob?: string | null) {
-  if (paediatricRequest(dob, intake)) return 0
-  if (dob && Number.isFinite(Date.parse(dob))) {
-    const now = new Date(new Date().getTime() + 8 * 3600000).toISOString().slice(0, 10)
-    return Number(now.slice(0, 4)) - Number(dob.slice(0, 4)) - Number(now.slice(5) < dob.slice(5))
-  }
-  const stated = statedAges(intake)
-  return stated.length === 1 ? stated[0] : Number.NaN
 }
 
 // A course can include simulation and planning as well as irradiation.

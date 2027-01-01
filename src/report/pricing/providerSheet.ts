@@ -41,6 +41,10 @@ export function confirmEyeSheet(doc: string) {
   return verifyTariffRows(doc,Object.values(rates))
 }
 export function verifyTariffRows(doc:string, required:readonly Item[]) {
+  const amounts=readTariffRows(doc,required)
+  return !!amounts&&required.every((row,i)=>row[3]===amounts[i])
+}
+export function readTariffRows(doc:string, required:readonly (readonly [string,string,string,...number[]])[]) {
   if (!required.length || new Set(required.map(([id])=>id)).size!==required.length) return false
   const items = new Map<string, string[][]>()
   const safe = doc.replace(/<(?:script|style)\b[^>]*>[\s\S]*?<\/(?:script|style)>/gi, '')
@@ -51,13 +55,16 @@ export function verifyTariffRows(doc:string, required:readonly Item[]) {
       .map(x => visible(x[1]).normalize('NFKC').replace(/&nbsp;|&#160;|\s/gi,''))
     if (row[0]) items.set(row[0], [...(items.get(row[0]) ?? []), row])
   }
-  return required.every(([id,name,unit,cny]) => {
+  const amounts:number[]=[]
+  for(const [id,name,unit] of required) {
     const rows = items.get(id)
     if (rows?.length !== 1) return false
     const row = rows[0]
-    return row.length === 5 && row[1] === name && row[2] === '' && row[3] === unit &&
-      /^\d+(?:\.\d{1,2})?$/.test(row[4]) && Number(row[4]) === cny
-  })
+    if (row.length !== 5 || row[1] !== name || row[2] !== '' || row[3] !== unit ||
+        !/^\d+(?:\.\d{1,2})?$/.test(row[4]) || !(Number(row[4])>0))return false
+    amounts.push(Number(row[4]))
+  }
+  return amounts
 }
 
 const wording = {

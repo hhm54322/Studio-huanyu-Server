@@ -38,6 +38,9 @@ export class SourceStore<T extends Checked> {
     // Only for issuers with a machine-checked ISO issue date or month.
     private published?: (row: T) => string | undefined,
     private accepts: (id: string, row: T) => boolean = () => true,
+    // An audited observation shipped with the catalogue is eligible only
+    // before first collection. On a first-run outage keep its actual date.
+    private initial?: (id:string) => T | undefined,
   ) {}
 
   private eligible(id: string, row: T) {
@@ -64,7 +67,9 @@ export class SourceStore<T extends Checked> {
     try {
       return this.publishedValue(id,JSON.parse(readFileSync(join(this.dir(),id+'.json'),'utf8')))
     } catch(e) {
-      return (e as NodeJS.ErrnoException).code==='ENOENT'&&seed&&this.eligible(id,seed) ? structuredClone(seed) : null
+      if ((e as NodeJS.ErrnoException).code!=='ENOENT') return null
+      const initial=seed??this.initial?.(id)
+      return initial&&this.eligible(id,initial) ? structuredClone(initial) : null
     }
   }
 
@@ -74,9 +79,12 @@ export class SourceStore<T extends Checked> {
     try {
       return this.publishedValue(id, JSON.parse(await readFile(join(this.dir(), id + '.json'), 'utf8')))
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn('Report source unreadable', id)
-      return null
+        return null
+      }
+      const initial=this.initial?.(id)
+      return initial&&this.eligible(id,initial) ? structuredClone(initial) : null
     }
   }
 
@@ -97,6 +105,11 @@ export class SourceStore<T extends Checked> {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
         console.warn('Source audit unreadable', id)
+      else {
+        const initial=this.initial?.(id)
+        if(initial && this.eligible(id,initial))
+          prev={status:'ok',attemptedAt:initial.checkedAt,failures:0,lastGood:initial,publication:snapshot(id,initial)}
+      }
     }
     let value: T | null = null
     let reason = 'structure'

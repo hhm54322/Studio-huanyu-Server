@@ -623,9 +623,6 @@ export async function writePatientGuide(
       if (visit) draft.priority = visit
       draft.next=plan.next
     }
-    const selfPay=report.aning.pricing?.budgetBasis
-    if(!context.urgent && selfPay?.kind==='self-pay' && /^(?:ordinary-pancreaticoduodenectomy|initial-npc-workup-imrt|npc-pathology-mri-ebv)-v1$/.test(selfPay.source||'') &&
-        typeof b.next==='string' && /付费专业评估|optional paid review/i.test(b.next))draft.next=b.next
     if(plan)usePlanField('duration',plan.duration)
     else if(!reference?.healing && !reference?.staged)
       draft.duration=stage==='consultation' || stage==='planning'

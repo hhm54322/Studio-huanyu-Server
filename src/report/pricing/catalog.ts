@@ -121,6 +121,13 @@ export const evidence = z.object({
   budgetBasis: z.object({
     kind:z.enum(['posted','self-pay','partial','partner']),
     source:z.string().optional(), checkedAt:z.string().optional(), digest:z.string().optional(),
+    // Kept on the private report, alongside the other source receipts.
+    // A distribution for one hospital stay must not become an offered price.
+    basis:z.enum(['tariff','inpatient-mean','inpatient-iqr','estimate']).optional(),
+    url:z.string().url().optional(), period:z.string().optional(), sample:z.number().int().positive().optional(),
+    median:z.number().positive().optional(),
+    lines:z.array(z.object({code:z.string(),rate:z.number().positive(),quantity:z.tuple([z.number().positive(),z.number().positive()])})).optional(),
+    quantitySource:z.object({url:z.string().url(),digest:z.string(),checkedAt:z.string()}).optional(),
   }).optional(),
   studySamples: z.array(population).optional(),
   optionalPrices: z.array(z.object({

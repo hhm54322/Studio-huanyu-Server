@@ -72,6 +72,8 @@ export async function publicDocument(
       'www.shca.org.cn',
       'www.sgh.com.sg',
       'www.shanghai.gov.cn', 'www.cicams.ac.cn', 'www.btch.edu.cn', 'www.bjcancer.org', 'ft.shdingzhidental.com',
+      'jtd.amegroups.org', 'zhlcyszz.cma-cmc.com.cn', 'www.ellhospital.cn',
+      'www.bjhxzlyy.com', 'www.yantai.gov.cn',
       'en.z2hospital.com', 'jiahui.com', 'www.jiahui.com',
       'rjvpn2.rjh.com.cn',
       'summitks.com',

@@ -1,4 +1,5 @@
 import { outsideGeneralClinic } from './selfPay.js'
+import { withoutGenericRequest } from '../archiveStage.js'
 import { sources } from './catalog.js'
 import type { GeneratedReport } from '../types.js'
 import { primary } from './clinicalResources.js'
@@ -27,42 +28,32 @@ const capComparison=new RegExp(
 )
 const excluded=/(?:[不未](?:包)?含|排除|除外|[不未]包括|非(?:常规)?(?:特需|国际部)|exclud(?:es?|ing)|not includ|without |sem |não inclui|tidak termasuk|mengecualikan|tanpa )[\s\S]*?(?=[。.;；]|[，,]\s*(?:但|另|并|也|包含|含|包括|but\b|includ)|$)/gi
 const offered=(s:string)=>s.replace(excluded,'')
+export const withoutRateComparison=(s:string)=>s.replace(capComparison,'').trim()
 const joins=/定位|计划|化疗|门诊|住院|检查|支持|加收|麻醉|引导|混合|复查|成像|影像|含其他|planning|simulation|inpatient|imaging|support|assessment|admission|package|hospital|combo|combined|quimio|avaliação|pemeriksaan|termasuk|套餐|打包/i
 
-export const npcLedger='initial-npc-workup-imrt-v1'
 const prefix=/^(?:含北京照射(?:计价|封顶)示例\s*·\s*|仅基础照射按北京公示标准示例计算，其他项目为估算；不代表医院报价或治疗建议。|照射按北京基本项计费上限演算。)/
 const words={
   zh:{
-    primary:'按在北京公立医院普通部自费接受本次放疗估算。',
-    standard:'按常规分割{n}次估算，基础照射计费{u}次，不含加收。次数仅供预算参考。',
     single:'按公立医院普通部自费、同一适应证一个完整质子疗程估算。',
     proton:'仅含一个完整疗程的质子照射。定位、计划和检查另列。',
     missing:'需按照射技术、分次和加收项目向放疗中心询价。',
   },
   en:{
-    primary:'Self-pay estimate for a Beijing public general department.',
-    standard:'Budget assumes {n} standard fractions and {u} billable sessions of basic irradiation. Surcharges excluded. This is a cost illustration only.',
     single:'Self-pay estimate for one complete proton course for one indication in a public general department.',
     proton:'Estimate for one complete course of proton irradiation only. Simulation, planning and tests are separate.',
     missing:'Ask the centre for the technique, number of fractions and surcharges.',
   },
   ms:{
-    primary:'Anggaran bayaran sendiri di jabatan biasa hospital awam Beijing.',
-    standard:'Anggaran {n} pecahan biasa, dengan caj untuk {u} sesi sinaran asas sahaja. Caj tambahan dikecualikan. Untuk bajet sahaja.',
     single:'Anggaran bayaran sendiri bagi satu kursus proton lengkap untuk satu indikasi di jabatan biasa hospital awam.',
     proton:'Anggaran kos sinaran proton satu kursus lengkap sahaja. Simulasi, perancangan dan ujian berasingan.',
     missing:'Semak teknik, bilangan pecahan dan caj tambahan dengan pusat radioterapi.',
   },
   id:{
-    primary:'Perkiraan biaya pribadi di layanan umum rumah sakit pemerintah Beijing.',
-    standard:'Perkiraan {n} fraksi biasa dengan {u} sesi penyinaran dasar yang ditagih. Biaya tambahan terpisah. Hanya untuk anggaran.',
     single:'Perkiraan biaya pribadi untuk satu rangkaian proton lengkap bagi satu indikasi di layanan umum rumah sakit pemerintah.',
     proton:'Perkiraan biaya satu rangkaian penyinaran proton lengkap saja. Simulasi, perencanaan dan tes terpisah.',
     missing:'Tanyakan teknik, jumlah fraksi dan biaya tambahan kepada pusat radioterapi.',
   },
   pt:{
-    primary:'Estimativa particular na ala geral de um hospital público de Pequim.',
-    standard:'Estimativa de {n} frações convencionais com cobrança de {u} sessões básicas, sem adicionais. Apenas para orçamento.',
     single:'Estimativa particular para um ciclo completo de prótons para uma indicação na ala geral de um hospital público.',
     proton:'Estimativa para um ciclo completo de irradiação com prótons. Simulação, planejamento e exames à parte.',
     missing:'Peça ao centro os valores segundo a técnica, o número de frações e os adicionais.',
@@ -175,7 +166,7 @@ export function reconcileCourse(b:Episode,lang:Language,e:EpisodeEvidence|undefi
   const previous=e.budgetBasis?.source
   const standard=imrt.test(b.standard)
   const particle=proton.test(b.standard)
-  if(!standard && !particle || previous===npcLedger)return false
+  if(!standard && !particle || e.budgetBasis?.basis==='tariff')return false
   const prior=legacy.test([b.standard,b.standardNote,...b.medical.map(r=>r.note)].join(' '))
   const prequalified=previous==='bj'||previous==='nhsaProton'
   const units=b.medical.filter(x=>beam.test(x.item) && (standard?imrt:proton).test(x.item))
@@ -233,13 +224,18 @@ export function reconcileCourse(b:Episode,lang:Language,e:EpisodeEvidence|undefi
       e.budgetBasis={kind:'partial',source:doc.id,checkedAt:doc.checkedAt,digest:doc.digest}
       return true
     }
-    if(eligible && !bundled && doc && rows?.length===1 && qty){
+    if(eligible && !bundled && doc && rows?.length===1 && qty &&
+        (prior||prequalified||!target.cny||separateBasic(target))){
       const billed=Math.min(qty,rows[0].maxUnits!)
-      const price=billed*rows[0].amount
-      target.cny=[price,price]
-      target.note=t.standard.replace('{n}',String(qty)).replace('{u}',String(billed))
-      replaceNotes(b,t.primary)
-      e.budgetBasis={kind:'self-pay',source:doc.id,checkedAt:doc.checkedAt,digest:doc.digest}
+      // A municipal maximum permits lower actual charges. Even when the
+      // number of fractions is known it cannot supply an invoice amount.
+      target.cny=null
+      target.note=(lang==='zh'||lang==='en')
+        ? basicReference(lang,rows[0].amount*rows[0].maxUnits!)+' '+
+          (lang==='zh'?'若照射'+qty+'次，基础照射最多计费'+billed+'次。':
+           'For '+qty+' sessions, at most '+billed+' basic sessions are billable.')
+        :t.missing
+      e.budgetBasis={kind:'partial',source:doc.id,checkedAt:doc.checkedAt,digest:doc.digest}
       return true
     }
   }
@@ -361,8 +357,11 @@ export function separateParticleOptions(b:Episode, lang:Language, e:EpisodeEvide
     return changed
   }
   const official=e?.references?.find(r=>r.id==='nhsaProton' && currentReference(r,courseSourceUrl('nhsaProton',r.url)))
-  const context=offered([b.standard,b.standardNote,name,note].join('。'))
-  const request=need.replace(/\ba hospital visit\b/gi,'a visit')
+  // An example for the first option is not a named destination for
+  // the second. The request and second option keep their own limits.
+  const primaryExample=e?.budgetBasis?.source==='xhImrt'&&e.budgetBasis.basis==='tariff'
+  const context=offered([b.standard,primaryExample?'':b.standardNote,name,note].join('。'))
+  const request=withoutGenericRequest(need.replace(/\ba hospital visit\b/gi,'a visit'))
   const unbound=!!(need && !hasOtherSite(request) && !special(need+' '+context) &&
     !incompatible.test(need+' '+offered(name+' '+note)) && !/指定|套餐|混合照射|combined beam|国际门诊|专属报价|fixed quote/i.test(context) &&
     !namedInstitution.test(context))

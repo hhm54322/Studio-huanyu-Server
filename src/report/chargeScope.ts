@@ -1,4 +1,4 @@
-import { insuredAmount } from './pricing/selfPay.js'
+import { dependentDiscount, insuredAmount } from './pricing/selfPay.js'
 import { includedInVisit } from './serviceScope.js'
 import { appendOnce } from './billingNotes.js'
 import type { GeneratedReport } from './types.js'
@@ -54,6 +54,11 @@ export function classifyCharges(b: Quote, records: Evidence['records'], l: Copy)
   const net = insuredAmount(b.standard, b.standardNote)
   for (const r of [...b.medical, ...(b.extras ?? [])]) {
     if (r.cny && (net || insuredAmount(r.item, r.note))) {
+      if(dependentDiscount(r.note)){
+        if(/[\p{Script=Han}]/u.test(r.item))r.note='请按处方的药名、规格和用量向药房核对全额自费药价。'
+        else if(/\b(?:drug|medication|therapy|treatment|medicine|dose)\b/i.test(r.item))
+          r.note='Ask the pharmacy for the full self-pay price for the prescribed medicine, strength and quantity.'
+      }
       r.cny = null
       revised = true
     }

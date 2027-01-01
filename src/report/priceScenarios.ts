@@ -2,6 +2,9 @@ import { splitVisitTreatment } from './pricing/visitTreatment.js'
 import { separatePathCharges, separateDeclaredAlternative } from './pricing/exclusivePaths.js'
 import { priceConsultationBeforeSurgery } from './pricing/initialConsultation.js'
 import { reconcileInclusions, reconcilePackageFees } from './includedServices.js'
+import { alignQuantity } from './pricing/quantity.js'
+import { pharmacyBill } from './pricing/pharmacy.js'
+import { detachUnsupported } from './pricing/rangeBasis.js'
 import { splitCellConditions } from './pricing/conditionalServices.js'
 import {reconcileStages} from './pricing/stageBudget.js'
 import { alignOptionalCopy, deferredVisitItem, dependentVisit, markDeferredTherapy } from './pricing/visitItems.js'
@@ -181,6 +184,7 @@ export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evi
   const retired = evidence && removeImportedAmounts(b,evidence,lang)
   const course = reconcileCourse(b,lang,evidence,need)
   const joint = evidence && reconcileJointEpisode(b,lang,evidence,need)
+  const incompatible=detachUnsupported(b,locale)
   const { revised } = classifyCharges(b, records, notices)
   // The item heading must reflect an explicit supplies-only description,
   // even if the draft used a broader implant category.
@@ -250,9 +254,11 @@ export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evi
   }
   const office = beijing && priceOfficeVisit(b,lang,evidence,need)
   const particles=separateParticleOptions(b,lang,evidence,need)
+  const quantityChanged=alignQuantity(b.medical,locale)
+  const pack=evidence && pharmacyBill(b,evidence,need,locale)
   const stages=reconcileStages(b,lang,evidence,need)
   const consultation=priceConsultationBeforeSurgery(b,lang,need)
-  return !!(duplicateChoice || phasesSeparated || separatedPaths || zeroBased || consultation || inclusionsChanged || office || particles || stages || retired || course || joint || posted || repriced || before !== b.medical.length || changed || revised)
+  return !!(incompatible || pack || quantityChanged || duplicateChoice || phasesSeparated || separatedPaths || zeroBased || consultation || inclusionsChanged || office || particles || stages || retired || course || joint || posted || repriced || before !== b.medical.length || changed || revised)
 }
 
 export function describeDual(b: Quote, locale: string) {

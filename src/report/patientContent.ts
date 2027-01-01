@@ -17,6 +17,7 @@ import { showVisitAtClinic } from './pricing/visitExample.js'
 import { explainPair } from './pricing/consultationPair.js'
 import { explainPublishedCourse } from './pricing/publishedCourse.js'
 import { describeService } from './pricing/serviceGuide.js'
+import { explainEpisode } from './archiveEstimates.js'
 import { edentulousSite, extraction } from './implantSite.js'
 import { alignTravelParty } from './pricing/living.js'
 import { answerTravelWindow } from './travelAvailability.js'
@@ -71,6 +72,7 @@ export function applyPatientContent(report: GeneratedReport, locale: string, vol
       answerTravelWindow(report,locale,request||'',[...references,...(report.aning.pricing?.references??[])])
       explainPublishedCourse(report.aning,locale)
       describeService(report,locale)
+      explainEpisode(report.aning,locale,request||'')
       if(edentulousSite(request||'',b.standard)){
         for(const role of report.aning.team.roles??[]){
           if(extraction.test(role.description)&&/拔牙|种植|口腔外科|implant|oral surg/iu.test(role.title+' '+role.description)){

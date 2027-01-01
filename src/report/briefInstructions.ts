@@ -5,6 +5,7 @@ import { outputLanguage } from './reportLocale.js'
 import { firstVisitOnly, firstVisitRule, type KnowledgeScope } from './knowledgeScope.js'
 import { assessmentRequested, implantSiteInstruction, recordsBeforeTreatment, scopeInstruction, separateVisitAndTreatment, treatmentBudgetRequested } from './serviceScope.js'
 import { intakeScope } from './comparisonScope.js'
+import { testInstruction } from './pricing/examScope.js'
 
 // The form has two free-text inputs. Pricing, corrections and validation
 // must see the same request, including explicit exclusions in the second one.
@@ -23,7 +24,7 @@ export function briefScope(input: ReportSubmissionInput, disease: string, topic?
   const assessmentOnly = !!(reviewOnly || visitScope?.evaluation || mismatch)
   const comparisonScope = mismatch
     ? '所选专科与主诉不符。按主诉说明如何转到合适的专科咨询，不给错配专科制定疗程或报价。'
-    : (visitScope?.instruction ?? scopeInstruction(request)) + implantSiteInstruction(request)
+    : (testInstruction(request) ?? visitScope?.instruction ?? scopeInstruction(request)) + implantSiteInstruction(request)
   const treatment = !assessmentOnly && treatmentAsked
   const preTravel=treatment && !dual && (input.locale==='zh'||input.locale==='en') && recordsBeforeTreatment(request,p.careNeed)
   return { request, dual, treatment, reviewOnly, visitScope, assessmentOnly,preTravel,

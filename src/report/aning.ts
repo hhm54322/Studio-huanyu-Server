@@ -1,6 +1,7 @@
 import { standardLiving } from './pricing/living.js'
 import { withoutGenericRequest } from './archiveStage.js'
-import { useSelfPayEpisode } from './archiveEstimates.js'
+import { bindEpisode, useSelfPayEpisode } from './archiveEstimates.js'
+import { incompatibleEstimate, unsupportedRange } from './pricing/rangeBasis.js'
 import { paediatricRequest } from './pricing/serviceTopics.js'
 import { institutionalTeams } from './institutionalTeams.js'
 import type { ProgressCallback } from './assessmentProgress.js'
@@ -11,6 +12,7 @@ import { applyPatientContent } from './patientContent.js'
 import { applyScreeningMenu, screeningSections } from './screening.js'
 import { publishedCourse, bindCourseEvidence } from './pricing/publishedCourse.js'
 import { serviceBudget, bindGuide } from './pricing/serviceGuide.js'
+import { knownBudget } from './pricing/episodeBudget.js'
 import { patientLanguage } from './patientContext.js'
 import { generalQuestionRule, knowledgeScope, unsupportedCaseClaim } from './knowledgeScope.js'
 import { dentalVisit, implantTopic } from './dentalVisit.js'
@@ -31,7 +33,7 @@ import {populationReferences} from './pricing/cohorts.js'
 import { partnerMatches, prioritize, type PartnerMatch } from '../partners/match.js'
 import { splitVisitTreatment } from './pricing/visitTreatment.js'
 import { distinctPaths, separateDeclaredAlternative } from './pricing/exclusivePaths.js'
-import { ambiguousCharges, mixedLine, reconcilePackageFees } from './includedServices.js'
+import { ambiguousCharges, reconcilePackageFees } from './includedServices.js'
 import { recoverBudget, sectionFields, sectionObject } from './sectionRecovery.js'
 import { projectBudget, projectPathway } from './sectionProjection.js'
 import { recordRepair } from './medicalLlmProvider.js'
@@ -43,6 +45,7 @@ import { applyVisitBasis, describeItinerary } from './visitPlanning.js'
 import { briefScope, sectionPrompt, type BriefSection } from './briefInstructions.js'
 import { alignImplantOptions } from './implantSite.js'
 import { selectRequestedVisit } from './requestedVisit.js'
+import { selectTests } from './pricing/examScope.js'
 import { displayStrings, localizeAdditions } from './reportLocale.js'
 import {
   knowledgeFor,
@@ -221,7 +224,7 @@ function sections(
         alternativeBasis: 'independent 独立价格（含仅评估）或 basePlus 在本次方案上加一项升级差价或 variable 按需检查组合',
         alternativeCny:range, course:'预算覆盖的临床阶段',
         ...(imrt ? {imrtSessions:'只按本次明确的调强放疗预算假设填次数，不能从限价推算，无依据填null'} : {}),
-        medical:[{item:treatment ? '只列standard对应的本阶段核心治疗或明确含该治疗的整包。独立备选价格只填入alternativeCny' : '独立收费项目',cny:range,billing:'separate 独立计费或 bundlable 可能打包或 historical 只有历史参考价',note:'计价单位及变动原因'}],
+        medical:[{item:treatment ? '本阶段核心治疗或整包，独立备选只填alternativeCny' : '独立收费项目',cny:range,billing:'separate 独立计费或 bundlable 可能打包或 historical 仅历史单价',note:'说明服务量和变动原因。有明确出处时另传facility机构全名、channel接诊渠道。若单价计费，另传unitCny数字对、quantity正整数及unit（日day、晚night、次session、周期cycle、月month、眼eye、牙tooth、侧side、颌arch、关节joint、剂dose）。整项不传单价和数量字段'}],
         extras:[{item:'本阶段可能需要且未含的独立收费项目。无适用项目时整个数组填[]',cny:null,billing:'conditional 按需或 upgrade 唯一升级差价或 replacement 整项替换',note:'何时另付费，保留原项目的范围和计费单位'}],
         ...(travel ? {} : {living:['住宿每晚','市内交通每天','餐饮每天','签证和旅行保险单次'].map(item=>({item,cny:range,note:'旅行开支的计价单位和影响因素，不涉及医疗保障'}))}),
         costAdvice:'本次哪项服务在什么条件下会改变费用',reminders:['估算范围','波动因素','不含项目'],
@@ -394,7 +397,7 @@ function sections(
         if (key === 'budget' && candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
           if (travel) candidate.living = structuredClone(travel)
           if(preTravel&&(input.locale==='zh'||input.locale==='en'))Object.assign(candidate,preTravelOption(input.locale))
-          normalizeBudgetDraft(candidate,repair?.fields)
+          normalizeBudgetDraft(candidate,repair?.fields,input.locale,!!repair&&attempt>=2)
           if(input.locale==='zh'||input.locale==='en')projectBudget(candidate,input.locale,dual,!!repair&&attempt>=2)
           restoreBudgetCopy(candidate, history, input.locale)
           if(topic) candidate.disease=topic.label
@@ -482,6 +485,8 @@ function sections(
             alignImplantOptions(result.data,request)
             reconcilePackageFees(result.data,input.locale)
             separateDeclaredAlternative(result.data)
+            if(!context?.mismatch&&!context?.urgent&&!example&&!dual&&!input.uploadedFiles.length&&!input.parsedFiles.length&&
+               (input.locale==='zh'||input.locale==='en'))selectTests(result.data,input.locale,request)
             if(reviewOnly && !context?.mismatch && !context?.urgent && !example && (input.locale==='zh'||input.locale==='en'))
               selectRequestedVisit(result.data,input.locale,request,p.careNeed)
             if(treatment && !example && !context?.mismatch && !context?.urgent)
@@ -563,6 +568,13 @@ function sections(
           }
           if(example) bindPackage(result.data,example,input.locale)
           separateVisitOptions(result.data,input.locale)
+          if (attempt<2 && incompatibleEstimate(result.data)) {
+            const fields=unsupportedRange(result.data).alternative
+              ? ['alternativeCny','alternativeNote'] : ['medical','standardNote','reminders']
+            repair = { original: result.data, fields }
+            correction = '核对上下限是否同院、同渠道、同规格和同数量。去掉医保报销、赠药、押金、采购价和拼价。单价需有实际数量或本阶段整项金额，不乘旅行天数。只修正冲突项，保留其余价格，不能只换措辞。无依据的金额填null。'
+            continue
+          }
           if ((input.locale === 'zh' || input.locale === 'en') &&
               result.data.medical.some((row: z.infer<typeof estimate>['medical'][number]) => row.cny) &&
               result.data.medical.every((row: z.infer<typeof estimate>['medical'][number]) => !row.cny || unassignedDrugAmount(row, result.data))) {
@@ -584,11 +596,6 @@ function sections(
           if(ambiguousCharges(result.data.medical,input.locale)){
             repair={original:result.data,fields:['medical','standardNote']}
             correction='收费项目重复或两个套餐相互包含。只保留一个不重叠的本次自费组合，不同次数或阶段要写在名称中。不能确认的金额用null，保留无关项目和金额。'
-            continue
-          }
-          if(result.data.medical.some(mixedLine)){
-            repair={original:result.data,fields:['medical','standardNote','reminders']}
-            correction='不能合并不同接诊渠道的价格。只按一个自费渠道重新核对冲突行的金额和范围，不能只换名称。保留其他独立项目。无法核对的金额用null。'
             continue
           }
           const fields = draftScopeIssues(result.data)
@@ -663,10 +670,15 @@ function sections(
 export async function generateAningBudget(input: ReportSubmissionInput, disease: string) {
   const query = [disease,input.basicInfo.chiefComplaint,input.basicInfo.careNeedOther].filter(Boolean).join('。')
   const pricing = retrieve(selectSources(query, false))
+  const request=[input.basicInfo.chiefComplaint,input.basicInfo.careNeedOther].filter(Boolean).join(' ')
+  const scope=briefScope(input,disease)
+  const known=scope.treatment&&!scope.dual&&!scope.assessmentOnly&&!input.uploadedFiles.length&&!input.parsedFiles.length
+    ? knownBudget(request,input.locale,input.basicInfo.dateOfBirth):undefined
   const [prices, raw] = await Promise.all([
     pricing,
-    sections(input, disease, undefined, undefined, pricing)('budget', estimate),
+    known?.budget??sections(input, disease, undefined, undefined, pricing)('budget', estimate),
   ])
+  if(known)bindEpisode(prices,known.episode)
   auditComponents(raw, prices, input.locale)
   const b = finalizeEstimate(raw, input.locale, prices, [input.basicInfo.chiefComplaint,input.basicInfo.careNeedOther].filter(Boolean).join(' '))
   return Object.assign(b,readiness(input,prices,false,Date.now(),{standard:scoringService(b).standard,spans:await courseEvidence(prices,disease,b.standard)}))
@@ -723,6 +735,14 @@ export async function generateAning(
         recordSourceUse('budget')
         return guide
       }
+      const scope=briefScope(input,disease,topic)
+      if(scope.treatment&&!scope.assessmentOnly&&!scope.dual&&!(await partners).length){
+        const match=knownBudget(complaint,input.locale,input.basicInfo.dateOfBirth)
+        if(match){
+          recordSourceUse('budget')
+          return match
+        }
+      }
     }
     if(input.basicInfo.visitPurpose==='premium_checkup' && !context.mismatch && !context.urgent &&
       patientLanguage(input.locale) && !(await partners).length){
@@ -751,7 +771,7 @@ export async function generateAning(
       const episode=patientLanguage(input.locale) && !context.urgent && !context.mismatch &&
         !(await sourced) && !input.uploadedFiles.length && !input.parsedFiles.length &&
         !initial.budgetBasis?.source && !initial.consultationPair && !initial.visitExample &&
-        !initial.screeningExample && !original.medical.some(r=>r.cny) &&
+        !initial.screeningExample &&
         !(await partners).some(({hospital})=>[complaint,original.standard,original.standardNote,
           ...original.medical.map(m=>m.item+' '+m.note)].some(text=>text.includes(hospital.name)))
         ? useSelfPayEpisode(original,input.locale,complaint,input.basicInfo.dateOfBirth) : undefined
@@ -777,7 +797,8 @@ export async function generateAning(
       const source=await sourced
       if(source&&'courseReference'in source)bindCourseEvidence(evidence,source.courseReference)
       if(source&&'guideSource'in source)bindGuide(evidence,source.guideSource)
-      if(episode)evidence.budgetBasis={kind:'self-pay',source:episode.key}
+      if(source&&'episode'in source)bindEpisode(evidence,source.episode)
+      if(episode)bindEpisode(evidence,episode)
       const spans = context.mismatch || consultation
         ? [] : await courseEvidence(evidence, disease, original.standard)
       if (process.env.ANING_QA === '1') console.log('reviewed ms', Date.now() - started)

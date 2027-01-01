@@ -245,7 +245,8 @@ test('a declared fraction count takes precedence over an example and conflicts c
     else if(source==='item')b.medical[1].item='30次IMRT照射'
     else b.medical[1].note='常规分割，约30次照射，按计费24次计算'
     reconcileCourse(b,'zh',ordinary(),'初次确诊鼻咽癌')
-    assert.deepEqual(b.medical[1].cny,[45600,45600])
+    assert.equal(b.medical[1].cny,null)
+    assert.match(b.medical[1].note,/最高为45,600/)
     assert.match(b.medical[1].note,/30次/)
     assert.doesNotMatch(b.medical[1].note,/33次/)
   }
@@ -267,7 +268,9 @@ test('a cap constrains charges, never the prescribed fraction count',()=>{
   for(const n of [20,24,33]){
     const b=plan(); b.imrtSessions=n
     reconcileCourse(b,'zh',ordinary(),'鼻咽癌，常规分割'+n+'次')
-    assert.deepEqual(b.medical[1].cny,[Math.min(n,24)*1900,Math.min(n,24)*1900])
+    assert.equal(b.medical[1].cny,null)
+    assert.equal(total(b.medical),null)
+    assert.match(b.medical[1].note,new RegExp('最多计费'+Math.min(n,24)+'次'))
     assert.match(b.medical[1].note,new RegExp(String(n)+'次'))
   }
   for(const request of ['短程治疗','仅5次','低分割','总计20次','可能25到30次','单次剂量3Gy']){
@@ -307,9 +310,10 @@ test('an old comparison cannot put irradiation prices into planning or erase exc
     '按常规根治性分割约30至35次、每次约1500至1900元模型估算；参考公开单次指导价且不超过24次时按24次计；不含定位计划、加收与化疗。 仅核对基本项收费上限。北京市 ¥45,600。'))
   reconcileCourse(b,'zh',ordinary(),'刚确诊鼻咽癌，未提供病理和分期资料，希望了解来华治疗。')
   assert.deepEqual(b.medical[0].cny,[100,200])
-  assert.deepEqual(b.medical[1].cny,[45600,45600])
+  assert.equal(b.medical[1].cny,null)
+  assert.match(b.medical[1].note,/最高为45,600/)
   assert.match(b.medical[1].note,/33次.*24次/)
-  assert.doesNotMatch(b.medical[1].note,/不超过|1500|45,600/)
+  assert.doesNotMatch(b.medical[1].note,/不超过|1500|¥45,600/)
 })
 
 test('an ordinary eye visit becomes invalid as a whole if laterality or the sheet changes',()=>{

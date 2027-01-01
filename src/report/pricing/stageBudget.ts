@@ -165,7 +165,7 @@ function subtotalNotice(b:Episode,lang:Language) {
 // unresolved service. A single registration or test is not an assessment.
 function partialTreatment(b:Episode,lang:Language,need:string){
   const missing=b.medical.filter(row=>!row.cny)
-  if(!missing.length || missing.some(r=>r.billing==='included' || r.billing==='conditional' || r.billing==='bundlable') || !missing.every(row=>/化疗药物|治疗药物|靶向药|内分泌药|用药|照射|chemotherapy|immunotherapy|medicines?|irradiation|radiation delivery|medicamentos?|irradiação|penyinaran|ubat|obat/i.test(row.item)))return false
+  if(!missing.length || !b.medical.some(r=>r.cny) || missing.some(r=>r.billing==='included' || r.billing==='conditional' || r.billing==='bundlable'))return false
   if(!/治疗|手术|放疗|放化疗|imrt|surgery|therapy|treatment|cirurgia|terapia|tratamento|operasi|terapi|pembedahan|rawatan/i.test(b.standard))return false
   // Plan inclusions can reflect all proposed care. The note immediately
   // above the subtotal must instead describe the services actually priced.
@@ -195,7 +195,17 @@ function partialTreatment(b:Episode,lang:Language,need:string){
     b.standardNote='The subtotal excludes '+omitted+'.'+(exclusions.length?' '+exclusions.join('. ').replace(/\.$/,'')+'.':'')
   }
   const updated=original!==b.standardNote
-  return assessmentBudget(b,lang,need)||updated
+  const previous=b.alternativeCny
+  if(previous && (lang==='zh'||lang==='en') && missing.some(r=>/靶向药|免疫治疗药|免疫巩固|化疗药|targeted (?:medicine|drug)|immunotherapy drug|chemotherapy drug/i.test(r.item))&&
+    /靶向药|免疫治疗药|免疫巩固|化疗药|targeted (?:medicine|drug)|immunotherapy drug|chemotherapy drug/i.test(
+      (b.alternativeNote||'').split(/不含|不包括|另计|excludes?|not included/i)[0])&&
+    !/(?:\d+|一|两)\s*(?:个?月|周期|次|盒|支|剂|(?:doses?|months?|cycles?|packs?)\b)/i.test(b.alternativeNote)){
+    b.alternativeCny=null
+    b.alternativeBasis='variable'
+    b.alternativeNote=lang==='zh'?'确认药名、规格、用量及治疗次数后，可以向医院核对这项方案的自费预算。':
+      'Ask for the self-pay estimate after the team confirms the medicine, strength, amount and number of treatments.'
+  }
+  return assessmentBudget(b,lang,need)||updated||previous!==b.alternativeCny
 }
 
 function assessmentBudget(b:Episode,lang:Language,need:string) {
