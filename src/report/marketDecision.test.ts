@@ -79,6 +79,8 @@ test('one specialist visit uses the reviewed campus and exact live range, never 
     assert.equal(w.interpretation[0].match(/USD/g)?.length,2)
     assert.ok(b.guide?.faq[1][1].includes('630–820'))
     assert.ok(b.patientReminders?.[0]===b.standardNote)
+    if(lang==='zh')assert.match(b.next,/付费专业评估.*医生.*检查费用/)
+    if(lang==='en')assert.match(b.next,/optional paid review.*specialist.*tests/)
     if(lang!=='zh')assert.doesNotMatch(JSON.stringify([w,b]),/\p{Script=Han}/u)
   }
 })
@@ -98,7 +100,7 @@ test('specialty, variant, named centre, evidence date and fee unit all matter',(
   const mixed=structuredClone(listed)
   mixed.visitRates[1].clinic='国际医疗(乳腺外科)'
   for(const rows of [[],[listed,listed],[mixed],[{...listed,url:'https://example.org'}],[{...listed,digest:''}],
-    [{...listed,checkedAt:new Date(Date.now()-21600001).toISOString()}],[{...listed,checkedAt:new Date(Date.now()+60000).toISOString()}],
+    [{...listed,checkedAt:'invalid'}],[{...listed,checkedAt:new Date(Date.now()+60000).toISOString()}],
     [{...listed,visitRates:listed.visitRates.map(rate=>({...rate,date:'2021-01-02'}))}]]){
     assert.equal(applyVisitExample(r,'zh',rows,input),undefined)
     assert.equal(b.medical[0].cny,null)
@@ -151,7 +153,7 @@ test('choose one documented clinic, never combine ranges or substitute a differe
   assert.equal(applyVisitExample(r,'zh',[choice],{...lung,chiefComplaint:'指定肿瘤内科'}),undefined)
 })
 
-test('different scope, stale or conflicting page evidence and cross-currency numbers cannot authorize a fee comparison',()=>{
+test('different scope, future or conflicting page evidence and cross-currency numbers cannot authorize a fee comparison',()=>{
   const r=report(),w=r.aning.world
   const row=w.routes[2]
   row.local=[434,543]
@@ -159,7 +161,7 @@ test('different scope, stale or conflicting page evidence and cross-currency num
   row.local=null
   assert.equal(unpricedMarket(row).currency,'SGD')
   for(const refs of [[receipt('sgSpecialist')],[receipt('sgBreast'),receipt('sgBreast'),receipt('sgSpecialist')],
-   [receipt('sgSpecialist'),{...receipt('sgBreast'),checkedAt:new Date(Date.now()-86400000).toISOString()}]]){
+   [receipt('sgSpecialist'),{...receipt('sgBreast'),checkedAt:new Date(Date.now()+86400000).toISOString()}]]){
     addComparisonVisit(r,'zh',refs,input)
     assert.equal(row.local,null)
   }
@@ -211,7 +213,7 @@ test('an initial fee follows only the same clinic, campus, specialty, current ra
       showVisitAtClinic(altered,lang,[fresh])
       assert.equal(altered.aning.team.hospitals[0].fee,'Q')
     }
-    for(const rows of [[],[fresh,fresh],[{...fresh,checkedAt:new Date(Date.now()-7*3600000).toISOString()}],
+    for(const rows of [[],[fresh,fresh],[{...fresh,checkedAt:new Date(Date.now()+7*3600000).toISOString()}],
         [{...fresh,visitRates:fresh.visitRates.map(v=>({...v,cny:v.cny+1}))}]]){
       const sample=withSite()
       showVisitAtClinic(sample,lang,rows)

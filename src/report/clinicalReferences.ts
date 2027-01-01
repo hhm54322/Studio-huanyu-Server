@@ -116,7 +116,7 @@ export function verifyClinical(report: Report, disease: string, locale: string) 
         dentalPartner.department +
         '。请按所选植体数量、修复材料和附加治疗分别核价。'
     }
-    if (report.pricing) teamEvidence(h, report.pricing, zh, !!careDirection(b,'zh'))
+    if (report.pricing) teamEvidence(h, report.pricing, zh, !!careDirection(b,'zh'), [disease,b.disease,b.standard].join(' '))
   }
   if (zh) {
     w.warning =

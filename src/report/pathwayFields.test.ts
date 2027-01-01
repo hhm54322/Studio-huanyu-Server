@@ -7,6 +7,21 @@ import {separateVisitOptions} from './priceScenarios.js'
 import {total} from './aningBudget.js'
 import type {GeneratedReport} from './types.js'
 
+test('actions and purposes survive translated field names without guessing missing steps',()=>{
+  const step={time:'After treatment',description:'Follow-up',用途:'Review recovery and side effects.'}
+  assert.deepEqual(pathwayFields({timeline:[step]}),{timeline:[{time:step.time,title:step.description,description:step.用途}]})
+  const ambiguous={...step,action:'Discuss treatment'}
+  assert.deepEqual(pathwayFields({timeline:[ambiguous]}),{timeline:[ambiguous]})
+})
+test('hospital intake terms do not block a clinical pathway or replace useful materials', () => {
+  assert.equal(Object.hasOwn(pathwayShape(), 'requiredRecords'), false)
+  const optional = {optional: '既有病理报告'}
+  for (const requiredRecords of ['受理需带齐病理、影像和分期资料', 'You must upload all reports first.', {value:{}}])
+    assert.deepEqual(pathwayFields({...optional,requiredRecords}), optional)
+  const useful = {...optional, requiredRecords:'有既往报告可以提供。'}
+  assert.deepEqual(pathwayFields(useful), useful)
+})
+
 test('team decisions stay with the clinical team while patient actions keep their subject',()=>{
   const cases={
     zh:['你负责核实病理类型。','团队负责核实病理类型。','你接受医生安排的评估。'],

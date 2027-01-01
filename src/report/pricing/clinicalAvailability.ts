@@ -5,11 +5,27 @@ import { peripheralVaricosities } from './serviceTopics.js'
 export const verifiedProcedures = {
   btThoracic: {
     url: 'https://www.btch.edu.cn/ksdh/wkb/xwk/ksgk_xwk/index.htm',
-    indication: (s:string) => /肺癌|肺腺癌|肺恶性|lung (?:cancer|carcinoma|adenocarcinoma)|NSCLC|kan[ks]er paru|c[aâ]ncer de pulm[aã]o/i.test(s),
-    procedure: (s:string) => /肺(?:叶|段|部)?切除|lobectom|lung resection|pulmonary (?:lobectomy|resection|segmentectomy)|lobektomi|ressecção pulmonar/i.test(s),
+    indication: (s:string) => /肺癌|肺腺癌|肺鳞癌|肺恶性|lung (?:cancer|carcinoma|adenocarcinoma)|NSCLC|kan[ks]er paru|c[aâ]ncer de pulm[aã]o/i.test(s),
+    procedure: (s:string) => /肺(?:叶|段|部)?切除|肺(?:癌|肿块)?根治性?切除|lobectom|lung resection|pulmonary (?:lobectomy|resection|segmentectomy)|lobektomi|ressecção pulmonar/i.test(s),
     verify: ["北京清华长庚医院", "胸腔外科", "早期肺癌精准外科手术", "标准肺段切除、肺叶切除"],
     zh: '北京清华长庚医院胸腔外科列出肺癌评估和肺段、肺叶切除，适用性取决于分期和肺功能。',
     en: 'Beijing Tsinghua Changgung Hospital lists lung cancer surgery, including segmentectomy and lobectomy.',
+  },
+  pkuConservation: {
+    url:'https://www.bjcancer.org.cn/Html/Departments/Main/Detail_1212.html?siteId=21212',
+    indication:(s:string)=>/乳腺(?:浸润性)?(?:导管)?癌|乳癌|(?:左|右)乳.{0,60}浸润性导管癌|breast (?:cancer|carcinoma)|invasive ductal carcinoma of the (?:left |right )?breast/i.test(s),
+    procedure:(s:string)=>/保乳|保留乳房|乳腺部分切除|前哨淋巴结(?:活检|取样)|breast[- ]conserving|lumpectomy|sentinel (?:lymph )?node biopsy/i.test(s),
+    verify:['北京大学肿瘤医院乳腺癌预防治疗中心','保留乳房治疗','前哨淋巴结活检'],
+    zh:'北京大学肿瘤医院乳腺癌预防治疗中心列有保留乳房治疗和前哨淋巴结活检。术式和后续治疗需分别评估。',
+    en:'Peking University Cancer Hospital lists breast conservation and sentinel node biopsy. The operation and any subsequent treatment need individual assessment.',
+  },
+  pkuLungSystemic: {
+    url:'https://www.bjcancer.org.cn/Html/Departments/Main/Detail_1768.html?siteId=21768',
+    indication:(s:string)=>/肺癌|肺腺癌|肺鳞癌|lung (?:cancer|carcinoma|adenocarcinoma)|\bNSCLC\b/i.test(s),
+    procedure:(s:string)=>/靶向(?:治疗|药|用药)|(?:免疫|化学)治疗|化疗|放化疗|targeted (?:therapy|drugs?)|chemotherapy|immunotherapy|chemoradiation/i.test(s),
+    verify:['北京大学肿瘤医院','胸部肿瘤内二科','肺癌的综合治疗','免疫治疗、靶向治疗、化学治疗'],
+    zh:'北京大学肿瘤医院胸部肿瘤内二科列出肺癌药物治疗服务，具体药物和治疗顺序须按分期及检测结果评估。',
+    en:'Peking University Cancer Hospital describes systemic lung cancer treatment. Choice and timing depend on staging and test results.',
   },
   gxuBreast: {
     url: 'https://efy.gxust.edu.cn/kssz/wk/rxwk.htm',
@@ -37,8 +53,8 @@ export const verifiedProcedures = {
   },
   btPancreas: {
     url: 'https://www.btch.edu.cn/ksdh/gdzx/gdzx_gdywk/ysjs_gdwk/38980.htm',
-    indication: (s:string) => /胰腺癌|胰腺肿瘤|胰腺占位|pancrea(?:s|tic) (?:tumou?r|cancer|adenocarcinoma)|kan[ks]er pankreas|câncer (?:de |do )?pâncreas/i.test(s),
-    procedure: (s:string) => /胰十二指肠切除|全胰切除|pancreaticoduodenectomy|whipple|pancreatectom|pancreatoduodenectom|surgical resection and inpatient stay|pankreatektomi/i.test(s),
+    indication: (s:string) => /胰(?:腺|头|体尾)(?:(?:导管)?腺?癌|肿瘤|占位|肿块)|pancrea(?:s|tic) (?:ductal )?(?:tumou?r|cancer|adenocarcinoma)|\bPDAC\b|kan[ks]er pankreas|câncer (?:de |do )?pâncreas/i.test(s),
+    procedure: (s:string) => /胰十二指肠切除|全胰切除|pancreaticoduodenectomy|whipple|pancreatectom|pancreatoduodenectom|pankreatektomi/i.test(s),
     verify: ["北京清华长庚医院", "肝胆胰外科", "根治性胰十二指肠切除术", "胰腺癌的新辅助"],
     zh: '北京清华长庚医院肝胆胰外科列出胰腺癌评估、胰十二指肠切除及辅助治疗。',
     en: 'Beijing Tsinghua Changgung Hospital lists pancreatic cancer surgery and perioperative therapy.',

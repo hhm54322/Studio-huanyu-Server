@@ -111,8 +111,16 @@ export function describeItinerary(report: GeneratedReport, locale: string, extra
   if (team.timeline?.[1]) team.timeline[1].time = landing
   if (report.plan?.timeline?.[1]) report.plan.timeline[1].time = landing
   if (!normal || team.timeline?.length !== 4) return
-  const times = [
-    b.scoreBasis?.version===4 && b.scoreBasis.status==='urgent'
+  const times=visitSteps(locale,!!(b.scoreBasis && 'status' in b.scoreBasis && b.scoreBasis.status==='urgent'),landing)
+  for (const [i,row] of team.timeline.entries()) row.time = times[i]
+  if (report.plan?.timeline?.length === 4)
+    for (const [i,row] of report.plan.timeline.entries()) row.time = times[i]
+}
+
+export function visitSteps(locale:PatientLanguage,urgent:boolean,landing:string){
+  const tx=patientCopy(locale)
+  return [
+    urgent
       ? tx('医生确认适合出行后','Once a clinician clears you to travel','Após liberação médica para viajar',
           'Setelah dokter menyatakan Anda aman bepergian','Selepas doktor mengesahkan anda sesuai untuk perjalanan')
       : tx('出发前', 'Before travel', 'Antes de viajar', 'Sebelum berangkat', 'Sebelum berlepas'),
@@ -120,7 +128,4 @@ export function describeItinerary(report: GeneratedReport, locale: string, extra
     tx('拿到评估意见后', 'After the assessment', 'Após a avaliação', 'Setelah evaluasi', 'Selepas penilaian'),
     tx('返程前及回国后', 'Before and after returning home', 'Antes e depois do regresso', 'Sebelum dan sesudah pulang', 'Sebelum dan selepas pulang'),
   ]
-  for (const [i,row] of team.timeline.entries()) row.time = times[i]
-  if (report.plan?.timeline?.length === 4)
-    for (const [i,row] of report.plan.timeline.entries()) row.time = times[i]
 }

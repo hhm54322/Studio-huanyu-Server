@@ -1,3 +1,5 @@
+import { withoutReportedTNM, withoutStatedResult } from './caseFacts.js'
+
 // These cues stay on the server. They describe what a paragraph must explain,
 // not a diagnosis, suggested intervention, admission decision or ready-made copy.
 const topics = [
@@ -24,7 +26,7 @@ const topics = [
   [
     'cost',
     /费[用钱]|预算|报价|花费|价[钱格]|多少钱|费用|cost|price|budget|biaya|harga|quanto custa|orçamento/i,
-    '说明本次预算包含的服务和影响花费的条件，金额由明细提供',
+    '说明本次预算包含的服务和影响花费的条件',
   ],
   [
     'access',
@@ -83,8 +85,7 @@ export function answerIssue(opening: string, priority: string, data: Context) {
   if (missing.length)
     return (
       '用简短条件句直接回答' +
-      questions
-        .slice(0, 2)
+      missing
         .map((q) => q.asks)
         .join('、') +
       '。结合主诉说明下一步，未知时说由谁在什么环节确认。'
@@ -115,8 +116,8 @@ const subjects = [
 // figures come from the reconciled bill and itinerary, after editorial review.
 export function faqTask(locale:string) {
   return locale==='zh'
-    ? '用患者口吻提问，每个问题只问一件事，直接回答，不向患者反问偏好。依次说明语言协助、预算包括的具体服务、哪些变化可能另收费、如何按病情选院、方案的适用条件、回国复查、哪些环节影响返程。已含服务不能再列为加项。不预设合作、行程或接诊。保留有依据的医学名称和编号。金额、日期和时长由费用明细和行程提供，文案不要自行填写。'
-    : 'Ask one question at a time in the patient’s voice and answer it directly. Do not ask the reader to choose a topic. Cover language support, specific services in the estimate, potential extra charges, choosing a centre, suitability of an option, follow-up back home and what affects the return date. Do not count covered care as extra or assume a partnership, acceptance or travel plans. Keep supported clinical identifiers. Leave amounts, dates and durations to the bill and itinerary.'
+    ? 'faq仅返回指定的七个主题键，每个主题一组question和answer。包含项只问这笔钱覆盖哪些服务，下一题再问出现什么变化会增加开支。每个主题只回答一次。用患者口吻提问，每个问题只问一件事，直接回答，不向患者反问偏好。先回答已有外文资料是否需要翻译，不假定患者不会中文。其余问题依次说明预算包括的具体服务、哪些变化可能另收费、如何按病情选院、方案的适用条件、回国复查、哪些环节影响返程。已含服务不能再列为加项。不预设合作、行程或接诊。保留有依据的医学名称和编号。金额、日期和时长由费用明细和行程提供，文案不要自行填写。'
+    : 'Use the seven named keys in faq, one question and answer per key. Ask about covered services in one question and what could change the bill in the next. Ask one question at a time in the patient’s voice and answer it directly. Do not ask the reader to choose a topic. Cover language support, specific services in the estimate, potential extra charges, choosing a centre, suitability of an option, follow-up back home and what affects the return date. Do not count covered care as extra or assume a partnership, acceptance or travel plans. Keep supported clinical identifiers. Leave amounts, dates and durations to the bill and itinerary.'
 }
 
 export function asksForAmount(question:string) {
@@ -180,22 +181,47 @@ const englishTopics = [
   /follow[- ]?up|aftercare|home|local|discharg|return|remote|monitor|continu|check[- ]?up/i,
   /trip|stay|visit|travel|appoint|depart|itinerar|flight|abroad|china|return|journey|schedul/i,
 ]
-export function unsupportedFaqNumber(text:string, scope:string) {
+// Some providers prepend a general enquiry already answered by the
+// opening. Recognise it only if the other seven complete topics are present.
+export function extraOverview(questions:string[]) {
+  if (questions.length!==8) return -1
+  const topics = /\p{Script=Han}/u.test(questions[0]) ? topicsForFaq : englishTopics
+  const overview = /^(?:(?:这次|本次)?来华(?:就医)?(?:可以|能)(?:咨询|评估|了解)(?:和评估)?什么|what can (?:I|we) (?:ask about|discuss|assess) (?:on this visit|in China))[?？]$/iu
+  return questions.findIndex((question,i)=>overview.test(question.trim()) &&
+    topics.every((pattern,j)=>pattern.test(questions[j<i?j:j+1])))
+}
+
+// Accept an appended summary only when all seven original questions already
+// cover their own topics. An eighth distinct concern must be re-authored.
+export function repeatedEstimateQuestion(questions: string[]) {
+  if (questions.length !== 8) return false
+  const topics = /\p{Script=Han}/u.test(questions[0]) ? topicsForFaq : englishTopics
+  if (!topics.every((pattern, i) => pattern.test(questions[i]))) return false
+  const inclusions = /^(?:(?:本次|这次|我的|此次|医疗|就医|治疗|的|费用|估算|预估|预算|报价|总价|开销|价格|清单|具体|里|都){1,10}(?:包含|包括|涵盖)(?:什么|哪些)(?:具体)?(?:服务|项目|内容|费用)?|what (?:does (?:this |the |my )?(?:medical |cost )?(?:estimate|budget|price|quote) (?:include|cover)|(?:is |services are )?(?:included in|covered by) (?:this |the |my )?(?:medical |cost )?(?:estimate|budget|price|quote)))[?？]$/iu
+  return [questions[1], questions[7]].every(q => q.length <= 80 && inclusions.test(q.trim()))
+}
+
+// All narrative fields share one check. A matching identifier such as a
+// mutation name may accompany a question, family advice or comparison.
+// A dose, price, length of stay or changed result still needs its own evidence.
+export function unsupportedNarrativeNumber(text:string, scope:string, intake='') {
+  const numeric=withoutReportedTNM(withoutStatedResult(text,intake),intake)
   // An exact clinical identifier is not a quantity. A bare number after
   // "cost" or a currency code cannot become an identifier through context.
   const identifier=/\b[a-z]{1,20}(?:-[a-z]{1,20})*[-]?\d{1,3}[a-z]?(?:-[a-z]?\d{1,3}[a-z]?)?\b/gi
   const names=new Set((scope.match(identifier)??[]).map(s=>s.toUpperCase()).filter(s=>
-    !/^(?:CNY|USD|RMB|EUR|SGD|JPY|GBP|DAY|DAYS|COST|FEE|PRICE|WEEK|MONTH)/.test(s)))
-  return /\d/.test(text.replace(identifier, s=>names.has(s.toUpperCase()) ? '' : s))
+    !/^(?:CNY|USD|RMB|EUR|SGD|JPY|GBP|DAY|DAYS|COST|FEE|PRICE|WEEK|MONTH|YEAR|HOUR|DOSE|MG|ML)/.test(s)))
+  return /\d/.test(numeric.replace(identifier, s=>names.has(s.toUpperCase()) ? '' : s))
 }
-export function englishFaqIssue(index: number, question: string, answer: string, scope = '') {
+export const unsupportedFaqNumber = unsupportedNarrativeNumber
+export function englishFaqIssue(index: number, question: string, answer: string, scope = '', intake = '') {
   const subject = faqIntents[index]
   if (!subject || !question || !answer) return
   if (
     asksReader(question) || (index===4 && asksAboutStay(question)) ||
     !englishTopics[index].test(question + ' ' + answer) ||
     (index === 0 && !englishTopics[index].test(answer)) ||
-    unsupportedFaqNumber(answer,scope) || /[?]$/.test(answer) || unsupportedFaqNumber(question,scope)
+    unsupportedFaqNumber(answer,scope,intake) || /[?]$/.test(answer) || unsupportedFaqNumber(question,scope,intake)
   )
     return (
       'Rewrite the question and its answer about ' +

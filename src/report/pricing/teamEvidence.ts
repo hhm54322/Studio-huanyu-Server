@@ -1,6 +1,7 @@
 import type { z } from 'zod'
 import type { aningSchema } from '../aningSchema.js'
 import type { Evidence } from './catalog.js'
+import { matchesReference } from './references.js'
 import { departmental } from './departmentProfiles.js'
 import { approvedReference, monitorIds } from './references.js'
 import { dentalPartner } from '../dentalKnowledge.js'
@@ -76,7 +77,7 @@ const names: Record<string, Person> = {
 for (const [key, p] of Object.entries(departmental)) {
   names[key] = [p.org[0], p.org[1], p.name, p.enName, p.subject, p.enSubject]
 }
-export function teamEvidence(h: Hospital, e: Evidence, zh: boolean, specific = false) {
+export function teamEvidence(h: Hospital, e: Evidence, zh: boolean, specific = false, requestedService?:string) {
   const city = h.city.replace(/市$/, '')
   const people: Hospital['doctors'] = []
   const refs =
@@ -86,6 +87,7 @@ export function teamEvidence(h: Hospital, e: Evidence, zh: boolean, specific = f
     }) ?? []
   for (const r of refs) {
     if (r.id === 'btGeneral' && specific) continue
+    if (requestedService && !matchesReference(r.id, requestedService)) continue
     const person = names[r.id]
     if (!person) continue
     const [org, location, cn, en, subject, subjectEn] = person
@@ -104,7 +106,12 @@ export function teamEvidence(h: Hospital, e: Evidence, zh: boolean, specific = f
   }
   if (people.length) {
     const visible = people.slice(0, 2)
-    h.doctors = [...visible, ...h.doctors].slice(0, 5)
+    // The service selected for this visit must stay first. A public profile
+    // from the same hospital can describe a different clinical practice.
+    const first = h.doctors[0]
+    const selected = first?.department && first.department === first.role &&
+      first.department === h.profile && first.department === h.level
+    h.doctors = (selected ? [...h.doctors, ...visible] : [...visible, ...h.doctors]).slice(0, 5)
     h.contacts = visible.map((d) => d.role)
   }
   if (h.name === dentalPartner.name && city === dentalPartner.city) {

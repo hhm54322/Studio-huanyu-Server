@@ -104,7 +104,19 @@ const summarizeSlowFiles = (events: ReportGenerationEvent[], limit = 12) => even
   .slice(0, limit)
 
 const summarizeGroup = (mode: ReportGenerationMode | 'all', events: ReportGenerationEvent[]) => {
-  const completed = events.filter((event) => event.event === 'generation_completed')
+  const jobs=new Map<string,ReportGenerationEvent>()
+  for(const [i,event] of events.entries()){
+    if(event.event!=='generation_completed')continue
+    const id=event.mode+'/'+(event.submissionNo || 'unlinked-'+i)
+    const prior=jobs.get(id)
+    if(!prior || event.timestamp>prior.timestamp)jobs.set(id,event)
+  }
+  const completed=[...jobs.values()]
+  // Older events have no section-level telemetry. Never count them as
+  // first-pass successes simply because the field is absent.
+  const measured=completed.filter(e=>e.mode==='free' && e.sectionRetries!==undefined)
+  const first=measured.filter(e=>e.status==='generated' && e.sectionRetries===0)
+  const automatic=measured.filter(e=>e.status==='generated')
   const generated = completed.filter((event) => event.status === 'generated')
   const failed = completed.filter((event) => event.status === 'failed')
   const durations = completed.map((event) => event.durationMs || 0).filter((value) => value > 0)
@@ -115,6 +127,11 @@ const summarizeGroup = (mode: ReportGenerationMode | 'all', events: ReportGenera
   return {
     mode,
     total: completed.length,
+    measured:measured.length,
+    withoutRepair:first.length,
+    afterRepair:automatic.length-first.length,
+    firstPassRate:measured.length?formatPercent(first.length,measured.length):'—',
+    automaticRate:measured.length?formatPercent(automatic.length,measured.length):'—',
     generated: generated.length,
     failed: failed.length,
     successRate: formatPercent(generated.length, completed.length),
@@ -138,7 +155,7 @@ const summarizeGroup = (mode: ReportGenerationMode | 'all', events: ReportGenera
 }
 
 const toCsv = (rows: ReturnType<typeof summarizeGroup>[]) => {
-  const headers = ['mode', 'total', 'generated', 'failed', 'successRate', 'failureRate', 'llmGenerated', 'rulesGenerated',
+  const headers = ['mode', 'total', 'measured', 'withoutRepair', 'afterRepair', 'firstPassRate', 'automaticRate', 'generated', 'failed', 'successRate', 'failureRate', 'llmGenerated', 'rulesGenerated',
     'knowledgeGenerated', 'knowledgeEligible', 'knowledgeGeneral', 'knowledgeQualified', 'knowledgeSourcesOnly',
     'knowledgeHits', 'knowledgeMisses', 'knowledgeRejected', 'knowledgeLearned',
     'knowledgeFromSources', 'knowledgeErrors', 'avgDurationMs', 'p95DurationMs']

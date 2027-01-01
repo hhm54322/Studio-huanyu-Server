@@ -74,7 +74,7 @@ export const serviceMethods = {
   lungOp: [
     '肺叶切除（常规）/单侧',
     'Standard pulmonary lobectomy per side',
-    /肺叶切除|pulmonary lobectomy|lung lobectomy|lobectomia pulmonar|lobektomi paru/i,
+    /肺叶切除|(?:pulmonary|lung|thoracoscopic|VATS|(?:right|left) (?:upper|middle|lower)) lobectomy\b|lobectomia pulmonar|lobektomi paru/i,
   ],
   marrow: [
     '骨髓穿刺/次',
@@ -173,7 +173,7 @@ export function eligible(method: Method, text: string) {
     return false
   if (
     method === 'lungOp' &&
-    /复杂肺叶|肺叶切除(?:费)?[（(]复杂[）)]|complex lobectomy|lobectomia pulmonar complexa|lobektomi paru.{0,10}kompleks/i.test(
+    /双侧.{0,10}肺叶|复杂.{0,12}肺叶|肺叶切除(?:费)?[（(]复杂[）)]|(?:complex|bilateral)\b[^.;]{0,44}lobectomy|lobectomy[^.;]{0,24}(?:bilateral|complex)\b|lobectomia pulmonar complexa|lobektomi paru.{0,10}kompleks/i.test(
       text,
     )
   )

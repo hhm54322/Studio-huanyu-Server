@@ -1,3 +1,4 @@
+import { surgicalQuestion } from './clinicalDetails.js'
 import { alignCostCaption, patientChargeName, patientCostText, patientEstimate } from './patientCostText.js'
 import { alignPlanExplanation } from './patientComparison.js'
 import { comparisonWording, withoutInstructions } from './editorial.js'
@@ -85,7 +86,22 @@ function zhText(value:string) {
     .replace(/按本次区间询价/g,'确认个人费用')
     .replace(/^(估算范围[：:][^。；，]+)的情景(?=[，。；]|$)/,'$1')
     .replace(/(适用于[^。；，]+的)情景(?=[。；，]|$)/g,'$1情况')
-    .replace(/(?:假设性|假设的)(?=初治|评估|治疗)|(?:评估|就医)?情景(?:假设)?/g,(s)=>s.startsWith('评估')?'评估':'')
+    // A reference to a hypothetical budget still needs an object after
+    // removing internal drafting language.
+    .replace(/((?:本次)?(?:预算|估算|估价|价格|费用|金额|数字|疗程|方案|安排))(?:只作|仅作|仅作为|只作为|仅为)(?:常见|一般|常规)?(?:情景(?:假设)?|假设)?(?=[，。；！？]|$)/gu,'$1仅供参考')
+    // Keep a predicate for a quantity or duration qualified by a scenario.
+    // A global deletion used to leave “次数只是常见。” in the final PDF.
+    .replace(/(次数|天数|时长|剂量|数量|疗程|周期|用量|住院时间|治疗时间)(?:只(?:是|作)|仅(?:作|为)|为)?(?:常见|常规|一般)?情景假设(?=[。，；！？]|$)/g,'$1仅供参考，具体安排由医生根据病情决定')
+    .replace(/(?:只是|仅为|属于|为)(?:常见|常规|一般)?情景假设(?=[。，；！？]|$)/g,'仅供参考')
+    .replace(/(?:假设性|假设的)(?=初治|评估|治疗)/g,'')
+    .replace(/(评估|就医)?情景(?:假设)?/g,(term,prefix,offset,source)=>{
+      if(prefix)return prefix
+      const previous=source.slice(0,offset)
+      if(/(?:常见|常规|一般|具体|类似|不同|上述|适用的|本次的|这种|另一种)$/.test(previous))return '情况'
+      if(/(?:该|此|本|本次)$/.test(previous))return '方案'
+      if(/(?:按|为|属于|是)$/.test(previous))return '估算'
+      return ''
+    })
     .replace(/(?:可比|标准|本次|常规)?自费(?:估算)?(?:的)?预算(?:估算)?/g,'自费预算')
     .replace(/(?:假设性|仅为假设，|仅作假设，|基准为|本基准)/g,'')
     .replace(/估算(?:估算|为估算)|估价为估算|预算估算|按估算估算/g,'估算')
@@ -212,18 +228,54 @@ function budgetNote(b:Budget,lang:PatientLanguage) {
 }
 
 const emptyEstimate=(s:string)=>!s.replace(/[。；，\s]|估算|估价|费用|自费|仅供|仅作|参考|决策|非正式报价|预算|以上|以下|这[是份]|为|仅为|建模|按常规|按次|以医院账单为准|实际以医院为准|元|本次/gu,'')
-const derived=/模型|情景|口径|公开价|目录价|公示|指导价|估算依据|估价依据|费用示例|门诊示例|估算示例|照射示例|封顶示例|示例估算|常规方案按常规|常规[A-Z][A-Z0-9+-]{1,15}常规方案|评估（不是推荐）|按区间中点|基准|核价|非正式报价|未取得|资料链|系统估算|人工智能|\b(?:models?|mod[èe]l[oa]s?|model(?:l)?ed|modelad[oa]s?|scenario|ai|llm|machine[- ]generated|midpoint of each range|ponto médio dos intervalos|titik tengah (?:kisaran|julat))\b/i
+const derived=/模型|情景|口径|(?:只作|仅作|仅作为|只作为|仅为)(?=[，。；！？]|$)|公开价|目录价|公示|指导价|估算依据|估价依据|费用示例|门诊示例|估算示例|照射示例|封顶示例|示例估算|常规方案按常规|常规[A-Z][A-Z0-9+-]{1,15}常规方案|评估（不是推荐）|按区间中点|基准|核价|非正式报价|未取得|资料链|系统估算|人工智能|\b(?:models?|mod[èe]l[oa]s?|model(?:l)?ed|modelad[oa]s?|scenario|ai|llm|machine[- ]generated|midpoint of each range|ponto médio dos intervalos|titik tengah (?:kisaran|julat))\b/i
+
+// Preserve the conditional nature of a question about a hypothetical case.
+// Don't carry editorial notes into the heading or remove a clinical specimen.
+function readerContext(text:string,lang:PatientLanguage) {
+  if(lang==='en')return text
+    .replace(/,\s*not (?:by|from) (?:the )?(?:sample|example|test) (?:text|input|prompt)(?=[.;!?]|$)/gi,'')
+    .replace(/\b(?:the )?(?:sample|example|test) (?:text|input|prompt) (?:says|mentions|describes|states)(?: that)?\s+/gi,'the question concerns ')
+    .replace(/\b(?:the )?(?:user input|input|prompt) (?:says|mentions|describes|states)(?: that)?\s+/gi,'the information you provided mentions ')
+    .replace(/[,;]\s*treated only as (?:an? )?unverified self-report\b/gi,', which needs clinical confirmation')
+  if(lang==='zh')return text
+    .replace(/(?:测试文本|示例文本|样例文字|输入文本|患者输入|用户输入)(?:中)?(?:提到|提及|写到|显示|描述)(?:了)?/g,'你提到')
+    .replace(/(?:模拟病例|示例病例|测试病例|样例病例)(?:中)?(?:提到|提及|描述)(?:了)?/g,'假设情况是')
+  return text
+}
 
 // A case label is not a clinical conclusion. Some early drafts put a whole
 // assessment under "condition". Keep the complete, qualified noun phrase.
-function caseLabel(raw:string, lang:PatientLanguage) {
+function labelSubject(full:string, separators:RegExp) {
+  let depth=0
+  for (let i=0;i<full.length;i++) {
+    const c=full[i]
+    if (/[（(【\[]/.test(c)) depth++
+    else if (/[）)】\]]/.test(c)) depth--
+    else if (!depth && separators.test(c)) return full.slice(0,i)
+  }
+  return full
+}
+
+export function caseLabel(raw:string, lang:PatientLanguage) {
   if(!raw)return raw
   const full=raw.trim()
+  if(lang==='en'){
+    const name=labelSubject(full,/[;,\n]/)
+    const detail=full.slice(name.length)
+    if(name.length>=4 && name.length<=72 && /[a-z)]$/i.test(name)) {
+      if (/\bthe question concerns\b/i.test(detail)) return name+' (for review)'
+      if (/^;\s*(?:stage|type|pathology|subtype|grade|biomarkers?)\b/i.test(detail) &&
+          /need(?:s)? confirmation|to be confirmed|needs clinical confirmation/i.test(detail))
+        return name+' (details to be confirmed)'
+    }
+  }
   if(lang==='zh'){
     if(full.length<=32 && !/^(?:你|患者)|[。；：]/.test(full))return full
-    const topic=full.split(/[，；。：\n]/)[0].trim()
+    const topic=labelSubject(full,/[，；。：\n]/).trim()
       .replace(/^(?:你|患者)?自述(?:\d{1,3}岁(?:男性|女性|男|女)?[、 ]?)?(?:刚确诊|新确诊)?/,'自述')
       .replace(/^(?:你患有?|你目前记录为|你被诊断为)/,'自述')
+    if(/[（(【\[][^（）()【】\[\]]*$/.test(topic))return full
     if(topic.length<2||topic.length>32||/^(?:患者|你|自述$)|\d+岁|[\d.]{5}|(?:和|与|或|待)$/.test(topic))return full
     const qualify = (term:string) => topic.endsWith('）')
       ? topic.replace(/（([^（）]+)）$/,(_, prior:string) =>
@@ -241,6 +293,8 @@ function caseLabel(raw:string, lang:PatientLanguage) {
   if(full.length<=88)return full
   const subject=full.split(/[;\n]|\.\s+/)[0].trim()
   if(subject.length<5||subject.length>84||!/\p{L}$/u.test(subject))return full
+  if(lang==='en' && /^(?:biopsy[- ](?:confirmed|proven)|pathology[- ]confirmed|histologically confirmed)\s/i.test(subject) &&
+    !/\b(?:suspected|not confirmed|diagnosis pending|rule out|possible)\b/i.test(full))return subject
   if (/\b(?:type not yet confirmed|reported by you|not yet diagnosed|unconfirmed|unclassified)$/i.test(subject))return subject
   if(/^(?:reported|possible|suspected|self-reported|suspeita de|sugestivo de|relato de|dugaan|riwayat|disyaki|kemungkinan)\s/i.test(subject))return subject
   return full
@@ -326,7 +380,19 @@ function serviceTitle(text:string, field?:string) {
 // A pending internal check is not a useful instruction. State who can
 // answer it and what decision depends on it. Clinical uncertainty stays.
 function patientDecisionText(value:string,field:string|undefined,locale:string) {
-  if(locale==='en')return value.replace(
+  // Adjuvant describes the role of a treatment. A treatment method cannot
+  // be the mutually exclusive alternative to that role. Keep genuine
+  // comparisons such as targeted therapy versus adjuvant chemotherapy.
+  if (locale==='zh') value=value
+    .replace(/(?:用|做|选择|考虑|接受|采用)?(靶向|内分泌|免疫)(?:治疗|用药|药物|药)?(?:还是|抑或)辅助治疗(?=[，。、；？\s]|$)/gu,
+      '是否需要辅助$1治疗')
+    .replace(/(?:做|选择|接受|采用)?(放疗|化疗)(?:还是|抑或)辅助治疗(?=[，。、；？\s]|$)/gu,
+      '是否需要辅助$1')
+  if (locale==='en') value=value.replace(
+    /\b((?:targeted|endocrine|hormone|immune|radiation) (?:treatment|therapy)|immunotherapy|chemotherapy|radiotherapy) (?:or|versus|vs\.?) adjuvant (?:therapy|treatment)\b/gi,
+    '$1 as adjuvant treatment')
+  if (locale==='zh') value=value.replace(/(?:本院|我院)(?=将|会|可|的|医生|专科|评估|复核|复查|面诊|初诊|检查|医疗|就诊|收费|接诊|确认|决定|安排)/gu,'接诊医院')
+  if(locale==='en')return value.replace(/\bour hospital\b/gi,'the treating hospital').replace(
     /The key difference is that this option covers ([^,.]+) only, while a treatment option would add confirmed diagnosis, therapy and follow-up and cannot be priced from current materials\./ig,
     'This estimate covers $1 only. Once the diagnosis is clear, ask which treatments and follow-up visits you might need and what they would cost.')
   if(locale!=='zh')return value
@@ -338,9 +404,19 @@ function patientDecisionText(value:string,field:string|undefined,locale:string) 
     .replace(/为参考非报价/g,'为估算费用')
     .replace(/影像和医院书面确认进一步了解，未核实前不承诺排期或疗效/g,'影像了解可选方案，具体时间请以医院回复为准')
     .replace(/未核实你适合哪种术式/g,'需要医生评估哪种术式适合你')
-  if(field==='timingLabels')s=s.replace(/分段居住待定/g,'按每次到院安排住宿')
     .replace(/停留时长待(?:评估|定)/g,'停留时间视就诊安排而定')
   return s
+}
+
+// Archived notes may already contain a second, auto-appended sentence.
+// Preserve the meaning of the qualification before removing internal terms.
+function chargeSentences(note:string,locale:string) {
+  if(locale==='zh')return note
+    .replace(/(?:仅为|只是|属于)(?:模型)?情景(?:假设|估算)(?=\s|[，。；]|$)/g,'为预算参考')
+    .replace(/(?:尚未|未)定品种前只是范围/g,'选定药品后可进一步核对费用')
+    .replace(/([^。！？；\s])\s+(?=预约前可以先问清这笔费用包括几次。|超过套餐所含次数的部分另收费。)/g,'$1。')
+  if(locale==='en')return note.replace(/([a-z0-9)])\s+(?=Ask how many sessions this price covers\.|This fee applies only to sessions beyond those included in your plan\.)/g,'$1. ')
+  return note
 }
 
 export function patientWording(report:GeneratedReport, locale:string) {
@@ -361,9 +437,11 @@ export function patientWording(report:GeneratedReport, locale:string) {
       // Keep the patient ledger and its summary in sync. A cost increment
       // is not a clinical term such as bone or soft tissue augmentation.
       const charge=locale==='zh' && (parent==='medical'||parent==='breakdown') && k==='item' ? patientChargeName(v) : v
-      const localized=localizeSite?hospitalInChinese(charge):charge
-      const text=locale==='zh' ? priceConditions(comparisonWording(localized.replace(/覆盖义疹/g,'覆盖义齿')),field) : localized
-      const stripped=contingentCosts(withoutInstructions(text.replace(processPrefix,'')),locale)
+      const localized=localizeSite?hospitalInChinese(charge):locale==='en' ?
+        charge.replace(/This is the fastest way to (?:clarify|assess) /g,'This can help assess ') : charge
+      const sentences=field==='medicalNote' || field==='note' ? chargeSentences(localized,locale) : localized
+      const text=locale==='zh' ? priceConditions(comparisonWording(sentences.replace(/覆盖义疹/g,'覆盖义齿').replace(/不在表内(?=若涉及)/g,'不在表内。')),field) : sentences
+      const stripped=contingentCosts(withoutInstructions(readerContext(text.replace(processPrefix,''),locale)),locale)
       const plain=stripped===v&&!derived.test(v) ? v : plainText(stripped,locale)
       const clean=patientCostText(plain,field,locale)
       const caption=locale==='en' ? patientEstimate(clean,field)
@@ -371,7 +449,10 @@ export function patientWording(report:GeneratedReport, locale:string) {
       // Resolve the service and the remaining question before polishing the
       // final sentence. An archived view must not need a second render.
       const decision=field==='uncertainty' ? decisionText(caption,locale) : caption
-      const revised=patientDecisionText(decision,field,locale)
+      const stale=/^(?:比较预期改善、主要风险和恢复期需要的帮助|Compare expected improvement, key risks and support during recovery)[.。]?$/i.test(decision)
+      const b=report.aning?.budget
+      const outcome=stale && b && surgicalQuestion(b.standard,b.disease,locale)
+      const revised=outcome || patientDecisionText(decision,field,locale)
       if(revised!==v)Object.assign(value,{[k]:revised})
     }
   }
@@ -379,7 +460,33 @@ export function patientWording(report:GeneratedReport, locale:string) {
   report.disease=caseLabel(report.disease,locale)
   const b=report.aning?.budget
   if(b) {
+    b.disease=caseLabel(b.disease,locale)
     const team=report.aning?.team
+    // Only the final page and PDF supply the lead-in. Earlier validation
+    // still needs the conditional so it cannot mistake an offer for a requirement.
+    if (team) {
+      if (locale==='zh') {
+        team.optional=(team.optional || '').replace(/^(?:有则提供|如有(?:则|请)?提供)[：:，, ]*(?=[\p{L}\d])/u,'')
+        team.background=(team.background || '').replace(/^(?:需了解的个人情况|直接影响本次判断的病史信息)[：:]\s*(?=\S)/u,'')
+      } else if (locale==='en') {
+        team.optional=(team.optional || '').replace(/^If available,\s+(?:you (?:can|may) )?(?:provide|send|submit|bring|include|add)\s+(?=[a-z\d])(prior|recent|a|an|the|your|any|current|previous|existing)?\b/i,
+          (_match,first:string|undefined)=>first ? first.replace(/^[a-z]/,c=>c.toUpperCase()) : '')
+      }
+    }
+    if(team && locale==='zh' && b.guide?.faq?.length) {
+      // Never presume a language barrier. Keep the help available as an option.
+      for(const pair of b.guide.faq){
+        if(/不懂普通话或医学术语|听不懂医学术语/.test(pair[0])){
+          pair[0]='看诊时遇到不熟悉的医学术语，怎样弄清楚？'
+          pair[1]='可以请医生用日常语言说明检查结果会怎样影响治疗选择，再把下一步安排写下来。需要口译时，可提前了解时间和费用。'
+          continue
+        }
+        if(/中文沟通|语言不通|语言障碍|不会(?:说)?中文|不太会(?:说)?中文|中文不(?:够|好|流利|熟练)|听不懂中文|不懂中文|(?:不懂|不会说?|听不懂)普通话|不说中文|不熟悉中文|不擅长中文|不通中文|中文说得不好/.test(pair[0])){
+          pair[0]='怎样提前安排就诊沟通？'
+          pair[1]='预约时告诉我们你习惯使用的语言。需要口译或报告翻译时，我们可以提前核对可安排的时间与费用。'
+        }
+      }
+    }
     if(locale==='zh' && team && team.quoteNote==='' && !team.costFactors)
       team.quoteNote='确定方案后，可以请医院分别列出已包含的项目、另收费的条件和你需要自付的金额。'
     decisionCopy(b,locale)

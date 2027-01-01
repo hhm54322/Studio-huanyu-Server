@@ -1,6 +1,8 @@
+import { surgicalProcedure } from '../caseFacts.js'
+import { oralCancer } from './serviceTopics.js'
 import { hip } from './projects.js'
 import { complexImplant, complexImplantScope } from '../dentalKnowledge.js'
-import { positiveRequests } from '../serviceScope.js'
+import { positiveRequests, treatmentBudgetRequested } from '../serviceScope.js'
 
 const gastric = /胃癌|胃恶性肿瘤|(?:gastric|stomach) (?:cancer|carcinoma|adenocarcinoma)|câncer (?:gástrico|de estômago)|(?:kanser|kanker) (?:perut|lambung|gastrik)/i
 const cataract = /白内障|cataract|catarata|katarak/i
@@ -11,9 +13,11 @@ export const modulatedRadiation = /调强放疗|调强放射治疗|\bIMRT\b|inte
 
 // These are billing constraints, never a menu of treatments. A diagnosis,
 // negative history or previously completed intervention is not an order.
-export function pathwayContext(query:string, assessmentOnly = false, dual = false) {
+export function pathwayContext(query:string, assessmentOnly = false, dual = false, treatment = !assessmentOnly && (dual || treatmentBudgetRequested(query))) {
   const hints = [
-    '建档、问诊查体、阅读已有报告和书写病历若属诊查费含项，medical只列诊查费。区分初诊、病理切片复阅、影像重读、书面第二意见和多学科会诊。新开检查按需另列，已有检查能否沿用由接诊医生判断。不可据此推定减免或承诺不复查。',
+    treatment
+      ? '主表以本次所问治疗为中心。先写实施项目、计费单位和一个明确的自费假设，术式和治疗方案最终由接诊医生判断。'
+      : '建档、问诊查体、阅读已有报告和书写病历若属于诊查费含项，不单独收费。区分初诊、病理切片复阅、影像重读、书面第二意见和多学科会诊。新开检查按需另列，已有检查能否沿用由接诊医生判断。不可据此推定减免或承诺不复查。',
     '医院推荐和其他分院价格不能证明接诊或收费。复诊不得默认按专家或多学科会诊计。计价依据须匹配本次医院、地点、渠道、服务、单位和数量。以下条件仅用于核对已选服务，不能据此增加项目。',
   ]
   const service = positiveRequests(query).join(' ')
@@ -24,10 +28,14 @@ export function pathwayContext(query:string, assessmentOnly = false, dual = fals
   if (eye.test(service) || cataract.test(service))
     hints.push('眼科检查需区分按次或按眼收费，写清眼别、数量和具体检查方法。')
   if (assessmentOnly) return hints
+  if (treatment && (operation.test(service) || surgicalProcedure.test(service)))
+    hints.push('询问手术的估算应有明确术式及手术收费。项目名只写术式和计费阶段。麻醉、常规耗材、床位和护理等合并计费项写在备注，单独收费的项目另列。把术前影像和病理活检用于判断手术条件，切缘和术后病理用于讨论下一阶段。术后需另选药品和用量的辅助治疗只写在条件项目中，不并入本次手术估算。')
   if (dual) hints.push('独立门诊只涵盖专科问诊和讨论已有报告。分别填写本次问诊和后续治疗的金额。问诊价格只比较相同服务。')
-  if (complexImplant.test(service)) hints.push(complexImplantScope)
-  if (/鼎植|dingzhi/i.test(service)) hints.push('福民和罗湖分别核对，单颌套餐不能据其他门店报价认定除外项。')
-  if (/种植|植骨|植体|(?:dental |arch )?implants?\b|all[ -]?on[ -]?[46]|implan gigi|implante dent/i.test(service) &&
+  const oralTumour = oralCancer.test(service)
+  if (oralTumour) hints.push('口腔恶性肿瘤按头颈肿瘤专科评估。手术、功能重建和后续治疗分清阶段，常规牙科套餐不能用于估算肿瘤治疗。')
+  if (!oralTumour && complexImplant.test(service)) hints.push(complexImplantScope)
+  if (!oralTumour && /鼎植|dingzhi/i.test(service)) hints.push('福民和罗湖分别核对，单颌套餐不能据其他门店报价认定除外项。')
+  if (!oralTumour && /种植|植骨|植体|(?:dental |arch )?implants?\b|all[ -]?on[ -]?[46]|implan gigi|implante dent/i.test(service) &&
       /牙|颌|齿|种植|口腔|dental|teeth|tooth|arch|all[ -]?on|gigi|dent/i.test(service))
     hints.push('按牙位、颗数或颌区分种植服务，标明修复阶段。影像、临时修复、调改及复查依套餐含项核对。需要植骨时区分范围、术式和材料。')
   if (cart.test(service)) hints.push(

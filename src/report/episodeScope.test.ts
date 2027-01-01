@@ -62,14 +62,14 @@ for(const [locale,question,note,items] of [
     assert.equal(total(less.medical),null)
   })
 }
-test('no mismatched channels, institutions, quantities, existing prices or stale source',()=>{
+test('no mismatched channels, institutions, quantities, existing prices or invalid source',()=>{
   for(const wrong of ['左眼和右眼','双眼','上海其他医院','杭州','儿童','专家号','国际部','散瞳','北大','协和','private clinic',
     'kedua mata','ambos os olhos','both eyes','international clinic','invoice','正式报价','医院已报价']) {
     const b=zh()
     assert.equal(applyVisitSheet(b,'zh',evidence(),need+wrong),false,wrong)
     assert.equal(total(b.medical),null)
   }
-  for(const mod of [{checkedAt:new Date(Date.now()-8*86400000).toISOString()},{url:'https://example.org/'},{digest:'fake'}]){
+  for(const mod of [{checkedAt:new Date(Date.now()+8*86400000).toISOString()},{url:'https://example.org/'},{digest:'fake'}]){
     const e=evidence()
     Object.assign(e.references![0],mod)
     assert(!applyVisitSheet(zh(),'zh',e,need))
@@ -97,7 +97,7 @@ test('a scoped Beijing charge cannot select a Shanghai tariff, even during a sou
   assert.equal(total(b.medical),null)
   assert.doesNotMatch(JSON.stringify(b),/新华医院/)
 })
-test('restore only insufficient v4 reports with fresh, matched care evidence',()=>{
+test('stored scores are computed only from fresh, matching care evidence',()=>{
   const model=()=>({score:null,need:'鼻咽癌初治',aning:{budget:{score:null,standard:'常规IMRT',
     scoreBasis:{version:4,status:'insufficient'}},world:{routes:[]}}} as unknown as GeneratedReport)
   const refs=evidence('btImrt',clinicalServices.btImrt.url).references!
@@ -105,24 +105,55 @@ test('restore only insufficient v4 reports with fresh, matched care evidence',()
   restoreReadiness(r,refs)
   assert.equal(typeof r.score,'number')
   assert.equal(r.aning.budget.score,r.score)
-  assert(!scoreRequest(r))
+  assert(scoreRequest(r))
   const before=structuredClone(r)
-  restoreReadiness(r,[])
+  restoreReadiness(r,refs)
   assert.deepEqual(r,before)
+  restoreReadiness(r,[])
+  assert.ok(r.score! < before.score!)
+  assert.equal(r.aning.budget.scoreBasis && 'checks' in r.aning.budget.scoreBasis && 'technology' in r.aning.budget.scoreBasis.checks && r.aning.budget.scoreBasis.checks.technology,false)
   for(const action of [
     (r:GeneratedReport)=>{r.need='腰椎间盘突出'},
     (r:GeneratedReport)=>{r.aning.budget.standard='质子放疗'},
     (r:GeneratedReport)=>{Object.assign(r.aning,{alert:'urgent'})},
     (r:GeneratedReport)=>{Object.assign(r.aning.budget.scoreBasis!,{status:'mismatch'})},
     (_:GeneratedReport,f:typeof refs)=>{f[0].url='https://example.org/'},
-    (_:GeneratedReport,f:typeof refs)=>{f[0].checkedAt=new Date(Date.now()-9*86400000).toISOString()},
+    (_:GeneratedReport,f:typeof refs)=>{f[0].checkedAt=new Date(Date.now()+9*86400000).toISOString()},
   ]){
     const q=model(),f=structuredClone(refs)
     action(q,f)
     restoreReadiness(q,f)
-    assert.equal(q.score,null)
+    assert.ok(q.score!==null && q.score<before.score!)
+    assert.equal(q.aning.budget.factors && 'technology' in q.aning.budget.factors ? q.aning.budget.factors.technology : 0,0)
   }
 })
+test('the public view uses the right clinical description and preserves each conditional clause once',()=>{
+  for (const lang of ['zh','en'] as const) {
+    const cn=lang==='zh'
+    const standard=cn?'手术住院':'Surgery and admission'
+    const fee=cn?'包含手术、麻醉和住院费用。':'The estimate covers surgery, anaesthesia and a hospital stay.'
+    const detail=cn?'医生会根据病灶范围评估术式。':'The surgeon considers the extent of disease.'
+    const condition=cn?'术中若需扩大切除范围':'If the surgeon needs to extend the resection'
+    const report={budget:{
+      ...zh(),standard,standardNote:fee,standardDescription:fee,medical:[row(standard,[120,220])],
+      extras:[row(condition)],reminders:['费用范围','影响费用的情况','复查另计。'],
+    },world:{routes:[
+      {method:standard,tech:'Another institution',country:'UK'},
+      {method:standard,tech:detail,country:cn?'中国':'China'},
+    ]}} as unknown as GeneratedReport['aning']
+    patientScope(report,lang)
+    const b=report.budget
+    assert.equal(b.standardNote,fee)
+    assert.equal(b.standardDescription,detail)
+    assert.match(b.patientReminders![2],cn?/术中若需扩大切除范围，/:/If the surgeon needs to extend the resection,/)
+    assert.doesNotMatch(b.patientReminders![2],/如需术中若需|若涉及术中若需|if you need if/i)
+    assert.deepEqual(total(b.medical),[120,220])
+    const r=structuredClone(report)
+    patientScope(report,lang)
+    assert.deepEqual(r,report)
+  }
+})
+
 test('preserve clinical conditions without a second unpriced table or a false full total',()=>{
   const incomplete=zh()
   incomplete.medical=[row('手术',[100,300]),row('必要耗材')]

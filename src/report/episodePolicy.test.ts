@@ -37,6 +37,18 @@ const evidence=():Evidence=>({status:'matched',records:[],missing:[],flags:[],re
 ]})
 const optional:Record<Language,string>={zh:'可能化疗',en:'Contrast CT if needed for extent',id:'Pemeriksaan tambahan jika perlu',ms:'Ujian lanjut bersyarat',pt:'Biópsia se necessário'}
 const basic:Record<Language,string>={zh:'初诊',en:'Consultation',id:'Konsultasi awal',ms:'Konsultasi awal',pt:'Consulta inicial'}
+test('a possible repeat scan remains conditional when the first scan is already in the bill',()=>{
+  for (const lang of ['zh','en'] as const) {
+    const name=lang==='zh'?'放疗定位检查':'CT simulation'
+    const b=make(basic[lang],line(name))
+    b.extras=[line(name,null,lang==='zh'?'如需重新检查时另计。':'Only if a repeat scan is needed.')]
+    b.reminders=[basic[lang],basic[lang],basic[lang]]
+    const a={budget:b,pricing:evidence()} as unknown as Data
+    patientScope(a,lang)
+    assert.match(a.budget.patientReminders![2],lang==='zh'?/重做放疗定位检查/:/repeat of CT simulation/)
+    assert.deepEqual(total(b.medical),[100,200])
+  }
+})
 for(const lang of langs)test('patient visit has one scope and no unverified add-on amount in '+lang,()=>{
   const b=make(basic[lang],line(basic[lang]),line(optional[lang],[5000,9000]))
   b.standardNote=basic[lang]
@@ -146,7 +158,7 @@ test('different beams cannot price each other or one combined treatment option',
     assert.match(b.alternativeNote,/20/)
     e.references![0].checkedAt=old
     separateParticleOptions(b,lang,e,'鼻咽癌')
-    assert.doesNotMatch(b.alternativeNote,/17|20/)
+    assert.match(b.alternativeNote,/17.*20/)
     assert.deepEqual(total(b.medical),[100,200])
   }
   const b=make('专科评估',line('影像复核'))
@@ -170,6 +182,9 @@ test('a government course guide is neither a short-course rate nor an admission'
   assert.equal(e.budgetBasis?.source,'nhsaProton')
   e.references![0].checkedAt=old
   reconcileCourse(b,'zh',e,'鼻咽癌，尚未治疗')
+  assert.deepEqual(total(b.medical),[170100,170200])
+  e.references![0].checkedAt='invalid'
+  reconcileCourse(b,'zh',e,'鼻咽癌，尚未治疗')
   assert.equal(total(b.medical),null)
   for (const name of ['质子照射与住院','质子照射与定位费用套餐','质子照射与化疗']){
     const c=plan();c.medical[1].item=name
@@ -187,6 +202,41 @@ const ordinary=()=>{
     digest,checkedAt:now(),items:[{source:'bj',code:'LADZ0003',method:'imrt',currency:'CNY',unit:'session',amount:1900,maxUnits:24}]}] as Evidence['records']
   return e
 }
+test('a general department ceiling can inform a form-only enquiry without supplying the entire charge',()=>{
+  const example=()=>make('公立医院普通部 IMRT 常规方案',line('定位与计划'),line('IMRT全疗程照射',[8000,95000],'常规分割计价示例。计费24次，未包含加收，不代表实际账单。'))
+  for(const lang of ['zh','en'] as const) {
+    const b=example(), e=ordinary()
+    reconcileCourse(b,lang,e,'')
+    assert.equal(b.medical[1].cny,null)
+    assert.equal(total(b.medical),null)
+    assert.match(b.medical[1].note,/45,600/)
+    assert.match(b.medical[1].note,/基础照射|basic radiation delivery/)
+    assert.doesNotMatch(b.medical[1].note,/33次|33 sessions/)
+    assert.equal(e.budgetBasis?.kind,'partial')
+    e.records[0].checkedAt=old
+    reconcileCourse(b,lang,e,'')
+    assert.match(b.medical[1].note,/45,600/)
+    e.records[0].checkedAt='invalid'
+    reconcileCourse(b,lang,e,'')
+    assert.doesNotMatch(b.medical[1].note,/45,600/)
+    assert.equal(total(b.medical),null)
+  }
+  for(const request of ['', '初治鼻咽癌，常规分割33次']) {
+    const b=example()
+    b.medical[1].note+='不含定位，但包含图像引导。'
+    reconcileCourse(b,'zh',ordinary(),request)
+    assert.equal(b.medical[1].cny,null)
+    assert.doesNotMatch(b.medical[1].note,/45,600/)
+  }
+  for(const channel of ['上海','国际部','中山医院','特需','短程','复发','大分割','重离子']) {
+    const b=example()
+    b.standard=channel+b.standard
+    reconcileCourse(b,'zh',ordinary(),'')
+    assert.equal(total(b.medical),null)
+    assert.doesNotMatch(b.medical[1].note,/45,600/,channel)
+  }
+})
+
 test('a declared fraction count takes precedence over an example and conflicts cannot price a course',()=>{
   const course=()=>make('IMRT常规分割全疗程',line('放疗定位与计划'),line('IMRT照射',null))
   for(const source of ['scope','row','item']){
@@ -268,7 +318,12 @@ test('an ordinary eye visit becomes invalid as a whole if laterality or the shee
     const e=evidence()
     assert(applyVisitSheet(b,'zh',e,'右眼视力下降，希望先做初诊检查。'))
     assert.deepEqual(total(b.medical),[75,75])
-    if(need==='右眼')e.references![2].checkedAt=old
+    if(need==='右眼'){
+      e.references![2].checkedAt=old
+      assert(applyVisitSheet(b,'zh',e,'右眼视力下降，希望先做初诊检查。'))
+      assert.deepEqual(total(b.medical),[75,75])
+      e.references![2].checkedAt='invalid'
+    }
     assert(applyVisitSheet(b,'zh',e,need+'视力下降，希望先做初诊检查。'))
     assert(b.medical.every(r=>!r.cny))
     assert.equal(e.budgetBasis?.kind,'partial')
@@ -314,6 +369,7 @@ test('a renewed joint offer needs the current issuer, exact tariff, dates and im
     return b.medical[0].cny
   }
   assert.deepEqual(run([offer]),[40000,40000])
+  assert.deepEqual(run([{...offer,checkedAt:old}]),[40000,40000])
   assert.equal(run([offer],39000),null)
   assert.equal(run([offer],40000,request+' after insurance'),null)
   assert.equal(run([offer],40000,request+' at another hospital'),null)
@@ -321,7 +377,7 @@ test('a renewed joint offer needs the current issuer, exact tariff, dates and im
   assert.equal(run([offer,offer]),null)
   for(const change of [
     {url:projects.zjuKnee.url},{url:'https://example.org/x'}, {validThrough:undefined},
-    {validThrough:(year-1)+'-12-31'}, {scope:'includes implant'}, {checkedAt:old},
+    {validThrough:(year-1)+'-12-31'}, {scope:'includes implant'}, {checkedAt:'invalid'},
     {issuer:'different'}, {items:[offer.items[1]]},
   ]) assert.equal(run([{...offer,...change}]),null)
 })
@@ -444,7 +500,7 @@ test('a radiation cap is neither an evaluation price nor an entire hospital alte
       assert.ok(b.alternativeNote.includes(expected) && !b.alternativeNote.includes(wrong))
       e.references![0].checkedAt=old
       separateParticleOptions(b,lang,e,'鼻咽癌')
-      assert.doesNotMatch(b.alternativeNote,/17|20/)
+      assert.ok(b.alternativeNote.includes(expected) && !b.alternativeNote.includes(wrong))
     }
   }
   for(const note of ['首针3.5万元，后续按次，单项上限17万元，不含定位计划与支持治疗。',
@@ -712,6 +768,9 @@ for(const lang of langs)test(lang+' · registration and records belong to the sa
   assert.deepEqual(saved,b)
   e.references!.find(x=>x.id==='bjVision')!.checkedAt=old
   priceOfficeVisit(b,lang,e,request)
+  assert.deepEqual(total(b.medical),[59,59])
+  e.references!.find(x=>x.id==='bjVision')!.checkedAt='invalid'
+  priceOfficeVisit(b,lang,e,request)
   assert.equal(total(b.medical),null)
 })
 const priceEye=()=>{
@@ -828,7 +887,8 @@ test('a verified republication preserves the national course scope, reference id
   }
   for(const [url,checkedAt,need,eligible] of [
     [entry.url,now(),'鼻咽癌，尚未治疗',true],
-    [entry.url,old,'鼻咽癌，尚未治疗',false],
+    [entry.url,old,'鼻咽癌，尚未治疗',true],
+    [entry.url,'bad','鼻咽癌，尚未治疗',false],
     [entry.url+'?campaign=1',now(),'鼻咽癌，尚未治疗',false],
     [entry.url,now(),'上海某医院质子治疗',false],
     [entry.url,now(),'短程质子放疗',false],
@@ -863,5 +923,124 @@ test('a self-pay report uses the named channel, not nationality or an insurer se
     assert(!priceOfficeVisit(priceEye(),'zh',localEvidence(),'右眼检查 '+request), request)
     const c=make('质子放疗完整疗程',line('定位计划',[100,200],request),line('质子照射',null))
     assert(!reconcileCourse(c,'zh',evidence(),'鼻咽癌'), request)
+  }
+})
+
+test('a radiation tariff cannot overwrite an existing charge with a different whole treatment example',()=>{
+  const b=make('鼻咽癌调强放疗（IMRT）',line('病理会诊',[430,470]),line('分期影像',null),line('EBV DNA',null),
+    line('定位计划',null),line('IMRT照射',null),line('必要支持',null))
+  b.standardNote='普通部自费，不含化疗。'
+  const original=structuredClone(b.medical),e=ordinary()
+  reconcileCourse(b,'zh',e,'初次活检确诊鼻咽癌，希望接受IMRT')
+  assert.deepEqual(b.medical[0],original[0])
+  assert.deepEqual(b.medical.map(r=>r.item),original.map(r=>r.item))
+  assert.notEqual(e.budgetBasis?.source,'initial-npc-workup-imrt-v1')
+  assert.equal(total(b.medical),null)
+})
+
+test('collector confirmation reads one publisher twice and never turns a withdrawal into a price',async()=>{
+  const {courseBulletinCopy:copy}=await import('./pricing/courseSources.js')
+  const {referenceReader}=await import('./pricing/references.js')
+  const {PublicSourceError}=await import('./pricing/publicDocument.js')
+  const primary=courseSources.nhsaProton.url,urls:string[]=[]
+  let offline=true,adjusted=false
+  const fetch=async(url:string)=>{
+    urls.push(url)
+    if(url===primary && offline)throw new PublicSourceError('timeout')
+    const doc=(url===primary?courseSources.nhsaProton:copy).verify.join(' ')
+    return {doc:adjusted ? doc.replace('17万元','19万元') : doc,digest,checkedAt:now()}
+  }
+  const read=referenceReader('nhsaProton',fetch)
+  assert.equal((await read())?.url,copy.url)
+  offline=false
+  assert.equal((await read())?.url,copy.url)
+  assert.deepEqual(urls,[primary,copy.url,copy.url])
+  adjusted=true
+  assert.equal(await read(),null)
+  adjusted=false
+  const next=referenceReader('nhsaProton',fetch)
+  assert.equal((await next())?.url,primary)
+  offline=true
+  await assert.rejects(next())
+  assert.deepEqual(urls.slice(-2),[primary,primary])
+  assert.equal(await referenceReader('nhsaProton',async(url)=>{
+    assert.equal(url,primary)
+    throw Error('Document too large')
+  })(),null)
+  for(const reason of ['http_404','http_410','challenge','size_limit']){
+    const seen:string[]=[]
+    const removed=referenceReader('nhsaProton',async url=>{
+      seen.push(url)
+      throw new PublicSourceError(reason)
+    })
+    assert.equal(await removed(),null)
+    assert.deepEqual(seen,[primary])
+  }
+})
+
+test('clinical review, public course guidance and self-pay totals stay separate for both beams',()=>{
+  for(const lang of ['zh','en'] as const){
+    const zh=lang==='zh'
+    const standard=zh?'IMRT治疗':'IMRT treatment'
+    const b=make(standard,line(standard))
+    b.alternative=zh?'质子或重离子治疗评估':'Proton or heavy-ion assessment'
+    b.alternativeNote=zh?'仅在适应证和接诊条件允许时考虑，含定位、计划与照射。':'If eligible. Includes planning and irradiation.'
+    b.alternativeCny=[350000,650000]
+    const original=structuredClone(b),e=evidence(),need=zh?'鼻咽癌治疗':'Treatment for nasopharyngeal cancer'
+    separateParticleOptions(b,lang,e,need)
+    assert.match(b.alternative,/一个疗程|one course/i)
+    assert.doesNotMatch(b.alternative,/评估|assessment/i)
+    assert.match(b.alternativeNote,/17.*20/)
+    assert.equal(b.alternativeCny,null)
+    assert.deepEqual(b.medical,original.medical)
+    const assessment=structuredClone(original)
+    separateParticleOptions(assessment,lang,e,zh?'只想咨询粒子治疗评估费':'Assessment only')
+    assert.doesNotMatch(assessment.alternativeNote,/17|20/)
+    assert.equal(assessment.alternativeCny,null)
+    const quote=structuredClone(original)
+    quote.alternativeNote=zh?'仅含评估与复核，不含照射。':'Assessment only. Excludes irradiation.'
+    quote.alternativeCny=[4500,6800]
+    separateParticleOptions(quote,lang,e,zh?'仅评估':'Assessment only')
+    assert.deepEqual(quote.alternativeCny,[4500,6800])
+    assert.doesNotMatch(quote.alternativeNote,/17|20/)
+    e.references![0].checkedAt=old
+    separateParticleOptions(b,lang,e,need)
+    assert.match(b.alternativeNote,/17.*20/)
+    e.references![0].checkedAt='invalid'
+    separateParticleOptions(b,lang,e,need)
+    assert.doesNotMatch(b.alternativeNote,/17|20/)
+  }
+})
+
+test('a single-beam opinion stays specific, and a cost enquiry alone does not make a full course a consultation',()=>{
+  const b=make('IMRT',line('IMRT'))
+  b.alternative='质子治疗完整疗程（仅适用性评估）'
+  b.alternativeNote='仅含质子治疗适用性咨询与方案评估，不含疗程照射。'
+  separateParticleOptions(b,'zh',evidence(),'鼻咽癌，咨询质子治疗')
+  assert.match(b.alternative,/质子/)
+  assert.doesNotMatch(b.alternativeNote,/两种技术|重离子|17万元/)
+  b.alternative='质子放疗完整疗程'
+  b.alternativeNote='包括定位和全疗程照射。'
+  separateParticleOptions(b,'zh',evidence(),'鼻咽癌，只想咨询质子治疗全疗程的预算')
+  assert.match(b.alternativeNote,/17万元/)
+})
+
+test('course guidance and its heading remain inseparable when the draft appends a caveat',async()=>{
+  const {hasParticleReference}=await import('./pricing/courseBudget.js')
+  for(const [lang,draft] of [
+    ['zh','质子或重离子评估（不是推荐）'],
+    ['en','Assessment of proton or heavy-ion therapy (if indicated)'],
+  ] as const){
+    const b=make('IMRT',line('IMRT'))
+    b.alternative=draft
+    b.alternativeCny=[300000,800000]
+    b.alternativeNote=lang==='zh'?'仅在专科评估后考虑。':'Consider after specialist review.'
+    const pricing=evidence()
+    separateParticleOptions(b,lang,pricing,lang==='zh'?'鼻咽癌治疗':'Nasopharyngeal cancer treatment')
+    assert.equal(b.alternativeCny,null)
+    assert.match(b.alternative,/一个疗程|one course/i)
+    assert.equal(hasParticleReference({budget:b,pricing}as unknown as Data,lang),true)
+    b.alternative=draft
+    assert.equal(hasParticleReference({budget:b,pricing}as unknown as Data,lang),false)
   }
 })

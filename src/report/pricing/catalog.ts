@@ -170,6 +170,9 @@ export const evidence = z.object({
         digest: z.string(),
         summary: z.string(),
         summaryEn: z.string(),
+        departmentProof: z.object({
+          url:z.string().url(), digest:z.string().regex(/^[a-f0-9]{64}$/i), checkedAt:z.string().datetime(),
+        }).optional(),
         courseOffer: z.object({
           published: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
           total: z.tuple([z.number().int().positive(), z.number().int().positive()]),

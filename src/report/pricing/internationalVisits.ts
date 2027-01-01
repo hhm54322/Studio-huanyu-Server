@@ -1,5 +1,5 @@
 import { visible } from './projects.js'
-import { peripheralVaricosities } from './serviceTopics.js'
+import { oralCancer, peripheralVaricosities } from './serviceTopics.js'
 
 // Only catalogued search terms go to the public directory. Never send the intake.
 function listing(category: string, department: RegExp, term = category, required = term, topics?: RegExp) {
@@ -8,7 +8,7 @@ function listing(category: string, department: RegExp, term = category, required
       'https://www.pumch.cn/dsearchs/dockerinfo/' +
       encodeURIComponent(term) +
       '/__keshiname__/__title__/1.html',
-    match: (s: string) => s.includes(category) || !!topics?.test(s),
+    match: (s: string) => (category !== '牙科' || !oralCancer.test(s)) && (s.includes(category) || !!topics?.test(s)),
     department,
     term,
     required,
@@ -49,8 +49,10 @@ export const internationalVisits = {
   imsBrainMetastasis: listing('脑转移瘤', /^神经外科$/),
   imsGlioblastoma: listing('胶质母细胞瘤', /^神经外科$/),
   imsSpinal: listing('脊柱疾病', /^骨科$/),
+  imsRheumatology: listing('类风湿关节炎', /^(?:风湿免疫科|风湿免疫病科)$/, '类风湿关节炎','类风湿关节炎',
+    /类风湿性?关节炎|rheumatoid arthritis/i),
   imsJoint: listing('关节置换', /^骨科$/, '关节置换', '关节置换',
-    /髋(?:关节)?骨关节炎|髋关节炎|类风湿性?关节炎|股骨头(?:缺血性)?坏死|髋关节发育不良|创伤(?:后|性)关节炎|hip osteoarthritis|osteoarthritis of the hip|rheumatoid arthritis|femoral head (?:osteo)?necrosis|hip dysplasia|post[- ]traumatic arthritis/i),
+    /髋(?:关节)?骨关节炎|髋关节炎|股骨头(?:缺血性)?坏死|髋关节发育不良|创伤(?:后|性)关节炎|hip osteoarthritis|osteoarthritis of the hip|femoral head (?:osteo)?necrosis|hip dysplasia|post[- ]traumatic arthritis/i),
   imsGyn: listing('妇科肿瘤', /^(妇科肿瘤中心|妇科肿瘤|妇科|妇产科)$/),
   imsPelvic: listing('盆底疾病', /^(普通妇科中心|妇产科)$/),
   imsRetina: listing('眼底病变', /^眼科$/),
@@ -76,7 +78,7 @@ export const internationalVisits = {
   imsTrigeminal: listing('三叉神经痛', /^神经外科$/),
   imsAvm: listing('脑动静脉畸形', /^神经外科$/),
   imsAcoustic: listing('听神经瘤', /^神经外科$/, '脑肿瘤', '听神经瘤'),
-  imsTcm: listing('慢病调理', /^中医科$/, '中医调理', '慢性并发症'),
+  imsTcm: listing('中医慢病调理', /^中医科$/, '中医调理', '慢性并发症', /中医(?:药)?调理|traditional Chinese medicine for chronic/i),
   imsOropharynx: listing('口咽癌', /^耳鼻喉科$/),
   imsLiverMetastasis: listing('肝转移瘤', /^肝脏外科$/),
   imsEpilepsy: listing('癫痫', /^神经科$/),
@@ -91,7 +93,7 @@ export const internationalVisits = {
   imsWhipple: listing('胰十二指肠切除', /^基本外科$/),
   imsGallbladder: listing('胆囊切除', /^基本外科$/),
   imsStomach: listing('胃部分切除', /^基本外科$/, '胃切除', '胃部分切除术'),
-  imsSupport: listing('肿瘤辅助治疗', /^中医科$/),
+  imsSupport: listing('中医肿瘤辅助治疗', /^中医科$/, '肿瘤辅助治疗', '肿瘤辅助治疗', /中医(?:药)?辅助治疗肿瘤|traditional Chinese medicine for cancer/i),
 }
 // Confirm the specialty only. These pages neither establish treatment
 // eligibility nor quote fees, and must never be used as treatment studies.
@@ -154,10 +156,66 @@ export const consultationDepartments = {
   ),
   pkuCol: department(
     pku + 'Departments/Main/Detail_1207.html?siteId=21207',
-    /结肠切除术/,
+    /结肠切除术|结直肠癌|结肠癌|直肠癌|(?:colon|colorectal|rectal) (?:cancer|adenocarcinoma|carcinoma)/i,
     ['北京大学肿瘤医院', '胃肠肿瘤中心三病区', '结直肠癌规范化手术'],
     '北京大学肿瘤医院胃肠肿瘤中心，结直肠肿瘤外科评估',
     'Peking University Cancer Hospital, colorectal oncology consultation',
+  ),
+  shChildDental: department(
+    'https://www.shchildren.com.cn/ks/qt/ks_kqk/contents/383/2490.html',
+    /儿童齿科|儿童口腔(?:科|疾病)|(?:p(?:a)?ediatric|child(?:ren.s)?) dent(?:ist|al)/i,
+    ['上海市儿童医院','口腔科','儿童口腔疾病临床诊断治疗'],
+    '上海市儿童医院口腔科，儿童口腔疾病评估',
+    'Shanghai Children’s Hospital, paediatric dental assessment.',
+  ),
+  shChildNeuro: department(
+    'https://www.shchildren.com.cn/ks/wk/ks_sjwk/contents/318/2438.html',
+    /(?:儿童|小儿)(?:脑肿瘤|脑部肿瘤|神经系统先天畸形)|(?:p(?:a)?ediatric|childhood) brain tumou?r|brain tumou?r (?:in|of) (?:a )?child/i,
+    ['上海市儿童医院神经外科', '儿童脑肿瘤', '神经系统先天畸形'],
+    '上海市儿童医院神经外科，儿童脑肿瘤及神经系统先天畸形评估',
+    'Neurosurgery at Shanghai Children’s Hospital assesses paediatric brain tumours and congenital neurological malformations.',
+  ),
+  btSpinalMetastases: department(
+    'https://www.btch.edu.cn/ksdh/wkb/sjwk/jkjy_sjwk/0270a28d6bd64f798f97108ad0e2d844.htm',
+    /脊柱转移|椎体转移|spinal metastas(?:is|es)|metastases to the spine/i,
+    ['北京清华长庚医院神经外科','神经外科脊柱脊髓组','脊柱转移瘤外科手术治疗'],
+    '北京清华长庚医院神经外科脊柱脊髓组，可咨询脊柱转移瘤的外科评估',
+    'Beijing Tsinghua Changgung Hospital, neurosurgical assessment of spinal metastases.',
+  ),
+  btCordClinic: department(
+    'https://www.btch.edu.cn/ksdh/wkb/sjwk/ksgk_sjwk/index.htm',
+    /脊髓疾病|脊髓肿瘤|脊髓血管病|spinal cord (?:diseases?|disorders?|tumou?rs?)/i,
+    ['北京清华长庚医院神经外科','脊柱脊髓中心','脊髓肿瘤','脊髓血管病'],
+    '北京清华长庚医院神经外科，脊柱脊髓中心',
+    'Beijing Tsinghua Changgung Hospital, neurosurgery service for spine and spinal cord disorders.',
+  ),
+  pkuRenalClinic: department(
+    pku + 'Departments/Main/Detail_38.html',
+    /肾(?:细胞)?癌|(?:renal (?:cell )?|kidney )(?:carcinoma|cancer)/i,
+    ['北京大学肿瘤医院泌尿肿瘤内科','肾癌','泌尿肿瘤的内科治疗'],
+    '北京大学肿瘤医院泌尿肿瘤内科，肾癌内科治疗评估',
+    'Peking University Cancer Hospital, genitourinary medical oncology for kidney cancer.',
+  ),
+  btChronicCare: department(
+    'https://www.btch.edu.cn/ksdh/xqkyjkyxb/qkyxk/qkksgk/index.htm',
+    /慢病调理|慢(?:性)?病管理|chronic (?:condition|disease) management/i,
+    ['北京清华长庚医院全科医学科','慢性病的整体性','全科门诊'],
+    '北京清华长庚医院全科医学科，慢性病综合管理',
+    'Beijing Tsinghua Changgung Hospital, general practice for chronic disease management.',
+  ),
+  pkuSupportCare: department(
+    pku + 'Departments/Main/Detail_23.html',
+    /肿瘤(?:辅助|支持)治疗|supportive (?:care for cancer|cancer (?:care|treatment))/i,
+    ['北京大学肿瘤医院','支持治疗科','缓解症状','减轻痛苦'],
+    '北京大学肿瘤医院支持治疗科，肿瘤相关症状管理与支持',
+    'Peking University Cancer Hospital, supportive care and symptom management.',
+  ),
+  pumchRareCare: department(
+    'https://www.pumch.cn/department_hanjbyxk/',
+    /罕见病|rare diseas(?:e|es)\b/i,
+    ['北京协和医院','罕见病医学科','罕见病及疑难未诊断疾病'],
+    '北京协和医院罕见病医学科，罕见病及疑难未诊断疾病评估',
+    'Peking Union Medical College Hospital, rare diseases and complex undiagnosed conditions.',
   ),
   shChild: department(
     'https://www.shchildren.com.cn/contents/448/2768.html',
@@ -203,14 +261,14 @@ export const consultationDepartments = {
   ),
   pkuBone: department(
     pku + 'Departments/Main/Detail_1216.html',
-    /骨肉瘤|osteosarcoma/i,
+    /骨肉瘤|osteosarcoma|chondrosarcoma/i,
     ['北京大学肿瘤医院', '骨与软组织肿瘤科', '骨肉瘤规范化新辅助化疗'],
     '北京大学肿瘤医院骨与软组织肿瘤科',
     'Peking University Cancer Hospital, Bone and Soft Tissue Tumours',
   ),
   pkuNeck: department(
     pku + 'Departments/Main/Detail_1214.html',
-    /头颈鳞状细胞癌|头颈部肿瘤|头颈鳞癌|口腔癌|HNSCC/i,
+    new RegExp(oralCancer.source + '|头颈鳞状细胞癌|头颈部肿瘤|头颈鳞癌|HNSCC|head[ -]and[ -]neck (?:squamous[- ]cell )?(?:cancer|carcinoma|tumou?r)', 'i'),
     ['北京大学肿瘤医院', '头颈外科', '口腔癌', '复发的头颈部肿瘤切除后的大面积缺损'],
     '北京大学肿瘤医院头颈外科',
     'Peking University Cancer Hospital, Head and Neck Surgery',

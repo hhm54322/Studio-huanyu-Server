@@ -27,7 +27,7 @@ const snapshot = (id: string, value: Checked) =>
   createHash('sha256').update(JSON.stringify(['report-source-v1', id, value])).digest('hex')
 const validId = (id: string) => /^[a-zA-Z0-9_-]+$/.test(id)
 const interrupted = (reason?: string) =>
-  /^(ETIMEDOUT|ECONNRESET|ECONNREFUSED|truncated|ENOTFOUND|EAI_AGAIN|ABORT_ERR|timeout|empty_schedule|http_(408|429|502|503|504))$/.test(reason ?? '')
+  /^(ETIMEDOUT|ECONNRESET|ECONNREFUSED|truncated|ENOTFOUND|EAI_AGAIN|ABORT_ERR|timeout|empty_schedule|older_publication|challenge|size_limit|ERR_TLS_CERT_ALTNAME_INVALID|transport_or_decode|http_(401|403|408|429|5\d\d))$/.test(reason ?? '')
 
 export class SourceStore<T extends Checked> {
   private running = new Map<string, Promise<T | null>>()
@@ -37,13 +37,11 @@ export class SourceStore<T extends Checked> {
     // Only for issuers with a machine-checked ISO issue date or month.
     private published?: (row: T) => string | undefined,
     private accepts: (id: string, row: T) => boolean = () => true,
-    private lifetime = refreshInterval + hour,
   ) {}
 
   private eligible(id: string, row: T) {
     try {
-      const age = this.now() - Date.parse(row.checkedAt)
-      return age >= 0 && age < this.lifetime && /^[a-f0-9]{64}$/i.test(row.digest) &&
+      return Date.parse(row.checkedAt) <= this.now() && /^[a-f0-9]{64}$/i.test(row.digest) &&
         this.accepts(id, row)
     } catch {
       return false
@@ -156,8 +154,9 @@ export class SourceStore<T extends Checked> {
         if (i < 2) await new Promise((resolve) => setTimeout(resolve, i === 0 ? 350 : 2000))
       }
     }
-    // A transient failure may not extend the previous validity window.
-    // Conflicts, withdrawals and failed confirmation immediately unpublish.
+    // Polling and serving are independent. A failed request leaves the
+    // verified publication and its original check time intact. Never revive
+    // a withdrawn entry or substitute an unconfirmed revision.
     const published = value ?? (!sawRevision && interrupted(reason) ? this.publishedValue(id, prev) : null)
     const state: State<T> = {
       publication: published ? snapshot(id, published) : undefined,

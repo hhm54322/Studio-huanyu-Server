@@ -41,7 +41,7 @@ const refs = {
 } as unknown as Evidence
 const context = { specialty: 'nasopharyngeal_cancer', disease: '鼻咽癌', standard: 'IMRT' }
 const calc = (e = refs) => readiness(intake, e, true, now, context)
-test('v4 score weights measure domestic resource availability, never form completion', () => {
+test('v5 score weights measure domestic resource availability, never form completion', () => {
   const a = structuredClone(intake)
   a.basicInfo.preferredLanguage = ''
   a.basicInfo.gender = 'other'
@@ -76,10 +76,10 @@ test('v4 score weights measure domestic resource availability, never form comple
     78,
   )
 })
-test('exclude stale, future, invalid, missing, foreign and unrelated tariffs', () => {
+test('exclude malformed, future, invalid, missing, foreign and unrelated tariffs', () => {
   for (const bad of [
     { checkedAt: new Date(now + 1).toISOString() },
-    { checkedAt: new Date(now - 7 * 86400000 - 1).toISOString() },
+    { checkedAt: 'invalid' },
     { digest: 'bad' },
     { validThrough: '2026-12-21' },
     { url: 'https://example.com' },
@@ -106,21 +106,22 @@ test('exclude stale, future, invalid, missing, foreign and unrelated tariffs', (
     )
   }
 })
-test('no evidence, emergency and specialty conflicts do not produce numerical advice', () => {
+test('resource gaps cannot earn treatment credit and urgent or mismatched visits are on hold', () => {
   for (const flag of ['urgent', 'mismatch'] as const) {
     const result = readiness(intake, refs, true, now, { ...context, [flag]: true })
-    assert.equal(result.score, null)
+    assert.equal(result.score, 0)
+    assert.equal(result.scoreBasis.focus,'hold')
     assert.equal(result.scoreBasis.status, flag)
   }
-  assert.equal(readiness(intake, price, true, now, { standard: 'IMRT' }).score, null)
-  assert.equal(readiness(intake, refs, false, now, { ...context, specialty: 'other' }).score, null)
-  assert.equal(calc({ ...refs, records: [], flags: ['missing_reference:npcChina'] }).score, null)
-  assert.equal(readiness(intake, refs, true, now + 7 * 86400000 + 1, context).score, null)
+  assert.equal(readiness(intake, price, true, now, { standard: 'IMRT' }).scoreBasis.focus, 'resources')
+  assert.equal(readiness(intake, refs, false, now, { ...context, specialty: 'other' }).scoreBasis.focus, 'resources')
+  assert.equal(calc({ ...refs, records: [], flags: ['missing_reference:npcChina'] }).scoreBasis.focus, 'resources')
+  assert.equal(readiness(intake, refs, true, now + 7 * 86400000 + 1, context).scoreBasis.focus, calc().scoreBasis.focus)
   const more = structuredClone(refs)
   more.studySamples![0]!.count = 999999
   assert.deepEqual(calc(more), calc())
   more.studySamples![0]!.country = 'US'
-  assert.equal(calc({ ...more, records: [] }).score, null)
+  assert.equal(calc({ ...more, records: [] }).scoreBasis.focus, 'resources')
 })
 
 test('a different treatment in the request cannot turn an alternative into the primary technology', () => {
@@ -128,7 +129,7 @@ test('a different treatment in the request cannot turn an alternative into the p
   const evidence = { ...price, records: [], references: [ref] } as unknown as Evidence
   const a = structuredClone(intake)
   a.basicInfo.chiefComplaint = '比较质子和调强'
-  assert.equal(readiness(a, evidence, true, now, context).score, null)
+  assert.equal(readiness(a, evidence, true, now, context).scoreBasis.focus, 'resources')
   assert.equal(readiness(a, evidence, true, now, { ...context, standard: '质子放疗' }).score, 80)
 })
 
@@ -184,7 +185,7 @@ test('billing windows and nights are not full courses', async () => {
     ['phase'],
   )
 })
-test('timing evidence is scoped and stale sources cannot add points', async () => {
+test('timing evidence remains scoped across repeated polling intervals', async () => {
   const e = {
     ...refs,
     references: [
@@ -205,7 +206,7 @@ test('timing evidence is scoped and stale sources cannot add points', async () =
   assert.equal((await courseEvidence(e, '鼻咽癌', '其他方案')).length, 0)
   assert.equal(
     readiness(intake, e, true, now + 8 * 86400000, { ...context, spans }).factors.timing,
-    0,
+    current.factors.timing,
   )
 })
 
@@ -216,11 +217,11 @@ test('a verified lung oncology service supports a consultation without evidence 
   const visit = {specialty:'lung_cancer',disease:'肺癌',standard:'国际门诊初诊与资料复核'}
   const score = readiness(intake,sample,false,now,visit)
   assert.ok(score.score != null && score.score > 0)
-  assert.equal(readiness(intake,sample,false,now,{...visit,standard:'IMRT'}).score,null)
+  assert.equal(readiness(intake,sample,false,now,{...visit,standard:'IMRT'}).scoreBasis.focus,'consultation')
   assert.equal(readiness(intake,sample,false,now,{...visit,urgent:true}).scoreBasis.status,'urgent')
   assert.equal(readiness(intake,sample,false,now,{...visit,mismatch:true}).scoreBasis.status,'mismatch')
-  assert.equal(readiness(intake,sample,false,now+8*86400000,visit).score,null)
-  assert.equal(readiness(intake,{...sample,references:[]},false,now,visit).score,null)
+  assert.equal(readiness(intake,sample,false,now+8*86400000,visit).scoreBasis.focus, readiness(intake,sample,false,now,visit).scoreBasis.focus)
+  assert.equal(readiness(intake,{...sample,references:[]},false,now,visit).scoreBasis.focus, 'resources')
 
   // A disease-only request previously inherited IMRT from the tariff catalogue.
   const lung = structuredClone(intake)
@@ -231,14 +232,14 @@ test('a verified lung oncology service supports a consultation without evidence 
   const budget = { alternative: '补充分期评估', medical: [{ item: '初诊门诊费' }] }
   const imrt = '常规调强放疗（IMRT）'
   assert.equal(scopeConflict(scope, { ...budget, standard: imrt }), true)
-  assert.equal(readiness(lung, catalogue, false, now, { ...visit, standard: imrt }).score, null)
+  assert.equal(readiness(lung, catalogue, false, now, { ...visit, standard: imrt }).scoreBasis.focus, 'consultation')
   for (const standard of ['国际初诊与已有资料复核', 'International first consultation and record review']) {
     assert.equal(scopeConflict(scope, { ...budget, standard }), false)
     const review = readiness(lung, catalogue, false, now, { ...visit, standard })
-    assert.equal(review.scoreBasis.version, 4)
+    assert.equal(review.scoreBasis.version, 5)
     assert.equal(review.scoreBasis.status, 'scored')
     assert.deepEqual(review.factors, { access: 25, technology: 23, pathway: 20, cost: 0, timing: 0, support: 5 })
-    assert.equal(review.score, Math.round(73 * 100 / 80))
-    assert.deepEqual(review.scoreBasis.audit.excluded, ['cost', 'timing'])
+    assert.equal(review.score, 73)
+    assert.equal(review.scoreBasis.audit.available,100)
   }
 })

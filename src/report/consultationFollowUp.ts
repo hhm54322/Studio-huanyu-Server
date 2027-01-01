@@ -1,5 +1,53 @@
+import { careDirection } from './careDirection.js'
+import { inferredDuration } from './guideCards.js'
+import { definiteLargest } from './patientCostText.js'
 import { patientQuestions } from './patientQuestions.js'
 import { patientCopy, visitStage, type Budget, type PatientLanguage } from './patientContext.js'
+
+// For a single priced visit, the remaining question is what might be
+// needed beyond it. The same action belongs in the guide and comparison.
+export function firstVisitFollowUp(b:Budget, lang:'zh'|'en') {
+  const field=careDirection(b,lang)
+  if(lang==='zh'){
+    const doctor=field && /科$/.test(field) && field.length<=12 ? field+'医生' : '专科医生'
+    return '如有需要，你可以选择付费专业评估。我们可帮你匹配'+doctor+'，核对初诊和可能的检查费用。'
+  }
+  const doctor=field && field.length<=50 && !/\p{Script=Han}/u.test(field)
+    ? 'a specialist in '+field.replace(/^[A-Z](?=[a-z])/,s=>s.toLowerCase()) : 'a specialist'
+  return 'An optional paid review can help you find '+doctor+' and check the visit fee and the cost of any tests you may need.'
+}
+
+// The product offer is determined by the selected service and provider
+// direction. Never ask a model to decide whether the service is paid, or
+// imply a confirmed appointment or a binding price.
+export function nextReview(b:Budget, lang:'zh'|'en') {
+  const stage=visitStage(b)
+  if (stage==='consultation' && b.medical.length===1 && !b.screeningOffers) return firstVisitFollowUp(b,lang)
+  const zh=lang==='zh'
+  const lead=careDirection(b,lang)
+  const field=lead && !/[\d%:：，。、]/.test(lead) ? lead : ''
+  const row=b.medical.find(m=>!m.cny) ?? definiteLargest(b.medical)
+  const label=(row?.item || b.standard).trim()
+  const short=label.length<=(zh?16:55) && !inferredDuration(label) && !/\d|[\n。；、:：;!?%％¥$]|unknown|未定|另计|待确认|分开|收费范围|^\s*[-—]\s*$/i.test(label)
+  const multiple=stage==='radiation' && /(?:保乳|手术|切除术|lumpectomy|surgery|resection)/i.test(b.standard)
+  const scope=short ? label : ({
+    consultation:['初诊和补查','the visit and any further tests'],
+    planning:['评估和制订方案','assessment and planning'],
+    surgery:['手术及相关住院','the operation and related hospital care'],
+    radiation:multiple?['手术和放疗','surgery and radiation therapy']:['放疗各阶段','each stage of radiation therapy'],
+    cell:['细胞制剂和院内服务','the cell product and hospital services'],
+    implant:['种植和后续修复','implant placement and restoration'],
+    treatment:['各阶段诊疗','each stage of care'],
+  } as const)[stage][zh?0:1]
+  if (zh) {
+    const doctor=field.endsWith('科') && field.length<=10 ? field+'医生' : '专科医生'
+    return '如需付费专业评估，我们可帮你匹配'+doctor+'，核对'+scope.replace(/(?:的)?(?:费用|费)$/,'')+'的费用。'
+  }
+  const doctor=field && field.length<=52 && !/\p{Script=Han}/u.test(field) ?
+    'a specialist in '+field.replace(/^[A-Z](?=[a-z])/,s=>s.toLowerCase()) : 'a specialist'
+  const expense=short?'what the estimate for “'+scope.replace(/\.$/,'')+'” covers':'the cost of '+scope
+  return 'An optional paid review can help you find '+doctor+' and check '+expense+'.'
+}
 
 // Keep the original writer's answer whenever it is usable. When an archive
 // contains a sales promise or a mandatory checklist, recover a useful action
@@ -9,8 +57,8 @@ export function consultationFollowUp(b:Budget,lang:PatientLanguage,request:strin
   const goals=new Set(patientQuestions(request).map(q=>q.name))
   const stage=visitStage(b)
   if(b.medical.some(m=>!m.cny))return tx(
-    '先问清“'+item+'”需要另付多少，才能判断整个疗程是否在预算内。我们可以帮你向接诊团队了解这一项和适用条件。',
-    'Ask how much to allow for “'+item+'” before deciding whether the full course fits your budget. We can help you check the cost and eligibility with the treating team.',
+    '付费专业评估可帮你联系相关专科医生，核对“'+item+'”的适用条件和费用。',
+    'An optional paid review can help you find a specialist to check whether “'+item+'” applies and what to budget for it.',
     'Antes de decidir se o tratamento cabe no orçamento, pergunte quanto reservar para “'+item+'”. Podemos consultar a equipe sobre o preço e as condições de acesso.',
     'Tanyakan berapa biaya “'+item+'” sebelum memutuskan apakah anggaran cukup untuk seluruh perawatan. Kami bisa membantu menanyakan biaya dan persyaratannya kepada tim dokter.',
     'Tanya anggaran kos “'+item+'” sebelum menilai sama ada bajet mencukupi untuk keseluruhan rawatan. Kami boleh membantu menyemak kos dan syaratnya dengan pasukan rawatan.')

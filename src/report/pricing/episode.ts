@@ -185,7 +185,7 @@ export function reconcileJointEpisode(b:Episode,lang:Language,e:EpisodeEvidence,
   const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10)
   const verified=packages.length===1 && requested && !hasOtherSite(request.replace(site,'')) && source &&
     approvedUrl(issuer,source.url) && source.issuer===meta.name && source.scope===meta.scope && source.date===meta.date &&
-    currentReference(source,source.url) && Date.now()-Date.parse(source.checkedAt)<6*3600000 &&
+    currentReference(source,source.url) &&
     validPackageTerm(source.validThrough,today) && tariff && tariff.currency==='CNY' && tariff.unit==='case' &&
     Number.isSafeInteger(tariff.amount) && tariff.amount>0 && same(packageRow.cny,[tariff.amount,tariff.amount]) &&
     !payerMismatch && !/普通部|普通门诊|ordinary department|general department/i.test(need+' '+b.standardNote) &&

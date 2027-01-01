@@ -1,5 +1,5 @@
-import { diseases } from './knowledgeBase.js'
-import { consultationAliases, consultationTopics } from './consultationTopics.js'
+import { briefTopic, briefSpecialty, serviceInquiry } from './briefCatalogue.js'
+import { consultationAliases, consultationTopics,formOnlyTopic,consultationTopic } from './consultationTopics.js'
 import { currentSymptoms } from './currentSymptoms.js'
 import { paediatricRequest } from './pricing/serviceTopics.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
@@ -38,8 +38,11 @@ const formSpecialties = [
 export const consultationNames=[...consultationTopics,...additionalTopics]
 
 export function selectedTopic(purpose:string|undefined|null,language:KnowledgeLanguage) {
-  if(!purpose || purpose==='other' || !Object.hasOwn(diseases,purpose))return
-  const topic=diseases[purpose].label
+  if(!purpose || purpose==='other')return
+  const topic=briefSpecialty(purpose)?.label
+  if(!topic)return
+  const chosen=briefTopic(purpose)
+  if(chosen && (language==='zh'||language==='en'))return {topic,label:chosen[language==='en'?1:0],language}
   const label=[...additionalTopics,...formSpecialties,...consultationTopics].find(row=>row[0]===topic)?.[languages.indexOf(language)]
   if(label)return {topic,label,language}
 }
@@ -69,6 +72,18 @@ function directoryEntry(value:string) {
 }
 export function consultationLabel(value:string, language:KnowledgeLanguage) {
   return directoryEntry(value)?.[languages.indexOf(language)]
+}
+
+// An exact form selection can refine its own parent service on an
+// assessment. Never replace a clinical narrative or another organ.
+export function consultationFocus(request:string, heading:string, language:KnowledgeLanguage) {
+  const selected = directoryEntry(consultationTopic(request))
+  if (!selected) return
+  const parent = formSpecialties.find(names => names.some(s=>normal(s)===normal(heading)))?.[0]
+  const matches = selected[0]===consultationLabel(heading,'zh') ||
+    /^(?:综合医学评估|general medical (?:assessment|evaluation))$/i.test(heading) ||
+    (parent && serviceInquiry(selected[0]).includes(parent))
+  if (matches) return selected[languages.indexOf(language)]
 }
 
 // Used for topic matching only, never for visible prose or price retrieval.
@@ -180,6 +195,17 @@ function recognize(input:ReportSubmissionInput,allowQualified:boolean):Knowledge
       'middle_east','australia_new_zealand'].includes(s)))return
   // A selected topic without narrative is a general enquiry. It supplies
   // neither symptoms nor a diagnosis. Keep it separate from specific goals.
+  const form=formOnlyTopic(p.chiefComplaint)
+  if(form){
+    const selected=selectedTopic(p.visitPurpose,languages[idx])
+    if(selected && selected.topic===form)return {...selected,goals:[],selectionOnly:true}
+    // A narrower selection under a general umbrella requires its own scope.
+    const label=consultationNames.find(row=>row[0]===form)?.[idx]
+    if(label && ((p.visitPurpose==='dental' && /种植牙|All-on/i.test(form)) ||
+      (p.visitPurpose==='lung_cancer' && /小细胞肺癌/.test(form))))
+      return {topic:form,label,language:languages[idx],goals:[],selectionOnly:true}
+    return
+  }
   if(!q){
     if(p.chiefComplaint?.trim())return
     const selected=selectedTopic(p.visitPurpose,languages[idx])

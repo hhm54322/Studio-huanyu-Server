@@ -112,8 +112,8 @@ export async function consultationOwner(db: Store, request: FastifyRequest) {
 export async function canReadReport(request: FastifyRequest, row: {
   portal_account_id: string | null; portal_scope: string | null; report_status: string
 }) {
-  // Keep previously issued links working, without claiming legacy records by email.
-  if (!row.portal_account_id) return row.report_status === 'generated'
+  // An old reference number (or a matching email) is not proof of ownership.
+  if (!row.portal_account_id || !readCookie(request) || !allowedOrigin(request)) return false
   const current = await transact(db => session(db, request), true)
   return current?.uid === row.portal_account_id &&
     (current.verified ? row.portal_scope === null : row.portal_scope === current.scope)
@@ -165,11 +165,11 @@ async function recordAssessment(db: Store, profile: Profile, type: ReportType, n
 
 export async function completePortalReport(request: FastifyRequest, reply: FastifyReply | undefined,
   type: ReportType, number: string, report: unknown, profile: Profile, ref?: string,
-  pendingSession?: ReturnType<typeof newPortalSession>) {
+  pendingSession?: ReturnType<typeof newPortalSession>, requireSession = false) {
   const email = profile.email.toLowerCase()
   const cookie = await transact(async db => {
     const current = await session(db, request)
-    if (!reply && !current && !pendingSession) throw new ChannelError('SESSION_EXPIRED', 401)
+    if (!current && !pendingSession && (!reply || requireSession)) throw new ChannelError('SESSION_EXPIRED', 401)
     if (current && current.email !== email) throw new ChannelError('EMAIL_MISMATCH', 409)
     let account = await patientAccount(db, email)
     const linkedPatient = account?.patient || (current?.verified ? current.patient_id : null)
@@ -193,6 +193,13 @@ export async function completePortalReport(request: FastifyRequest, reply: Fasti
     return login?.cookie
   })
   if (cookie && reply) appendSetCookie(reply, cookie)
+}
+
+export function reportIdentity(request:FastifyRequest) {
+  return transact(async db=>{
+    const current=await session(db,request)
+    return { email:current?.email ?? null }
+  },true)
 }
 
 export function myServices(request: FastifyRequest) {

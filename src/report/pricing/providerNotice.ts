@@ -69,13 +69,13 @@ function describeService(r: GeneratedReport, lang: PatientLanguage, refs: Source
     const [record,duplicate]=refs.filter(ref => ref.id===id)
     if (!record || duplicate || !approvedReference(id,record.url) || !/^[a-f0-9]{64}$/i.test(record.digest)) continue
     const age=Date.now()-Date.parse(record.checkedAt)
-    if (!Number.isFinite(age) || age<0 || age>6*3600000) continue
+    if (!Number.isFinite(age) || age<0) continue
     const cards=r.aning.team.hospitals.filter(h => serviceSource(h)===id)
     if (cards.length!==1) continue
     const h=cards[0]
     if (id==='shJiahui') {
-      h.profile=lang==='zh' ? '嘉会国际肿瘤中心接诊过来自海外的淋巴瘤和骨髓瘤患者。可自费，也可咨询商业保险结算。' :
-        'The centre has treated international patients with lymphoma or myeloma. You can pay directly or ask about private insurance.'
+      h.profile=lang==='zh' ? '嘉会国际肿瘤中心接诊过来自海外的淋巴瘤和骨髓瘤患者。' :
+        'The centre has treated international patients with lymphoma or myeloma.'
       h.tech=lang==='zh' ? '可请团队评估是否适合 CAR-T 治疗。询价时，可分别了解药品费和住院等医疗服务费。' :
         'Ask the team whether CAR-T is an option for you and what you would pay for the cell product and for hospital care.'
     } else {
@@ -115,7 +115,7 @@ function attachProduct(r:GeneratedReport,lang:PatientLanguage,refs:Source[],inpu
   if(duplicate)return
   if(!record || !approvedReference(id,record.url) || !/^[a-f0-9]{64}$/i.test(record.digest))return
   const age=Date.now()-Date.parse(record.checkedAt)
-  if(!Number.isFinite(age)||age<0||age>6*3600000)return
+  if(!Number.isFinite(age)||age<0)return
   const matched=r.aning.team.hospitals.filter(site)
   if(matched.length!==1)return
   const tx=patientCopy(lang)
@@ -244,7 +244,7 @@ function attachCourse(r:GeneratedReport,lang:PatientLanguage,refs:Source[],input
   if(!offer)return
   const {published,label,total,product,admissions}=courseAmounts(lang,offer)
   const age=Date.now()-Date.parse(source.checkedAt)
-  if(!Number.isFinite(age)||age<0||age>6*3600000)return
+  if(!Number.isFinite(age)||age<0)return
   const h=r.aning.team.hospitals.find(shanghaiCentre)
   const tx=patientCopy(lang)
   const b=r.aning.budget

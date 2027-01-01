@@ -1,7 +1,6 @@
 // Use named fields on the wire so missing or shuffled cards cannot change the
 // meaning of the fixed display order. The public report contract stays intact.
 export const cardFields = {
-  timingLabels: ['stay', 'firstVisit', 'course'],
   captions: ['budget', 'stay', 'firstVisit', 'course'],
   family: ['atVisit', 'daily', 'rest'],
   serviceIntro: ['writtenOpinion', 'videoConsultation', 'multidisciplinaryReview'],
@@ -27,18 +26,52 @@ export function cardShape(key: Card) {
   )
 }
 
+function familyCard(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  const item = value as Record<string, unknown>
+  const fields = Object.keys(item).filter(k => k !== 'title')
+  if (fields.length !== 1 || !['advice', 'description', 'answer'].includes(fields[0])) return value
+  const body = item[fields[0]]
+  return typeof item.title === 'string' && typeof body === 'string' ? [item.title, body] : value
+}
+
 export function readCards(key: Card, value: unknown) {
+  if (key === 'family' && Array.isArray(value)) return value.map(familyCard)
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value
   const row = value as Record<string, unknown>
   const fields = cardFields[key]
   if (Object.keys(row).length !== fields.length || fields.some((k) => !Object.hasOwn(row, k)))
     return value
-  return fields.map((field) => {
-    const part = row[field]
-    if (key !== 'family' || !part || typeof part !== 'object' || Array.isArray(part)) return part
-    const item = part as Record<string, unknown>
-    return [item.title, item.advice]
+  return fields.map((field) => key === 'family' ? familyCard(row[field]) : row[field])
+}
+
+// A quoted billable quantity belongs to its own priced service.
+// It cannot justify a stay, a new quantity, or a recommended treatment time.
+export function withoutBilledQuantity(text:string,names:readonly string[]) {
+  if (!/费用|预算|开支|报价|支出|另计|估价|\b(?:costs?|budget|quote|fees?|expense|estimate)\b/i.test(text))return text
+  // A count of priced radiation fractions is not a new dose, a
+  // treatment recommendation or a promise about the length of the stay.
+  // Remove it only from the validation copy of a fee statement.
+  const fractions = /(?<![\d.,%])(\d+)\s*次(?:调强放疗|放疗|照射)|\b(\d+)[ -](?:(?:radiation|radiotherapy|IMRT) )?fractions?\b/giu
+  const billed = new Set(names.filter(name=>!/最多|计费上限|不超过|up to|maximum|cap of/i.test(name))
+    .flatMap(name=>Array.from(name.matchAll(fractions),m=>m[1]||m[2])))
+  if (billed.size) text=text.replace(fractions,(phrase,cn,en,offset)=>{
+    const before=text.slice(0,offset).split(/[。！？；.!?;\n]/).pop() || ''
+    return billed.has(cn||en) &&
+      /(?:费用|估算|预算|报价)(?:仅|只|已)?(?:包含|含|涵盖|计入|按|包括)|(?:fee|budget|quote|estimate|cost) (?:includes?|covers?|allows? for)/i.test(before) &&
+      !/建议|推荐|医嘱|需要接受|必须|每天|每周|recommend|require|daily|weekly|should|must/i.test(before)
+      ? ' ' : phrase
   })
+  for(const name of names) {
+    if(!/(?:药|用量|给药|免疫|靶向|化疗|注射|medication|tablets?|drug|therapy|infusion)/i.test(name) ||
+       !/(?:个?月|months?)/i.test(name) || /(?:住院|停留|居住|在华|回国|stay|hospitali[sz]ation)/i.test(name))continue
+    const parts=text.split(name)
+    if(parts.length!==2)continue
+    const [left,right]=parts
+    if (/(?:[“「『"']|主要开支是|主要支出是|最大一项是|(?:expense|cost) is )$/i.test(left) &&
+       (!right || /^[”」』"']|^(?:[。.]$)/.test(right)))return left+' '+right
+  }
+  return text
 }
 
 // Reject invented time spans even when written in words instead of digits.
@@ -51,75 +84,27 @@ export function inferredDuration(text: string) {
   return durationPattern.test(text)
 }
 
-export function overlappingAdvice(draft: Record<string, unknown>, locale: string) {
-  const pure = (v: unknown) => String(v ?? '').replace(/[\s\p{P}]/gu, '')
-  const priority = pure(draft.priority)
-  const uncertainty = pure(draft.uncertainty)
-  const limit = locale === 'zh' ? 12 : 60
-  for (let i = 0; i <= priority.length - limit; i++) {
-    const fragment = priority.slice(i, i + limit)
-    if (uncertainty.includes(fragment)) return fragment
-  }
-  return ''
-}
-
-export function timingLabelIssue(index: number, text: string, locale: string, hasPeriod: boolean) {
-  if (inferredDuration(text))
-    return '没有个人日期依据，不推测几天、几周或几个月。只说安排的确认条件。'
-  // When a verified duration is unavailable, the value still needs to
-  // answer the question above it. A second heading supplies no information.
-  const label = text
-    .toLowerCase()
-    .replace(/[\p{P}\s]+/gu, ' ')
-    .trim()
-  if (
-    /^(?:(?:length of |time in |in )?(?:china )?stay(?: in china)?|time in china|(?:first |initial )?(?:visit|appointment|consultation)|(?:care|treatment|therapy|visit)(?: plan| schedule| timing| pathway| course| duration| cycle)?|在华停留(?:时间)?|初诊时间|见医生时间|治疗节奏|治疗周期|疗程安排|tempo de permanência|primeira consulta|duração do tratamento|tempoh penginapan|lama tinggal|kunjungan pertama|rawatan|jadwal perawatan)$/.test(
-      label,
+// An invitation to use available records must not turn into a requirement
+// to complete a file. Only rewrite the optional invitation, never a clinical
+// order, a requirement for surgery or a provider's documented booking rule.
+export function recordInvitation(text: string, locale: string) {
+  if (locale === 'zh')
+    return text.replace(
+      /(?<!不|才|方|只|仅|必|需|可)可以?(?:先)?(?:把|将)?(?:备齐|带齐|收齐|准备好)(?:全部|所有)?(?:病历资料|医疗资料|检查报告|资料|病历)(?:后|，)?(?:再)?(?=来?咨询|联系(?:医生|我们))/gu,
+      '可先用已有资料',
     )
-  )
-    return [
-      'State when the time in China can be decided. Give an answer, not a title.',
-      'Explain how the first visit is scheduled. Do not repeat the heading.',
-      'Say what determines the next step or the pace of care. Do not repeat the heading.',
-    ][index]
-  if (/^(?:(?:停留|初诊|周期|治疗|费用|日期|时间|排期|安排|时长|疗程)*待(?:定|确认|核实|安排)|(?:to be |not yet )?(?:determined|confirmed)|tbc|tbd|pending|unknown|pending confirmation)$/i.test(label))
-    return locale === 'zh' ? '说明由谁或根据什么安排，不使用空缺标记。' : 'Give the deciding factor or who confirms it.'
-  if (locale !== 'zh') return ''
-  const limit = index === 2 && hasPeriod ? 10 : 7
-  const length = Array.from(text).length
-  const topic = ['停留', '初诊预约', '治疗节奏'][index]
-  if (length > limit)
-    return (
-      '当前' +
-      length +
-      '字，过长。用不超过' + limit + '字直接回答' +
-      topic +
-      '由什么决定。保留必要条件。'
+  if (locale === 'en')
+    return text.replace(
+      /\b(you (?:can|may)) (?:first )?(?:collect|gather|bring) all (?:of )?(?:your |the )?(?:medical )?(?:records|documents|reports) (?:to (?:make an (?:enquiry|inquiry)|ask us|contact us)|for (?:an |your )?initial (?:enquiry|inquiry))\b/giu,
+      '$1 start an enquiry with the records you have',
     )
-  if (/如何|怎么|多久|几时|[？?]/.test(text))
-    return '只回答' + topic + '的安排，写简短的答案。'
-  if (index === 0 && /(?:分|多|一|两|单|数)次(?:来华|入境|赴华|往返)|多趟|往返/.test(text))
-    return '来华次数未定。只写何时能确定停留安排，不猜入境次数。'
-  if (index === 0 && /看诊|见医生|到院就诊|预约初诊|按约到院|门诊时间|挂号|每日照射/.test(text))
-    return '这里只说明停留安排如何确定，不写初诊时间。'
-  if (
-    index === 0 &&
-    !/停留|按|分段|阶段|就诊|后定|取决于|根据|预留|确认|决定|视|确定|再定|而定|依|安排|(?:医生|医院|院方|团队|医师)(?:来|再)?定$/.test(
-      text,
-    )
-  )
-    return '说明何时或根据什么确定在华停留安排。'
-  if (
-    index === 1 &&
-    (!/预约|按约|号源|挂号|约诊|约定|门诊排期|初诊排期|(?:医院|院方|接诊方)(?:确认|通知|安排)/.test(text) ||
-      /治疗|停留|照射|疗程|复诊|方案|初诊后|再约|每周|到初诊/.test(text))
-  )
-    return '说明初诊如何预约或由谁确认日期，避免写成复诊或治疗安排。'
-  return ''
+  return text
 }
 
 // An examination may precede treatment decisions, not access to a first visit.
 export function impliesPrerequisite(text: string) {
+  if (/\b(?:you must|you (?:will )?need to|you have to|please)\s+(?:first\s+)?(?:finish|complete|obtain|submit|upload|collect)\b[^.;!?\n]{0,55}\b(?:tests?|scans?|imaging|records?|documents?|reports?)\b[^.;!?\n]{0,20}\bbefore\b[^.;!?\n]{0,24}\b(?:contact(?:ing)? us|enquir(?:ing|y)|initial (?:consultation|enquiry)|first (?:visit|consultation)|ask(?:ing)? us)\b/i.test(text))
+    return true
   const instructions = text
     .split(/[。；，！？\n]/)
     .filter(
@@ -144,6 +129,14 @@ export function includesInternalKey(text: string) {
   return /requiredJSON|timingEvidence|largestEstimate|timeEndpoints|cardShape|courseTitle|timingLabels|chartLabel|confirmedStay|intervalQuotes|travelRule|firstVisit|coreScope|mainUnknown|scenarioContinuous|uploadStatus|(?:^|[^a-z])(?:cadence|priority|series|staged|stay|course|captions|schedule)(?=[\p{Script=Han}：:=])/iu.test(
     text,
   )
+}
+
+// Check inside paragraphs as well as at the end of a slot. Labels, units,
+// medical abbreviations and ordinary questions do not require punctuation.
+export function unfinishedSentence(text:string,locale:string) {
+  if(locale==='zh')return /(?:只是常见|仅为常规|属于常见|(?:本次|此项|价格|金额|费用|收费|预算|报价|估算)(?:仅为|只含|仅包括|包括了|主要为|根据|因|按照|取决于)|应先确认是否|最终以|请根据|包括但不限于|取决于|由于|如果|需要根据|(?:以及|或是|同时还需|请先了解是否))\s*(?=[。；！？]|\n|$)/u.test(text)
+  if(locale==='en')return /\b(?:depends? on|based on|such as|according to|ask whether|ask if|including|as well as|the estimated|and the|costs? (?:are|for)|the (?:cost|fee) of|whether the|only if|subject to)\s*(?=[.;!?]|\n|$)/iu.test(text)
+  return false
 }
 
 export function costLabel(row?: { item: string; chartLabel?: string }) {
@@ -180,25 +173,28 @@ export function cadenceClauses(quotes: string[]) {
 
 // Shared by the first pass and the post-edit check. The date can be
 // conditional on the hospital's confirmation without a literal keyword.
+// Asking the provider which documents it accepts is distinct from
+// telling the patient to mail originals or upload sensitive records.
+export function directsRecordTransfer(text:string){
+  return text.split(/[。！？；.!?;]+/u).some(s=>
+    /寄出|邮寄|寄送|快递|先送达|(?:先|并|再|请|要|需)寄(?:送)?(?:资料|材料|报告|影像|病历|切片|原件)|\b(?:mail|post|ship|courier) (?:the |your |any )?(?:medical |original )?(?:records|images|reports|slides|documents|originals)\b/i.test(s) &&
+    !/不(?:用|必|需|要)|无需|避免|能否|是否|先问|如何|怎样|do not|don't|avoid|ask (?:if|whether|how)|no need/i.test(s))
+}
+
+// Keep the first contact useful without assuming eligibility to send
+// records. The independent reviewer still receives the complete step.
+export function alignContactStep(step:{title:string;description:string},locale:string) {
+  if((locale!=='zh'&&locale!=='en') || !directsRecordTransfer(step.title+'。'+step.description) &&
+     !/预算假设|budget assumptions?/i.test(step.description))return false
+  const zh=locale==='zh'
+  step.title=zh?'联系门诊':'Contact the clinic'
+  step.description=zh?'先说明就诊目的，确认预约方式、需要带的资料和初诊费用。':
+    'Explain your reason for visiting and ask how to book, what to bring and what the first visit costs.'
+  return true
+}
+
 export function visitConfirmedByProvider(text: string) {
   return /预约|先约|约好|约诊|约定|号源|门诊|排期|挂号|预审|就诊日期|(?:医院|院方|接诊方|医生|医师).{0,5}(?:确认|确定|敲定|安排|为准|通知|决定|定$)|(?:医院|院方|接诊方)(?:回复|答复)/.test(
     text,
   )
-}
-
-// Remove only a repeated card heading, never a calendar unit, a condition,
-// a treatment name or a stage. Keep the original if the shorter reply fails.
-export function conciseTimingLabel(index: number, text: string) {
-  if (text.length <= 7 || inferredDuration(text)) return text
-  const short =
-    index === 0
-      ? text.replace(/(?:在华)?停留(?:时间|时长|安排)?$/, '')
-      : index === 2
-        ? text.replace(/(?:治疗)?节奏$/, '')
-        : text
-  return short.length >= 4 &&
-    !timingLabelIssue(index, short, 'zh', false) &&
-    !/[的与和及由按、需看在是]$/.test(short)
-    ? short
-    : text
 }

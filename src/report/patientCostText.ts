@@ -10,7 +10,19 @@ export function definiteLargest<T extends { cny: readonly number[] | null }>(row
 
 // Only monetary rankings. A high clinical risk, a possible future procedure,
 // and variation in a price are not evidence of relative expense.
-export const expenseRanking = /大头|较主要(?:的?一项|费用|开支|支出)|(?:费用|开支|支出|花费|占比|金额)(?:的|通常)?(?:最大|最高)|最大(?:一项|项|(?:的|潜在)?(?:开支|支出|费用|花费|开销|一笔))|预算[里中]最大的|(?:是|为|占)(?:这次|本次)?主要(?:开支|费用|支出|开销|一项)|主要(?:开支|费用|支出)(?:预计|通常)?(?:在|为|是)|占比最高|\b(?:(?:largest|biggest|main|major|highest)(?: (?:expected|likely|medical|uncertain|controllable|overall|single|hospital|potential|future|priced|estimated|treatment)){0,3} (?:costs?|items?|expenses?|charges?|share|part|spend(?:ing)?|fees?)|most expensive|maior (?:custo|despesa|parcela)|terbesar|paling besar)\b/i
+export const expenseRanking = /大头|较主要(?:的?一项|费用|开支|支出)|(?:费用|开支|支出|花费|占比|金额)(?:的|通常)?(?:最大|最高)|最大(?:一项|项|(?:的|潜在)?(?:开支|支出|费用|花费|开销|一笔))|预算[里中]最大的|(?:是|为|占)(?:这次|本次)?主要(?:开支|费用|支出|开销|一项)|主要(?:开支|费用|支出|花费)(?:预计|通常)?(?:集中)?(?:在|为|是)|占比最高|\b(?:(?:largest|biggest|main|major|highest)(?: (?:expected|likely|medical|uncertain|controllable|overall|single|hospital|potential|future|priced|estimated|treatment)){0,3} (?:costs?|items?|expenses?|charges?|share|part|spend(?:ing)?|fees?)|most expensive|maior (?:custo|despesa|parcela)|terbesar|paling besar)\b/i
+
+// Overlapping ranges cannot establish a ranking. Preserve the cost driver
+// and any conditions, without presenting an unpriced service as included.
+export function removeUnfoundedRanking(text:string, locale:string) {
+  if(!expenseRanking.test(text))return text
+  if(locale==='zh')return text
+    .replace(/(^|[。；，])最大一笔未知(?:花费|开支|费用)(?:是|为)([^。，；]{2,31})(?=[。；，]|$)/g,'$1如需$2，请先了解具体费用')
+    .replace(/(^|[。；，])(?:最大(?:的|一笔|一项)?(?:花费|费用|开支|支出)|主要(?:支出|花费|开支))(?:是|为)([^。，；]{2,31})(?=[。；，]|$)/g,'$1$2会影响预算')
+  if(locale==='en')return text.replace(/(^|[.?!;] )The (?:largest|biggest|main) (?:expense|cost) is ([^.,;\n]{2,62})(?=[.,;]|$)/gi,
+    (_s,lead,item)=>lead+'The budget depends on the cost of '+item)
+  return text
+}
 
 // Captions may predate a hospital tariff or a change to the visit being
 // priced. Replace stale availability claims with a fact from the final rows.
@@ -210,7 +222,7 @@ function chinese(text: string, field: string) {
     text=text.replace(/^仅在医生确认不宜手术后启用，/,'如果医生评估后认为不适合手术，可再讨论这一方案。费用')
       .replace(/(^|[，；。])可比(仅)?含/g,'$1这项估算$2包含')
       .replace(/触发条件为([^；。]+?)(?:医生|医师)建议/g,'如医生在$1建议加做')
-      .replace(/；按项计费，假设与常规方案同一家医院/g,'，按同一家医院的项目收费估算')
+      .replace(/；按项计费，假设与常规方案同一家医院/g,'，可请接诊医院按开单项目列出费用')
       .replace(/需先由([^；。]{1,20})确认触发条件/g,'医生会结合$1判断是否适用')
       .replace(/([A-Z]{2,12})触发条件/g,'什么情况下需要$1')
       .replace(/(同期|同步)?(放疗|化疗)增量/g,'$1$2费用')

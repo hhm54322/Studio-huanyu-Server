@@ -1,3 +1,4 @@
+import { firstVisitFollowUp } from './consultationFollowUp.js'
 import { total } from './aningBudget.js'
 import { careDirection } from './careDirection.js'
 import { patientCopy, phaseCopy, triageOnly, visitStage, type PatientLanguage, type ReportContent } from './patientContext.js'
@@ -89,8 +90,7 @@ function consultationGuidance(a:ReportContent,lang:PatientLanguage,home:Row) {
     'Pergunte quais resultados podem ser aproveitados. Repetir exames e consultar outros especialistas aumenta o custo.',
     'Tanyakan hasil yang bisa digunakan. Tes ulang dan konsultasi dengan spesialis lain menambah biaya.',
     'Tanya keputusan yang boleh digunakan. Ujian semula dan konsultasi pakar lain menambah kos.')
-  b.next=tx('告诉我们你最想解决的问题和方便出行的时间，我们可以帮你问清适合的门诊、可约日期和这次需要准备的费用。',
-    'Tell us what you want to resolve and when you could travel. We can check the clinic, available dates and likely costs for this visit.',
+  b.next=tx(firstVisitFollowUp(b,'zh'),firstVisitFollowUp(b,'en'),
     'Diga o que gostaria de resolver e quando poderia viajar. Podemos verificar a clínica adequada, as datas e os custos da consulta.',
     'Sampaikan kebutuhan utama dan rencana perjalanan Anda. Kami dapat memeriksa klinik yang sesuai, jadwal, dan perkiraan biaya.',
     'Beritahu kami keperluan utama dan tarikh perjalanan anda. Kami boleh menyemak klinik yang sesuai, tarikh dan anggaran caj.')

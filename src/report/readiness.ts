@@ -1,3 +1,4 @@
+import { paediatricRequest } from './pricing/serviceTopics.js'
 import { consultationTopic } from './consultationTopics.js'
 import { chinaDay, isConsultationDepartment, isVisitListing } from './pricing/internationalVisits.js'
 import { evaluationOnly } from './comparisonScope.js'
@@ -8,7 +9,9 @@ import type { CourseSpan } from './courseEvidence.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 import { sources, type Evidence } from './pricing/catalog.js'
 import {
+  applicableClinic,
   approvedReference,
+  benchmarkInDate,
   isScheduleExample,
   isProfile,
   matchesReference,
@@ -17,11 +20,13 @@ import {
 } from './pricing/references.js'
 import { selectSources, valid } from './pricing/retrieve.js'
 import { applies, methods } from './pricing/projects.js'
-import { diseases } from './knowledgeBase.js'
+import {briefSpecialty,serviceInquiry} from './briefCatalogue.js'
+import { caseFacts } from './caseFacts.js'
+import { specialtySubject } from './clinicalIntent.js'
 import { cohorts, isCohort, studyMatchesTreatment } from './pricing/cohorts.js'
 
 export function readiness(
-  input: { basicInfo: Pick<ReportSubmissionInput['basicInfo'], 'chiefComplaint' | 'careNeedOther'> },
+  input: { basicInfo: Pick<ReportSubmissionInput['basicInfo'], 'chiefComplaint' | 'careNeedOther'> & { dateOfBirth?: string | null } },
   evidence: Evidence,
   listedPartner: boolean,
   now = Date.now(),
@@ -30,32 +35,44 @@ export function readiness(
     standard?: string
     disease?: string
     specialty?: string
+    inquiry?:string
     urgent?: boolean
     mismatch?: boolean
   } = {},
 ) {
   const standard = context.standard ?? ''
   const specialty = context.specialty
-  const category = specialty && Object.hasOwn(diseases, specialty) ? diseases[specialty] : undefined
+  const category = specialty ? briefSpecialty(specialty) : undefined
   const consultation = !!category && evaluationOnly(standard)
   // A translated draft, incidental diagnosis or alternative must not select
   // another department. The intake classifier supplies the canonical label.
   const complaint = [input.basicInfo.chiefComplaint, input.basicInfo.careNeedOther].join(' ').trim()
-  const subject = consultation ? consultationTopic(complaint) : complaint
+  const subject = consultation
+    ? serviceInquiry(specialtySubject(consultationTopic(complaint)),context.inquiry)
+    : specialtySubject(complaint)
   const intent = [consultation ? category.label : context.disease, subject].join(' ')
   // A named condition under Other needs its own source. A general
   // medicine profile can support triage only when that is what was requested.
-  const topic = specialty === 'other' && complaint ? subject : category?.label
+  // An anatomic qualifier may be more specific than a catalogue label.
+  // Use it only for the single reported diagnosis, never for a comorbidity.
+  const reported=consultation && complaint ? caseFacts(complaint).reported : []
+  const precise=reported.length===1 && reported[0]===specialty &&
+    subject.includes(category?.label ?? '') && subject.length>(category?.label.length??0)
+  const categoryTopic=category && serviceInquiry(category.label)
+  const selectedDepartment=category && ['spine_surgery','neurosurgery'].includes(specialty || '') &&
+    subject.includes(category.label) && subject!==category.label
+  const child = paediatricRequest(input.basicInfo.dateOfBirth, intent, now)
+  const topic = ((specialty === 'other' || child) && complaint) || precise || selectedDepartment ? subject : categoryTopic
   const plan = intent + ' ' + standard
   const fresh = (item: { checkedAt: string; digest: string }) => {
     const elapsed = now - Date.parse(item.checkedAt)
-    return elapsed >= 0 && elapsed <= 7 * 86400000 && /^[a-f0-9]{64}$/i.test(item.digest)
+    return elapsed >= 0 && /^[a-f0-9]{64}$/i.test(item.digest)
   }
   const documents = (evidence.references ?? []).filter((r) => {
     const id = monitorIds.find((k) => k === r.id)
     return (
       id &&
-      approvedReference(id, r.url) &&
+      approvedReference(id, r.url) && benchmarkInDate(r, now) &&
       fresh(r) &&
       !evidence.flags.includes('missing_reference:' + id)
     )
@@ -63,6 +80,8 @@ export function readiness(
   // Only the reviewed primary path counts. Neither alternative rows nor
   // generic policy, foreign comparators or patient demographics earn points.
   const relevant = documents.filter((r) => {
+    if ((isProfile(r.id) || isVisitListing(r.id) || isConsultationDepartment(r.id)) &&
+        !applicableClinic(r.id, intent, child)) return false
     if (isCohort(r.id) || isScheduleExample(r.id)) return false
     if (consultation) {
       if (!topic || !matchesReference(r.id, topic) || !matchesReference(r.id, intent)) return false
@@ -139,7 +158,7 @@ export function readiness(
       issuers.set(m, hosts)
     }
   }
-  const catalog = consultation || specialty !== 'other' ? category : undefined
+  const catalog = specialty !== 'other' ? category : undefined
   const partnerInCatalog = catalog?.hospitals.some(
     (h) => h.name === dentalPartner.name && h.city === dentalPartner.city,
   )
@@ -199,15 +218,20 @@ export function readiness(
   const course = spans.some((s) => s.kind === 'course')
   const phase = spans.some((s) => s.kind === 'phase')
   const cadence = spans.some((s) => s.kind === 'cadence')
+  // Identical consultations have the same care pathway regardless of
+  // whether the form sent a department or a more precise catalogue key.
+  // A generic department's treatment, fees and timings never follow it.
+  const department=consultation && service ?
+    ['spine_surgery','neurosurgery'].map(briefSpecialty).find(d=>d && subject.includes(d.label)) : undefined
   const pathwayText = [
-    catalog?.direction,
-    catalog?.treatment,
+    (department ?? catalog)?.direction,
+    (department ?? catalog)?.treatment,
     ...relevant.flatMap((r) => [r.summary, r.summaryEn]),
   ].join(' ')
 
   const itinerary =
     consultation &&
-    documents.find((r) => r.id === 'oncologyArrival' && matchesReference(r.id, topic || ''))
+    documents.find((r) => r.id === 'oncologyArrival' && matchesReference(r.id, intent))
   const validRange = (range?: number[]) =>
     !!range &&
     range.length === 2 &&
@@ -238,53 +262,59 @@ export function readiness(
     has('followup') ||
     /复诊|随访|管理|MDT|康复|复查|疗效评估|follow.up|rehabilitation/i.test(pathwayText) ||
     packages.size > 0
+  // A valid specialist service without evidence of the proposed operation
+  // only supports a consultation. Never carry the operation's price, timing
+  // or technical evidence across to that scope.
+  const referral = !consultation && !procedure && service && site
+  const assessmentScope = consultation || referral
   const grade = gradeResources({
     site,
     specialty: catalogSite || service || listedPartner || institutional,
     contact: !!(listedPartner || partnerInCatalog || service || packages.size || has('contact')),
-    procedure,
-    application: consultation ? service && catalogSite : institutional || catalogScope,
-    clinical,
+    procedure: procedure || referral,
+    // A matching, current institutional service page documents the
+    // consultation regardless of which menu entry the visitor used.
+    application: assessmentScope ? service : institutional || catalogScope,
+    clinical: referral ? false : clinical,
     related: !domesticStudy && has('clinicalFamily'),
     direction: route,
-    assessment,
+    assessment: assessment || (assessmentScope && service),
     coordination,
-    rate: tariff,
-    second: secondIssuer,
-    price,
-    phase,
-    course,
-    cadence,
-    consultation: consultation ? { firstVisit, workup } : undefined,
+    rate: !referral && tariff,
+    second: !referral && secondIssuer,
+    price: referral ? 'unknown' : price,
+    phase: !referral && phase,
+    course: !referral && course,
+    cadence: !referral && cadence,
+    consultation: assessmentScope ? { firstVisit, workup } : undefined,
     urgent: context.urgent,
     mismatch: context.mismatch,
   })
   const checks = {
     site,
-    technology: procedure,
+    technology: procedure || referral,
     pathway: route,
-    tariff,
-    secondIssuer,
-    timing: firstVisit || workup || phase || course || cadence,
+    tariff: !referral && tariff,
+    secondIssuer: !referral && secondIssuer,
+    timing: !referral && (firstVisit || workup || phase || course || cadence),
     international: true,
   }
   const gaps = Object.entries(grade.states)
     .filter(([, state]) => state !== 'supported')
     .map(([key]) => key)
   const audit = {
-    scope: consultation ? ('consultation' as const) : ('treatment' as const),
+    scope: assessmentScope ? ('consultation' as const) : ('treatment' as const),
     earned: grade.earned,
     available: grade.available,
-    excluded: grade.excluded,
     gaps,
-    price,
+    price: referral ? 'unknown' : price,
     states: grade.states,
     sourceIds: [
       ...new Set([
         ...(itinerary && firstVisit ? [itinerary.id] : []),
         ...evidenceTags.filter((x) => x.tags.length).map((x) => x.id),
-        ...spans.map((x) => x.id),
-        ...evidence.records.filter((r) => scopes.has(r.digest)).map((r) => r.id),
+        ...(!referral ? spans.map((x) => x.id) : []),
+        ...evidence.records.filter((r) => !referral && scopes.has(r.digest)).map((r) => r.id),
         ...studies.map((r) => r.id),
       ]),
     ].sort(),
@@ -294,7 +324,9 @@ export function readiness(
     factors: grade.factors,
     score: grade.score,
     scoreBasis: {
-      version: 4 as const,
+      version: 5 as const,
+      focus: context.urgent || context.mismatch ? 'hold' as const :
+        grade.status==='limited' ? 'resources' as const : audit.scope,
       status: grade.status,
       checks,
       detail: grade.detail,

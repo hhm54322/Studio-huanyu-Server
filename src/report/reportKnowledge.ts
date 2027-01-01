@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises'
+import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { join } from 'node:path'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
@@ -10,30 +10,25 @@ import { reusableVisitContent } from './visitStageCheck.js'
 
 // These are accepted, typed building blocks, never patient reports. Prices
 // and timings are proposals and go through the normal live checks on reuse.
-// Content validity is bounded independently for each type of knowledge.
 const hour=3600_000
-const validity={
-  budget:6*hour,world:6*hour,hospitals:6*hour,pathway:30*24*hour,
-  guide:7*24*hour,review:7*24*hour,translation:30*24*hour,interval:30*24*hour,
-}
-export type KnowledgeKind=keyof typeof validity
+export type KnowledgeKind='budget'|'hospitals'|'pathway'|'guide'|'review'|'translation'|'interval'
 export type KnowledgeStats={
   eligible:boolean; found:number; missed:number; rejected:number; learned:number; errors:number
   used:Partial<Record<KnowledgeKind,number>>
   scope?:'general'|'qualified'|'sources'|'off'
   sourced?:Partial<Record<'budget'|'hospitals',number>>
 }
-const version=3
+const version=5
 const sha=(s:string)=>createHash('sha256').update(s).digest('hex')
 const maxSize=128*1024
 type Unit={
-  v:number; key:string; locale:string; kind:KnowledgeKind; created:number; expires:number
+  v:number; key:string; locale:string; kind:KnowledgeKind; created:number
   origin:'medical'; body:unknown
 }
 type Session={
   scope?:KnowledgeScope; language:KnowledgeLanguage; fingerprint:string; question:string; root:string
   protectedStrings:string[]; name:RegExp; stats:KnowledgeStats; staged:Map<string,Unit>
-  accepted:Map<string,{unit:Unit;offset:number}>
+  accepted:Map<string,Unit>
   calls:number; closed:boolean
 }
 const active=new AsyncLocalStorage<Session>()
@@ -45,7 +40,7 @@ function reusable(session:Session,body:unknown,kind:KnowledgeKind){
   const text=JSON.stringify(body)
   if(Buffer.byteLength(text)>maxSize-1024 || forbidden.test(text))return false
   if(kind!=='interval' && (!session.scope || unsupportedCaseClaim(session.scope,text) ||
-     (firstVisitOnly(session.scope) && !reusableVisitContent(kind,body))))return false
+     (firstVisitOnly(session.scope) && !reusableVisitContent(body))))return false
   const copy=text.normalize('NFKC').toLowerCase()
   if(session.scope?.qualified && copy.includes(session.question.normalize('NFKC').toLowerCase()))return false
   if(session.name.test(copy) || session.protectedStrings.some(s=>copy.includes(s)))return false
@@ -70,7 +65,7 @@ async function readUnit(state:Session,key:string,kind:KnowledgeKind){
     const now=Date.now()
     if(item.v!==version || item.key!==key || item.locale!==state.language || item.kind!==kind ||
       item.origin!=='medical' || seal!==sha(JSON.stringify(item)) || !Number.isSafeInteger(item.created) ||
-      item.created>now || item.expires!==item.created+validity[kind] || item.expires<=now || !reusable(state,item.body,kind)){
+      item.created>now || !reusable(state,item.body,kind)){
       state.stats.rejected++
       return
     }
@@ -79,8 +74,7 @@ async function readUnit(state:Session,key:string,kind:KnowledgeKind){
     if((e as NodeJS.ErrnoException).code!=='ENOENT')state.stats.errors++
   }finally{await handle?.close().catch(()=>{})}
 }
-// Serialize maintenance with publication in this process. An expired file
-// must never be removed after another request has replaced it.
+// Publish a validated revision atomically. A read never removes a record.
 const pendingWrites=new Map<string,Promise<void>>()
 async function exclusive(path:string,write:()=>Promise<void>){
   const next=(pendingWrites.get(path)??Promise.resolve()).catch(()=>{}).then(write)
@@ -108,35 +102,9 @@ async function publish(state:Session,unit:Unit){
   }
 }
 
-// One bounded bucket per flush. Do not traverse user uploads or price archives.
-const swept=new Map<string,number>()
-async function expireBucket(root:string,bucket:string){
-  const dir=join(root,bucket),now=Date.now()
-  if(now-(swept.get(dir)??0)<hour)return
-  await privateDirectory(root)
-  await privateDirectory(dir)
-  swept.set(dir,now)
-  const names=await readdir(dir,{withFileTypes:true})
-  for(const entry of names.filter(f=>f.isFile() && /^[a-f0-9]{64}\.json$/.test(f.name)).slice(0,128)){
-    const file=join(dir,entry.name)
-    const h=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW).catch(()=>undefined)
-    if(!h)continue
-    try{
-      if((await h.stat()).size>maxSize)continue
-      const {item,seal}=JSON.parse(await h.readFile('utf8'))
-      if(item?.key+'.json'===entry.name && item.origin==='medical' && seal===sha(JSON.stringify(item)) &&
-          Number.isSafeInteger(item.expires) && item.expires<now-hour){
-        await exclusive(file,async()=>{
-          if((await lstat(file)).ino===(await h.stat()).ino)await unlink(file)
-        })
-      }
-    }catch{}finally{await h.close()}
-  }
-}
-
 export type ReusablePart={
   prior?:unknown
-  accept:(value:unknown,routeStart?:number)=>void
+  accept:(value:unknown)=>void
 }
 export function recordMedicalCall(){
   const state=active.getStore()
@@ -166,7 +134,7 @@ function unitKey(state:Session,kind:KnowledgeKind,dependencies:unknown){
 }
 function makeUnit(state:Session,kind:KnowledgeKind,key:string,body:unknown):Unit {
   const created=Date.now()
-  return {v:version,key,kind,created,expires:created+validity[kind],
+  return {v:version,key,kind,created,
     locale:state.language,origin:'medical',body:structuredClone(body)}
 }
 // Only verbatim spans of the currently supplied public documents can be
@@ -201,15 +169,15 @@ export async function knowledgeUnit(kind:KnowledgeKind,dependencies:unknown):Pro
   }
   return {
     prior,
-    accept(value,offset=0){
+    accept(value){
       if(state.closed)return
       if((check && !check(value)) || !reusable(state,value,kind)){state.stats.rejected++;return}
-      // Keep the original expiry when an editor corrects wording in an
-      // already stored unit. Revising a sentence never renews prices.
+      // An unchanged unit does not need another write. Accepted changes
+      // replace just this unit, after the complete report succeeds.
       const same=saved && JSON.stringify(prior)===JSON.stringify(value)
       const unit=same ? saved : makeUnit(state,kind,key,value)
       if(!same)state.staged.set(key,unit)
-      state.accepted.set(key,{unit,offset})
+      state.accepted.set(key,unit)
     },
   }
 }
@@ -225,12 +193,11 @@ export function learnReviewedCopy(changes: {label:string;from:string;to:string}[
     const [,group,...fields]=label.split('.')
     const kind=group==='budgetCopy'?'budget':
       group==='teamCopy'?(fields[0]==='selection'?'hospitals':'pathway'):
-      group==='hospitals'?'hospitals':group==='worldCopy'||group==='routes'?'world':null
+      group==='hospitals'?'hospitals':null
     if(!kind)continue
-    for(const {unit,offset} of state.accepted.values()){
+    for(const unit of state.accepted.values()){
       if(unit.kind!==kind)continue
-      const path=group==='routes'?['routes',String(Number(fields[0])-offset),...fields.slice(1)]:
-        group==='hospitals'?['hospitals',...fields]:fields
+      const path=group==='hospitals'?['hospitals',...fields]:fields
       let parent:unknown=unit.body
       const last=path.pop()
       for(const key of path){
@@ -288,7 +255,6 @@ export async function withReportKnowledge<T>(
     if(state.calls && state.staged.size){
       const units=Array.from(state.staged.values())
       await Promise.all(units.map(unit=>publish(state,unit)))
-      await expireBucket(state.root,units[0].key.slice(0,2)).catch(()=>{})
     }
     return result
   }finally{

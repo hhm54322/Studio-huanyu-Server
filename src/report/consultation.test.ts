@@ -42,9 +42,9 @@ const fixtures: Record<string, keyof typeof providers> = {
   nasopharyngeal_cancer: 'sysuNpc',
   liver_cancer: 'pkuHepatic',
   cardiovascular_tumor: 'tedaCardiac',
-  neurosurgery: 'ttNeuro',
+  neurosurgery: 'imsNeuro',
   spine_surgery: 'imsSpine',
-  cardiology_cardiothoracic: 'btHeartClinic',
+  cardiology_cardiothoracic: 'imsCardiac',
   endocrinology_metabolism: 'btEndo',
   dental: 'imsDental',
   premium_checkup: 'btHealth',
@@ -75,13 +75,13 @@ test('each form category supports a verified first visit in every site language 
       first ??= result.score
       assert.equal(result.score, first)
       assert.deepEqual(result.scoreBasis.audit.sourceIds, [provider])
-      assert.deepEqual(result.scoreBasis.audit.excluded, ['cost', 'timing'])
-      assert.equal(result.scoreBasis.audit.available, 80)
-      assert.equal(readiness(input, empty, false, now, ctx).score, null)
-      assert.equal(readiness(input, e, false, now + 8 * 86400000, ctx).score, null)
-      assert.equal(readiness(input, e, false, now, { ...ctx, urgent: true }).score, null)
-      assert.equal(readiness(input, e, false, now, { ...ctx, mismatch: true }).score, null)
-      assert.equal(readiness(input, e, false, now, { ...ctx, standard: '肿瘤切除手术' }).score, null)
+      assert.equal(result.scoreBasis.audit.available,100)
+      assert.equal(result.score,result.scoreBasis.audit.earned)
+      assert.equal(readiness(input, empty, false, now, ctx).scoreBasis.focus, 'resources')
+      assert.equal(readiness(input, e, false, now + 8 * 86400000, ctx).scoreBasis.focus, result.scoreBasis.focus)
+      assert.equal(readiness(input, e, false, now, { ...ctx, urgent: true }).score, 0)
+      assert.equal(readiness(input, e, false, now, { ...ctx, mismatch: true }).score, 0)
+      assert.equal(readiness(input, e, false, now, { ...ctx, standard: '肿瘤切除手术' }).scoreBasis.checks.tariff, false)
     }
   }
 })
@@ -185,16 +185,16 @@ test('only same-specialty international fees from the correct table and day coun
   assert.deepEqual(timeScope(ref.id, ctx.disease, ctx.standard), [])
   assert.equal(readiness(input, e, false, now + 3 * 86400000, ctx).factors.cost, 0)
   assert.equal(
-    readiness(input, { ...e, flags: ['missing_reference:imsLung'] }, false, now, ctx).score,
-    null,
+    readiness(input, { ...e, flags: ['missing_reference:imsLung'] }, false, now, ctx).scoreBasis.focus,
+    'resources',
   )
-  assert.equal(readiness(input, e, false, now, { ...ctx, specialty: 'breast_cancer' }).score, null)
+  assert.equal(readiness(input, e, false, now, { ...ctx, specialty: 'breast_cancer' }).scoreBasis.focus, 'resources')
 })
 test('Other cannot use a general practitioner for a named disease, or treatment evidence from an unrelated service', () => {
   const input = intake('other', '胆囊结石')
   const ctx = { specialty: 'other', disease: '综合医学评估', standard: '初诊' }
   const e = { ...empty, references: [reference('btGeneral'), reference('imsKnee')] }
-  assert.equal(readiness(input, e, false, now, ctx).score, null)
+  assert.equal(readiness(input, e, false, now, ctx).scoreBasis.focus, 'resources')
   e.references.push(reference('imsGallstones'))
   assert.deepEqual(readiness(input, e, false, now, ctx).scoreBasis.audit.sourceIds, ['imsGallstones'])
   assert.equal(matchesReference('pumchStone', '胆囊结石'), false)
@@ -215,8 +215,9 @@ test('a goal specified in Other cannot be scored from general practice alone', (
   input.basicInfo.careNeedOther = '细胞治疗，衰老干预'
   const ctx = { specialty: 'other', disease: '综合医学评估', standard: '初诊' }
   const result = readiness(input, { ...empty, references: [reference('btGeneral')] }, false, now, ctx)
-  assert.equal(result.score, null)
-  assert.equal(result.scoreBasis.status, 'insufficient')
+  assert.equal(result.scoreBasis.focus,'resources')
+  assert.equal(result.factors.technology,0)
+  assert.equal(result.scoreBasis.status, 'limited')
   assert.equal(intakeScope(ctx.disease, intake('other', '胆囊结石'))?.evaluation, true)
   assert.equal(intakeScope(ctx.disease, intake('other', '膝骨关节炎'))?.evaluation, true)
   assert.equal(intakeScope(ctx.disease, intake('other', '膝关节置换手术费用')), undefined)

@@ -11,7 +11,6 @@ export const exchangeSchema=z.object({
   digest:z.string().regex(/^[a-f0-9]{64}$/),
   perEuro:z.object({EUR:z.literal(1),CNY:value,USD:value,SGD:value,GBP:value,JPY:value}).catchall(value),
 }).refine(x=>x.day<=x.checkedAt.slice(0,10) &&
-  Date.parse(x.checkedAt)-Date.parse(x.day)<=8*86400000 &&
   Object.keys(x.perEuro).every(k=>/^[A-Z]{3}$/.test(k)))
 export type Exchange=z.infer<typeof exchangeSchema>
 // Published reference captured with the release. A validated later feed
@@ -37,8 +36,7 @@ export function parseExchange({doc,checkedAt,digest}:Awaited<ReturnType<typeof p
   return exchangeSchema.parse({source:exchangeSource,day:days[0][1],checkedAt,digest,perEuro})
 }
 const store = new SourceStore<Exchange>(undefined, undefined, undefined, (id, row) =>
-  id === 'ecb-daily' && exchangeSchema.safeParse(row).success && row.day >= latest.day &&
-  Date.now() - Date.parse(row.day) <= 8 * 86400000, 8 * 86400000)
+  id === 'ecb-daily' && exchangeSchema.safeParse(row).success && row.day >= latest.day)
 
 export async function restoreExchange() {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return

@@ -17,6 +17,49 @@ export function impliesSingleTrip(text:string) {
 }
 
 export type Facts={tech:string;outcome:string}
+// Name the actual procedure, not incidental anatomy in the history.
+// See the NCI lung, breast and pancreatic surgery references in docs/report-writing.md.
+function surgicalDetails(method:string,lang:PatientLanguage):Facts|undefined {
+  if(lang!=='zh' && lang!=='en')return
+  if(/仅评估|仅咨询|术后复(?:查|诊)|切除后(?:辅助|复查)|不(?:考虑|做|接受)手术|(?:assessment|consultation) only|(?:follow[- ]?up|therapy) after|after (?:a |prior )?(?:whipple|lobectomy|mastectomy|lumpectomy)|post[- ]?(?:lobectomy|mastectomy|operative)|without (?:surgery|resection)/i.test(method))return
+  const zh=lang==='zh'
+  if(/胰十二指肠切除|\bWhipple\b|pancreat(?:ic)?oduodenectomy/i.test(method))return {
+    tech:zh?'手术切除胰头、十二指肠及部分胆管等组织，再重建消化道。':
+      'The surgeon removes the pancreatic head, duodenum and part of the bile duct, then reconnects the digestive tract.',
+    outcome:zh?'目标是完整切除病灶。能否切除要看肿瘤与血管的关系，术后病理和恢复情况会影响后续治疗。':
+      'The aim is complete removal. Involvement of nearby vessels can affect operability. Pathology and recovery guide further care.',
+  }
+  if(/保乳(?:手术|术|切除)|乳腺(?:肿瘤)?局部切除|lumpectomy|breast[- ]conserving (?:surgery|resection)/i.test(method)){
+    const nodes=/前哨|sentinel|SLNB/i.test(method)
+    const radiation=/放疗|照射|radiation|radiotherapy|irradiation/i.test(method)
+    return {
+      tech:(zh?'切除病灶和周围少量组织，保留大部分乳房。':'The surgeon removes the tumour and a rim of surrounding tissue, preserving most of the breast.')+
+        (nodes?(zh?'前哨淋巴结活检有助于判断淋巴结是否受累。':' Sentinel node biopsy checks for spread to nearby lymph nodes.'):''),
+      outcome:zh?(radiation?'术后放疗有助于降低同侧乳房复发风险。':'目标是在保留乳房的同时切净病灶。')+'若切缘仍有癌细胞，可能需要再次手术。':
+        (radiation?'Radiation after surgery reduces the risk of recurrence in the treated breast.':'The goal is to remove the cancer while preserving the breast.')+' Further surgery may be needed if cancer is found at the edge of the tissue removed.',
+    }
+  }
+  if(/乳房(?:全)?切除|乳腺全切|mastectomy/i.test(method) && !/部分切除|保乳|partial mastectomy/i.test(method))return {
+    tech:zh?'切除患侧乳腺组织。若考虑重建，术前可一起讨论重建方式和时间。':
+      'Breast tissue on the affected side is removed. If you are considering reconstruction, discuss the method and timing before surgery.',
+    outcome:zh?'手术主要处理乳房内的病灶。是否还需放疗或药物治疗，要结合术后病理判断。':
+      'Surgery addresses disease in the breast. Pathology helps determine whether radiation or medication is also needed.',
+  }
+  const lobectomy=/肺叶切除|肺[上中下]叶切除|\blobectomy\b/i.test(method)
+  const segment=/肺段切除|segmentectomy/i.test(method)
+  if((lobectomy||segment||/胸腔镜.{0,8}肺切除/i.test(method)) &&
+    !/甲状腺|肝叶|脑叶|乳腺|楔形|全肺|thyroid|hepatic|liver|temporal|breast|wedge|pneumonectomy/i.test(method)){
+    const nodes=/淋巴结|lymph node|nodal dissection/i.test(method)
+    const resection=lobectomy!==segment?(lobectomy?(zh?'病灶所在的肺叶':'the affected lung lobe'):(zh?'病灶所在的肺段':'the affected lung segment')):(zh?'病灶所在的部分肺组织':'the affected portion of the lung')
+    return {
+      tech:zh?'切除'+resection+'。'+(nodes?'同时取出淋巴结做病理检查，进一步核实分期。':'术前需要结合病灶位置和肺功能确定切除范围。'):
+        'The surgeon removes '+resection+'. '+(nodes?'Examining the removed lymph nodes helps refine the stage.':'Tumour location and lung function help determine the extent of surgery.'),
+      outcome:zh?'目标是切净病灶并尽量保留肺功能。术后病理会影响是否需要辅助治疗。':
+        'The aim is complete removal while preserving lung function. Pathology helps determine whether additional treatment is needed.',
+    }
+  }
+}
+
 export function clinicalDetails(method:string,stage:Stage,lang: PatientLanguage, indication=''):Facts|undefined {
   if(!method)return
   const tx=patientCopy(lang)
@@ -150,6 +193,8 @@ export function clinicalDetails(method:string,stage:Stage,lang: PatientLanguage,
       'Bahas peluang respons, berapa lama bertahan, dan pemantauan setelah infus.',
       'Bincangkan kemungkinan dan tempoh tindak balas serta pemantauan selepas infusi.')
   }
+  const surgical=surgicalDetails(text,lang)
+  if(surgical)return surgical
   if(radiation && !/切除|手术|resect|surgery|operasi|pembedahan|cirurgia/i.test(text)){
     const p=proton.test(text), c=carbon.test(text)
     const imrt=/调强|IMRT|intensity[- ]modulated|intensidade modulada/i.test(text)
@@ -288,4 +333,25 @@ export function clinicalDetails(method:string,stage:Stage,lang: PatientLanguage,
         'Bincangkan kelegaan sakit serta keupayaan berjalan dan menaiki tangga semasa pemulihan.')
     }
   }
+}
+
+// Name the decision at stake when a route has no verified outcome data.
+// Keep the procedure and indication separate from international averages.
+export function surgicalQuestion(method:string,indication:string,language:PatientLanguage) {
+  if(language!=='zh'&&language!=='en')return
+  const zh=language==='zh'
+  const subject=method+' '+indication
+  if(/乳腺|保乳|乳房|breast|mastectomy/i.test(subject))
+    return zh?'病灶范围是否允许保乳，术后病理会怎样影响后续治疗？':'Is breast conservation possible, and how could surgical pathology change further treatment?'
+  if(/肺叶|肺癌|肺腺癌|肺鳞癌|lobectomy|lung cancer|NSCLC/i.test(subject))
+    return zh?'计划切除多少肺组织，术后肺功能能否满足日常活动需要？':'How much lung would be removed and what lung function is expected for daily activity?'
+  if(/胰腺|胰头|胰十二指肠|pancrea|whipple/i.test(subject))
+    return zh?'病灶与周围血管的关系会怎样影响切除范围和恢复？':'How would nearby blood vessels affect the extent of surgery and recovery?'
+  if(/脊柱|腰椎|颈椎|spine|spinal|cervical disc|lumbar/i.test(subject))
+    return zh?'哪些症状可能缓解，何时能恢复行走和日常活动？':'Which symptoms might improve, and when could you resume walking and daily activities?'
+  if(/关节|股骨|knee|hip |joint /i.test(subject))
+    return zh?'何时可以负重行走，出院后还需要怎样的康复训练？':'When can you bear weight and what rehabilitation would you need after discharge?'
+  if(/肿瘤|切除|癌|sarcoma|tumou?r|carcinoma|cancer/i.test(subject))
+    return zh?'哪些组织需要切除，术后病理会怎样影响后续治疗？':'What tissue would be removed and how could pathology affect further care?'
+  return zh?'术后哪些日常活动会受限，哪些检查结果会改变出院和返程安排？':'Which activities would be limited, and what findings could affect discharge and travel home?'
 }

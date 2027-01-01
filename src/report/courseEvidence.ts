@@ -58,12 +58,9 @@ function supportsSpan(part:string, quote:string, kind:CourseSpan['kind']) {
   return true
 }
 
-export async function courseEvidence(
-  e: Evidence,
-  disease: string,
-  standard: string,
-  chat = requestMedicalChatCompletion,
-): Promise<CourseSpan[]> {
+// A registered interval is available to both a first draft and an
+// archived read. Only a new draft may request extraction of missing spans.
+export function documentedIntervals(e:Evidence,disease:string,standard:string){
   const verified: CourseSpan[] = []
   const candidates = [
     ...(e.references ?? []).map((r) => ({
@@ -88,6 +85,16 @@ export async function courseEvidence(
       if (stay) verified.push({ id, digest, kind: 'phase', quote: stay[0] })
       return duration.test(text.replace(stay?.[0] ?? '', '')) || cadence.test(text)
     })
+  return {verified,candidates}
+}
+
+export async function courseEvidence(
+  e: Evidence,
+  disease: string,
+  standard: string,
+  chat = requestMedicalChatCompletion,
+): Promise<CourseSpan[]> {
+  const {verified,candidates}=documentedIntervals(e,disease,standard)
   if (!standard) return []
   if (!candidates.length) return verified
   try {

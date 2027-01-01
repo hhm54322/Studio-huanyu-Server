@@ -28,7 +28,7 @@ function fixture(status = 'insufficient') {
   }
 }
 
-test('public replay separates disputed charges, reconciles price, keeps source and null score intact', () => {
+test('public replay separates disputed charges, reconciles price, recomputes a resource score without changing its source', () => {
   const origin = fixture()
   const view = freeView(origin, 'zh', [], [general]) as any
   assert.equal(view.aning.rate,6.6831)
@@ -38,7 +38,9 @@ test('public replay separates disputed charges, reconciles price, keeps source a
   assert.equal(view.aning.budget.schedule.reviewOnly,true)
   assert.equal(view.aning.budget.firstVisit,'抵达后约2–4天')
   assert.doesNotMatch(view.aning.team.timeline[1].time,/抵沪/)
-  assert.equal(view.score,null)
+  assert.equal(view.score,5)
+  assert.equal(view.aning.budget.scoreBasis.focus,'resources')
+  assert.equal(view.aning.budget.factors.technology,0)
   assert.equal(view.aning.team.hospitals.length,2)
   assert.deepEqual(origin,fixture())
 })
@@ -49,7 +51,8 @@ test('a warning keeps planning conditional on safe travel and rejects a differen
   current.aning.team.timeline.push({}, {})
   const result=freeView(current,'zh',[],[general]) as any
   assert.ok(result.aning.alert)
-  assert.equal(result.score,null)
+  assert.equal(result.score,0)
+  assert.equal(result.aning.budget.scoreBasis.focus,'hold')
   assert.equal(result.aning.budget.firstVisit,'抵达后约2–4天')
   assert.match(result.aning.team.timeline[0].time,/医生确认适合出行/)
   for (const [source,ref] of [[fixture('mismatch'), general],[fixture(),{ ...general,url:'https://example.invalid' }]] as const) {
@@ -86,9 +89,15 @@ test('itemisation distinguishes consultation, planning, and treatment', () => {
 })
 
 test('specialty lookup covers initial priority terms without treating generic symptoms as diagnoses', () => {
-  for(const term of ['髋骨关节炎','股骨头坏死','髋关节发育不良','类风湿关节炎','创伤性关节炎']) {
+  for(const term of ['髋骨关节炎','股骨头坏死','髋关节发育不良','创伤性关节炎']) {
     assert.ok(matchesReference('imsJoint',term))
   }
+  for(const term of ['类风湿关节炎','Rheumatoid arthritis']){
+    assert.equal(matchesReference('imsJoint',term),false)
+    assert.equal(matchesReference('imsRheumatology',term),true)
+    assert.equal(matchesReference('btRheumatology',term),true)
+  }
+  assert.equal(matchesReference('imsJoint','类风湿关节炎，评估膝关节置换'),true)
   for(const term of ['B细胞急性淋巴细胞白血病','多发性骨髓瘤','T细胞恶性肿瘤']) {
     assert.ok(matchesReference('imsBlood',term))
   }

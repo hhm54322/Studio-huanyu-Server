@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { total } from './aningBudget.js'
-import { billing, reconcileBillingNotes } from './billingNotes.js'
+import { alignBundleScope, billing, reconcileBillingNotes } from './billingNotes.js'
 import { reconcileScenarios } from './priceScenarios.js'
 import { assessmentRequested, sectionConflict, separateVisitAndTreatment, treatmentBudgetRequested } from './serviceScope.js'
 import type { GeneratedReport } from './types.js'
@@ -20,6 +20,23 @@ function fixture() {
     team: {hospitals:[]},
   } as unknown as GeneratedReport['aning']
 }
+
+test('the itemised-charge sentence follows the reconciled bill on every read',()=>{
+  for(const lang of ['zh','en'] as const){
+    const b=fixture().budget
+    b.medical=[{...row('Primary'),billing:'bundlable'},row('Alternative')]
+    const clean=b.standardNote
+    alignBundleScope(b,lang)
+    assert(b.standardNote.includes(billing[lang].separate))
+    b.guide!.faq[1][1]=b.standardNote
+    b.medical.pop()
+    alignBundleScope(b,lang)
+    assert.equal(b.standardNote,clean)
+    assert.equal(b.guide!.faq[1][1],clean)
+    alignBundleScope(b,lang)
+    assert.equal(b.standardNote,clean)
+  }
+})
 
 test('narrative prices cannot reintroduce a second total or an unproven guarantee',()=>{
   for(const [lang,excluded,urgent] of [

@@ -66,7 +66,7 @@ function namedTopics(text:string){
 export function primaryVisitListing(raw:unknown,input?:ArchiveIntake) {
   if (input?.careNeed==='second_opinion')return
   const report=raw as GeneratedReport|undefined, a=report?.aning,b=a?.budget
-  if(!report || !a || !b || triageOnly(b) || (b.scoreBasis?.version===4 && b.scoreBasis.status==='urgent') || a.pricing?.consultationPair)return
+  if(!report || !a || !b || triageOnly(b) || (b.scoreBasis && 'status' in b.scoreBasis && b.scoreBasis.status==='urgent') || a.pricing?.consultationPair)return
   const scope=a.pricing?.visitExample ? {...b,medical:b.medical.map(line=>({...line,note:''}))} : b
   if(!singleVisitBudget(scope))return
   if(b.medical[0].cny && !a.pricing?.visitExample)return

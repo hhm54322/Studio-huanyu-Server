@@ -1,10 +1,34 @@
 import test from 'node:test'
+import { companionAdvice } from './guideReview.js'
 import assert from 'node:assert/strict'
 import { patientQuestions, answerIssue, faqIssue, englishFaqIssue } from './patientQuestions.js'
-import { impliesPrerequisite, visitConfirmedByProvider, conciseTimingLabel } from './guideCards.js'
+import { impliesPrerequisite, visitConfirmedByProvider } from './guideCards.js'
 import { catalogueExample, bindPackage } from './quoteContext.js'
 import { reviewCopy } from './writePatientGuide.js'
 import { auditGuide } from './auditGuide.js'
+
+test('medication instructions become a concrete action for the companion without losing unrelated advice',()=>{
+  for (const lang of ['zh','en'] as const) {
+    const zh=lang==='zh'
+    const lead=zh?'记下复诊日期。':'Note the follow-up date. '
+    for(const text of (zh?[
+      '围手术期只建议核对用药清单，不自行指示服药、停药或改量。',
+      '高血压药按原方案服用。','提醒患者停药。',
+    ]:[
+      'Do not advise the patient to change medication.',
+      'Continue taking the usual medication as usual.','Skip the evening dose.',
+    ])){
+      const copy=companionAdvice(lead+text,lang,true)
+      assert(copy.startsWith(lead))
+      assert(!copy.includes(text))
+      assert.match(copy,zh?/麻醉团队/:/surgical team/)
+      assert.equal(companionAdvice(copy,lang,true),copy)
+      assert.equal(companionAdvice(text,lang,false),text)
+    }
+    const list=zh?'记录正在服用的药物，带上检查资料。':'Bring a medication list and the latest scans.'
+    assert.equal(companionAdvice(list,lang,true),list)
+  }
+})
 
 test('priorities cover both requests, not the repeated question or an invented diagnosis', () => {
   const d = { complaint: '是否需要分次来中国？费用大概如何？' }
@@ -56,7 +80,6 @@ test('accept equivalent confirmation wording with no artificial booking interval
     assert.ok(
       !reviewCopy(
         { captions: ['手术支出较多', '初诊后按检查安排停留', v, '复查时再定节奏'] },
-        null,
         'zh',
         '',
       ).includes('captions'),
@@ -124,16 +147,9 @@ test('unrelated fee excerpts and reference values cannot be injected as prices',
   assert.equal(catalogueExample('other', 'international outpatient visit, no implants'),undefined)
 })
 
-test('shorten only a duplicate heading and keep duration restrictions intact', () => {
-  assert.equal(conciseTimingLabel(0, '按初诊结果定停留'), '按初诊结果定')
-  assert.equal(conciseTimingLabel(0, '可以停留几个星期'), '可以停留几个星期')
-  assert.equal(conciseTimingLabel(2, '检查后由医生定节奏'), '检查后由医生定')
-  assert.equal(conciseTimingLabel(0, '待确认'), '待确认')
-})
-
-test('no substitution of stars for a missing score; no travel assurance during a series', async () => {
+test('keep the opening independent of ratings; no travel assurance during a series', async () => {
   assert.ok(
-    reviewCopy({ opening: '来华能先弄清病因。我给四星。' }, null, 'zh', '').includes('opening'),
+    reviewCopy({ opening: '来华能先弄清病因。我给四星。' }, 'zh', '').includes('opening'),
   )
   const draft = { opening: '我给四星。', priority: '通常不必全程住在中国。' }
   await auditGuide(
@@ -143,7 +159,7 @@ test('no substitution of stars for a missing score; no travel assurance during a
     () => [],
     async ({ messages }) => {
       const { errors } = JSON.parse(messages[1].content)
-      assert.match(errors.join(' '), /无评分.*离开中国/)
+      assert.match(errors.join(' '), /不重复页首分数.*离开中国/)
       return JSON.stringify({
         edits: [
           { id: 0, text: '可以先预约初诊。' },
@@ -183,19 +199,18 @@ test('an actual charge name can replace the general cost noun; the upgrade price
     assert.ok(
       !reviewCopy(
         { next: '付费专业版可核对' + fee + '，并匹配相关专家。' },
-        null,
         'zh',
         '',
       ).includes('next'),
       fee,
     )
   }
-  assert.ok(reviewCopy({ next: '付费专业版可匹配相关专家。' }, null, 'zh', '').includes('next'))
+  assert.ok(reviewCopy({ next: '付费专业版可匹配相关专家。' }, 'zh', '').includes('next'))
   for (const next of [
     '如果考虑两种术式，付费专业评估可以核对假体费，并帮你找适合的关节专科。',
     '付费专家复核可以比较两家医院的门诊费。',
-  ]) assert.ok(!reviewCopy({ next }, null, 'zh', '').includes('next'))
-  assert.ok(reviewCopy({ next: '收费专业评估可匹配相关专家。' }, null, 'zh', '').includes('next'))
+  ]) assert.ok(!reviewCopy({ next }, 'zh', '').includes('next'))
+  assert.ok(reviewCopy({ next: '收费专业评估可匹配相关专家。' }, 'zh', '').includes('next'))
 })
 
 test('unknown items prevent cost ranking and a first visit does not require nonexistent scans', async () => {
@@ -326,6 +341,20 @@ test('review flags accounting instructions and passive booking notices without c
   }
 })
 
+test('the same reported medical identifier is valid in family advice and comparisons', () => {
+  const intake = 'EGFR L858R、PD-L1 TPS 30%，IIB期 T2bN1M0。'
+  for (const code of ['EGFR L858R','PD-L1 TPS 30%','T2bN1M0']) {
+    const family = [['记录问题','记下'+code+'对治疗安排的影响。'],['照顾起居','可以记录症状，复诊时交给医生。'],['轮换陪护','家属轮班，安排休息。']]
+    const interpretation = ['先了解接诊流程。','请专科复核现有病理。','我的'+code+'会影响用药选择吗？']
+    const invalid = reviewCopy({family,interpretation},'zh',intake)
+    assert(!invalid.includes('family') && !invalid.includes('interpretation'),code)
+  }
+  for (const code of ['EGFR L858Q','CNY 858','PD-L1 TPS 50%','T2bN2M0','给药858毫克']) {
+    const interpretation = ['先看费用。','先了解医院流程。','需要考虑'+code+'吗？']
+    assert(reviewCopy({interpretation},'zh',intake).includes('interpretation'),code)
+  }
+})
+
 test('a clinical identifier can survive editing but cannot introduce a price or a different identifier',async()=>{
   const { unsupportedFaqNumber, faqTask }=await import('./patientQuestions.js')
   const facts='CD19, C5-C6, All-on-4, HER2, PD-L1, USD500 and day-7'
@@ -406,4 +435,51 @@ test('a saved interviewer prompt cannot be detached from the subject of its answ
   const {patientQuestion,unsuitableAdvice}=await import('./guideReview.js')
   assert.equal(patientQuestion('Would you like to compare a simple operation with a complex operation?', 'en'),'')
   assert(unsuitableAdvice('The two options are separate and should not be added together.'))
+})
+
+test('an optional enquiry can use existing records without losing a checked factual edit', async () => {
+  for (const [locale, before, proposed, expected] of [
+    ['zh', '病理会影响下一步。', '病理会影响治疗选择，行前可先备齐资料咨询。', '病理会影响治疗选择，行前可先用已有资料咨询。'],
+    ['en', 'We can help.', 'You may collect all your medical records for an initial enquiry.', 'You may start an enquiry with the records you have.'],
+  ] as const) {
+    const teamCopy = { upgradeIntro: before as string, coordination: locale === 'zh' ? '可预约翻译。' : 'Interpreting is available on request.' }
+    let requests = 0
+    await auditGuide({ teamCopy }, {}, locale, () => [], async () => {
+      requests++
+      return JSON.stringify({ edits: [{ id: 0, text: proposed }] })
+    })
+    assert.equal(requests, 1)
+    assert.equal(teamCopy.upgradeIntro, expected)
+  }
+})
+
+test('a hard clinical prerequisite for an enquiry still fails review in either language', async () => {
+  for (const [locale, text] of [
+    ['zh', '来华前必须把所有检查报告备齐。'],
+    ['en', 'You must complete all new tests before contacting us.'],
+  ] as const) {
+    const teamCopy = { upgradeIntro: text }
+    await assert.rejects(auditGuide({ teamCopy }, {}, locale, () => [], async () => '{"edits":[]}'), /SEMANTIC_REVIEW_FAILED/)
+  }
+  assert.equal(impliesPrerequisite('You need to complete tests before surgery.'), false)
+  assert.equal(impliesPrerequisite('You do not need to complete all tests before contacting us.'), false)
+})
+
+test('optional preparation and clinical conditions remain distinct when the reviewer changes the wording', async () => {
+  const { recordInvitation } = await import('./guideCards.js')
+  assert.equal(recordInvitation('可以先收齐病历后再咨询是否能安排复诊。', 'zh'), '可先用已有资料咨询是否能安排复诊。')
+  assert.equal(recordInvitation('You can gather all your reports to contact us.', 'en'), 'You can start an enquiry with the records you have.')
+  for (const text of ['不可以先备齐资料咨询。', '医院要求术前备齐病历。', '必须先完成术前检查。', 'You must gather all records before surgery.']) {
+    for (const locale of ['zh','en']) assert.equal(recordInvitation(text,locale),text)
+  }
+  const before = '如需付费专业评估，我们可以帮你匹配相应专科医生，核对手术费用。'
+  const draft = { next:before, opening:'可先了解手术条件。' }
+  await auditGuide({draft}, {fixedNext:before}, 'zh', () => [], async ({messages}) => {
+    const content = JSON.parse(messages[1].content)
+    assert.deepEqual(content.reviewLines,[[0,'opening',draft.opening]])
+    assert.equal(content.facts.fixedNext,before)
+    return '{"edits":[{"id":0,"text":"可以向专科医生咨询手术条件。"}]}'
+  })
+  assert.equal(draft.next,before)
+  assert.equal(draft.opening,'可以向专科医生咨询手术条件。')
 })

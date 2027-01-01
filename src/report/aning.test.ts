@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { aningSchema, world } from './aningSchema.js'
 import { total, reconcile } from './aning.js'
 import { z } from 'zod'
-import { estimate, finalizeEstimate, review } from './aningBudget.js'
+import { estimate, finalizeEstimate, normalizeBudgetDraft, review } from './aningBudget.js'
 import { team, checklist } from './aningSchema.js'
 
 const line = (cny: [number, number] | null) => ({
@@ -58,6 +58,14 @@ test('PDF p5 medical subtotal excludes living and alternative, with one conversi
   assert.deepEqual(x.world.routes[1].local, [330000, 450000])
   assert.equal(x.budget.costAdvice, '按医院核实。')
   assert.equal(x.world.interpretation[0], '核实报价')
+})
+test('CNY totals retain cents and the domestic comparison uses the same subtotals', () => {
+  const a = example()
+  a.budget.medical = [line([4864.8,4864.99]),line([0.1,2.02])]
+  assert.deepEqual(total(a.budget.medical),[4864.9,4867.01])
+  assert.deepEqual(reconcile(a).world.routes[0].local,[4864.9,4867.01])
+  assert.equal(estimate.shape.alternativeCny.safeParse([0.001,1]).success,false)
+  assert.deepEqual(estimate.shape.alternativeCny.parse(['4,864.80',4864.8]),[4864.8,4864.8])
 })
 test('missing expense is unknown, not zero', () => {
   assert.equal(total([line(null), line([10, 20])]), null)
@@ -114,6 +122,7 @@ const fixture = () =>
     living: Array.from({ length: 4 }, (_, i) => ({
       ...line([10, 20]),
       item: ['Accommodation', 'Local transit', 'Meals','Travel insurance'][i],
+      note: ['Per night','Local fares per day','Daily meals','One trip'][i],
     })),
     extras: [
       { ...line([40, 60]), item: 'extra1' },
@@ -122,6 +131,60 @@ const fixture = () =>
     costAdvice: 'Ask whether a repeat visit would cost extra.',
     reminders: ['One hospital visit.', 'Repeat tests may cost extra.', 'Travel costs are separate.'],
   })
+test('draft amounts decode a second JSON array envelope without changing units or decimals', () => {
+  const v = fixture()
+  const raw = {
+    ...v,
+    medical: [{ ...v.medical[0], cny:' [ 105.05, 200 ] ' }],
+    alternativeCny:'[220,330.70]',
+    extras:[{ ...v.extras[0],cny:'null' }],
+    living:v.living.map(row=>({...row,cny:JSON.stringify(row.cny)})),
+  }
+  normalizeBudgetDraft(raw)
+  const once=structuredClone(raw)
+  normalizeBudgetDraft(raw)
+  assert.deepEqual(raw,once)
+  const valid=estimate.parse(raw)
+  assert.deepEqual(total(valid.medical),[105.05,200])
+  assert.deepEqual(valid.alternativeCny,[220,330.7])
+  assert.deepEqual(valid.living,v.living)
+  assert.equal(valid.extras[0].cny,null)
+  for (const cny of ['[80,90', '[120,100]', '2-3万', 'USD [12,20]', '3,000', '[100,200,300]',
+    '[100,null]', '[00,20]', '[]', '[0,100]', '[55.007,60]', '[1e3,2e4]', '[100, 200] / month',
+    '[1,200,2,400]','[99999999999999999,99999999999999999]','[-1,100]','["40","50"]']) {
+    const bad={...v,medical:[{...v.medical[0],cny}]}
+    normalizeBudgetDraft(bad)
+    assert(!estimate.safeParse(bad).success,cny)
+  }
+})
+
+test('repairs cannot turn an echoed block of optional services into charges or alter preserved fields',()=>{
+  const v=fixture()
+  const treatment={...v.medical[0],cny:'[60000,120000]'}
+  const options=Array.from({length:11},(_,i)=>({
+    item:'Further test '+i, note:'Only if ordered after the visit.', cny:null, billing:'conditional',
+  }))
+  const staged={...v,medical:[treatment,...options], extras:options.slice(0,3)}
+  normalizeBudgetDraft(staged)
+  const patient=estimate.parse(staged)
+  assert.deepEqual(total(patient.medical),[60000,120000])
+  assert.deepEqual(patient.extras,options)
+  const patch={...v,medical:[treatment,...options],extras:options}
+  normalizeBudgetDraft(patch,['medical'])
+  assert.deepEqual(estimate.parse(patch).medical,patient.medical)
+  assert.deepEqual(patch.extras,options)
+  const invalid={...v,medical:[treatment,...options],extras:options.slice(1)}
+  normalizeBudgetDraft(invalid,['medical'])
+  assert(!estimate.safeParse(invalid).success)
+  assert.deepEqual(invalid.extras,options.slice(1))
+  const over={...v,medical:Array(10).fill(treatment)}
+  normalizeBudgetDraft(over)
+  assert(!estimate.safeParse(over).success)
+  const priced={...v,medical:[treatment,...options.map(row=>({...row,cny:[5,20]}))]}
+  normalizeBudgetDraft(priced)
+  assert(!estimate.safeParse(priced).success)
+})
+
 test('draft validation identifies blank budget copy without rejecting a medical identifier', () => {
   const valid=fixture()
   for(const [key,bad] of [
@@ -130,12 +193,20 @@ test('draft validation identifies blank budget copy without rejecting a medical 
     ['reminders',['Check fees.','Check fees.','Check fees.']],
     ['medical',[{...valid.medical[0],note:'示例'}]],
     ['living',valid.living.map((row,i)=>({...row,item:'Living '+i}))],
+    ['living',valid.living.map(row=>({...row,note:'示例'}))],
+    ['living',valid.living.map(row=>({...row,note:'含一次专科初诊和已有资料解读。'}))],
+    ['living',valid.living.map(row=>({...row,note:'Includes a specialist consultation.'}))],
+    ['living',valid.living.map(row=>({...row,note:'Total for 7 nights'}))],
     ['costAdvice','Price on request.'],
   ] as const) {
     const result=estimate.safeParse({...valid,[key]:bad})
     assert.equal(result.success,false,key)
     if(!result.success)assert.deepEqual(result.error.issues.map(e=>e.path),[[key]])
   }
+  const unordered=valid.living.map((row,i)=>({...row,cny:[10*(i+1),50]})).reverse()
+  const parsed=estimate.parse({...valid,living:unordered})
+  assert.deepEqual(parsed.living.map(r=>r.item),valid.living.map(r=>r.item))
+  assert.deepEqual(parsed.living.map(r=>r.cny?.[0]),[10,20,30,40])
   assert.ok(estimate.safeParse({...valid,medical:[{...valid.medical[0],item:'HLA-B27'}]}).success)
 })
 

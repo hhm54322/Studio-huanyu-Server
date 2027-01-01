@@ -111,7 +111,7 @@ test('异步免费评估完成后原浏览器自动登录，任务标识不能�
   const headers = { cookie, 'x-report-job': submissionId }
   let result = await app.inject({ method: 'GET', url, headers })
   for (let i = 0; i < 100 && result.statusCode === 202; i++) {
-    assert.deepEqual(result.json(), { status: 'generating' })
+    assert.deepEqual(result.json(), {status:'generating',step:'preparing'})
     await new Promise(resolve => setTimeout(resolve, 20))
     result = await app.inject({ method: 'GET', url, headers })
   }
@@ -336,4 +336,92 @@ test('English report after explicit account switch, empty phone and preferred la
   const cookie = cookieValue(responseCookies(submitted), 'hy_portal')!
   const read = await app.inject({ method:'GET', url:url+'/'+submitted.json().submissionNo+'?lang=zh', headers:{cookie, 'accept-language':'zh'} })
   assert.equal(read.json().locale, 'en')
+})
+
+test('old unbound reports and mismatched task IDs cannot return patient details', async () => {
+  const { cookie, number } = await submitReport('unlinked.qa@example.com', '+601232116813')
+  const url = '/api/report-submissions/' + number
+  const badJob = await app.inject({ method: 'GET', url, headers: { cookie, 'x-report-job': randomUUID() } })
+  assert.equal(badJob.statusCode, 404)
+  await pool.query('UPDATE report_submissions SET portal_account_id=NULL,portal_scope=NULL WHERE submission_no=$1',[number])
+  for (const value of ['', cookie]) {
+    const response = await app.inject({ method: 'GET', url, headers: { cookie: value } })
+    assert.equal(response.statusCode, 404)
+    assert.equal(response.json().basicInfo, undefined)
+  }
+})
+
+test('async progress follows the real task, reveals no content and cannot overwrite the final result',async()=>{
+  const {noteReportProgress}=await import('../../src/db/reportSubmissions.js')
+  const service=Fastify({logger:false})
+  let resume!:()=>void
+  let ready!:()=>void
+  const hold=new Promise<void>(resolve=>{resume=resolve})
+  const started=new Promise<void>(resolve=>{ready=resolve})
+  await service.register(multipart)
+  await registerReportSubmissionRoutes(service,async(_input,_key,options)=>{
+    await options?.onProgress?.('planning')
+    await options?.onProgress?.('writing')
+    ready()
+    await hold
+    await options?.onProgress?.('checking')
+    return fakeReport
+  })
+  const {cookie}=await submitReport('progress.qa@example.com','+601232117613')
+  const headers={origin,cookie,prefer:'respond-async'}
+  const payload={locale:'en', basicInfo:{fullName:'Progress QA',gender:'female',email:'progress.qa@example.com',
+    visitPurpose:'other',chiefComplaint:'Only this browser should see this.'},selectedRegions:['europe']}
+  const post=await service.inject({method:'POST',url:'/api/report-submissions',headers,payload})
+  const {submissionNo,submissionId}=post.json()
+  const url='/api/report-submissions/'+submissionNo
+  try{
+    assert.equal(post.statusCode,202)
+    await started
+    const read=await service.inject({method:'GET',url,headers:{'x-report-job':submissionId}})
+    assert.equal(read.statusCode,202)
+    assert.deepEqual(read.json(),{status:'generating',step:'writing'})
+    assert.equal((await service.inject({method:'GET',url,headers:{cookie}})).statusCode,404)
+    assert.equal((await service.inject({method:'GET',url,headers:{...headers,'x-report-job':randomUUID()}})).statusCode,404)
+  }finally{
+    resume()
+    await service.close()
+  }
+  await noteReportProgress(submissionNo,'planning')
+  const saved=await app.inject({method:'GET',url,headers:{cookie,'x-report-job':submissionId}})
+  assert.equal(saved.statusCode,200)
+  assert.equal(saved.json().report.id,fakeReport.id)
+  assert.equal(saved.json().basicInfo.chiefComplaint,payload.basicInfo.chiefComplaint)
+})
+
+test('signing out during a signed-in assessment cannot attach it to a newly active session',async()=>{
+  const service=Fastify({logger:false})
+  let resume!:()=>void
+  const hold=new Promise<void>(resolve=>{resume=resolve})
+  await service.register(multipart)
+  await registerReportSubmissionRoutes(service,async()=>{await hold;return fakeReport})
+  const email='pending.qa@example.com'
+  const {cookie}=await submitReport(email,'+601232114653')
+  const headers={origin,cookie,'x-hy':'1',prefer:'respond-async'}
+  const payload={locale:'zh', basicInfo:{fullName:'Pending QA',gender:'other',email,
+    visitPurpose:'other',chiefComplaint:'Session-bound data'},selectedRegions:['europe']}
+  const post=await service.inject({method:'POST',url:'/api/report-submissions',headers,payload})
+  const {submissionNo,submissionId}=post.json()
+  const url='/api/report-submissions/'+submissionNo
+  try{
+    assert.equal(post.statusCode,202)
+    const left=await app.inject({method:'POST',url:'/api/portal/logout',headers})
+    assert.equal(left.statusCode,200)
+  }finally{
+    resume()
+    await service.close()
+  }
+  const other=await submitReport('after.logout@example.com','+601232114652')
+  for(const value of [cookie,other.cookie]){
+    assert.equal((await app.inject({method:'GET',url,headers:{cookie:value}})).statusCode,404)
+    const progress=await app.inject({method:'GET',url,headers:{cookie:value,'x-report-job':submissionId}})
+    assert.equal(progress.statusCode,500)
+    assert.equal(progress.json().category,'account')
+    assert.equal(progress.json().report,undefined)
+    assert.equal(progress.json().basicInfo,undefined)
+  }
 })

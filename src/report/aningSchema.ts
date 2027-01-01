@@ -52,9 +52,13 @@ const price = z.preprocess(
     .refine(([lo, hi]) => lo <= hi)
     .nullable(),
 )
+const cny = price.refine(
+  (r) => !r || r.every((v) => v === Math.round(v * 100) / 100),
+  '按人民币元填写，最多保留两位小数。',
+)
 // Optional on archived reports. Never infer a zero cost from a billing label.
 const line = z.object({
-  item: text, chartLabel: text.optional(), cny: price, note: text,
+  item: text, chartLabel: text.optional(), cny, note: text,
   billing: z.enum(['separate', 'included', 'conditional', 'bundlable', 'historical', 'upgrade', 'replacement']).optional(),
 })
 const step = z.object({ title: text, description: text, time: text })
@@ -71,8 +75,10 @@ const optionalText = z.preprocess(
           : v,
   z.string().max(1200),
 )
+export const institutionName=text.refine(name=>! /^(?:(?:医院|中心|机构|门诊|示例医院|某医院|专科医院|第)\s*[-#]?(?:[A-Z0-9]+|甲|乙|丙|示例|样例|待定|某某)|(?:[甲乙丙]|某某?|示例|样例|占位)医院|(?:(?:specialty|sample|test|example|placeholder)\s+)?(?:hospital|clinic|center|centre|facility)\s*[-#]?[a-z0-9]?[\d]*|(?:example|test|sample)\s+(?:hospital|clinic)|--?|—|TBD|N\/A)$/i.test(name),
+  '填写有实际接诊依据的机构全称，不要使用编号或示例名称。')
 const hospital = z.object({
-  name: text,
+  name: institutionName,
   city: text,
   level: text,
   levelLabel: text.optional(),
@@ -168,9 +174,11 @@ export const budget = z.object({
   standardNote: text,
   alternative: text,
   singlePlan: z.boolean().optional(),
+  followingStage: z.boolean().optional(),
+  firstMonthIncluded: z.boolean().optional(),
   screeningOffers: z.array(z.object({ label: text, cny:z.number().positive() })).length(2).optional(),
   alternativeNote: text,
-  alternativeCny: price,
+  alternativeCny: cny,
   alternativeBasis: z.enum(['independent', 'basePlus', 'variable']).optional(),
   medical: z.array(line).min(1).max(12),
   living: z.array(line).min(1).max(8),
@@ -185,7 +193,7 @@ export const budget = z.object({
     checks:z.object({site:z.boolean(),domesticStudy:z.boolean(),tariff:z.boolean(),secondIssuer:z.boolean(),
       publication:z.boolean(),language:z.boolean(),timing:z.boolean(),request:z.boolean(),records:z.boolean()}),
   }).or(z.object({
-    version:z.union([z.literal(2),z.literal(3),z.literal(4)]),
+    version:z.union([z.literal(2),z.literal(3),z.literal(4),z.literal(5)]),
     audit:z.object({
       scope: z.enum(['consultation','treatment']).optional(),
       earned: z.number().int().min(0).max(100).optional(),
@@ -194,7 +202,8 @@ export const budget = z.object({
       gaps:z.array(z.string()).default([]),price:z.string(),states:z.record(z.string(),z.string()),sourceIds:z.array(z.string()),partnerEstimate:z.string().optional()}).optional(),
     spans:z.array(z.object({id:z.string(),digest:z.string(),kind:z.enum(['phase','course','cadence']),quote:z.string()})).optional(),
     detail:z.record(z.string(),z.record(z.string(),z.number().int().min(0).max(15))).optional(),
-    status:z.enum(['urgent','mismatch','insufficient','scored']),
+    status:z.enum(['urgent','mismatch','insufficient','limited','scored']),
+    focus:z.enum(['consultation','treatment','resources','hold']).optional(),
     checks:z.object({
       site:z.boolean(), technology:z.boolean(), pathway:z.boolean(), tariff:z.boolean(),
       secondIssuer:z.boolean(), timing:z.boolean(), international:z.boolean(),

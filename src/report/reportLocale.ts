@@ -3,7 +3,7 @@ import { knowledgeUnit } from './reportKnowledge.js'
 import { reportTerms, coveredByTerms } from './reportTerms.js'
 import { clinicalNames, confirmClinicalNames } from './clinicalNames.js'
 import { isDirectoryName } from './pricing/teamEvidence.js'
-import { requestMedicalChatCompletion } from './medicalLlmProvider.js'
+import { recordRepair, requestMedicalChatCompletion } from './medicalLlmProvider.js'
 import { sources } from './pricing/catalog.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 import { generatedReportSchema, type GeneratedReport } from './types.js'
@@ -129,9 +129,16 @@ export async function localizeStrings<T>(
       const batch=lines.slice()
       const unit=await knowledgeUnit('translation',{locale,batch,policy:translationPrompt(languages[locale],false)})
       let transientRetries = 0
+      let lastCounted = 0
       for (let attempt = 0; attempt < 4 && lines.length; attempt++) {
         // When a translation reformats a number, retry with immutable slots.
         // Never accept a different amount, date, dose or range in its place.
+        // A failed language or number check is a section repair. Network
+        // throttling is logged separately and never adds an extra repair.
+        if(attempt>lastCounted){
+          recordRepair('localization')
+          lastCounted=attempt
+        }
         const masked = attempt >= 1
         const tokens: string[][] = []
         const inputs = lines.map((line) => {
@@ -255,6 +262,7 @@ export async function repairForeignCopy(report: GeneratedReport, locale: Locale,
   const pending = new Set([...displayStrings(visible)].filter(check))
   const { aning, ...projection } = report
   if (!pending.size) return { ...projection, aning: { ...visible, pricing } }
+  recordRepair('localization')
   const fixed = await localizeStrings(
     { visible, projection },
     locale,
@@ -273,7 +281,7 @@ export async function repairForeignCopy(report: GeneratedReport, locale: Locale,
 
 // A residual sentence can be present even when the rest of a paragraph is
 // Chinese. Only repair flagged lines on creation. Never translate on read.
-const englishProse = /\b(?:please|your|should|must|before|after|requires?|recommend(?:ed)?|confirm|consultation|outpatient|treatment|appointment|assessment|medical costs?|follow[- ]up|included|excluded|estimate|surgery|review|eligibility|schedule)\b/i
+const englishProse = /\b(?:please|your|should|must|before|after|requires?|recommend(?:ed)?|confirm|consultation|outpatient|treatment|appointment|assessment|medical costs?|follow[- ]up|included|excluded|estimate|surgery|review|eligibility|schedule|travel|booking|recovery|overseas|direct pay|coverage results|procedures?|pricing|checklist|take your|you can|patient needs)\b/i
 export async function repairChineseCopy(report: GeneratedReport, run?: Translator) {
   const pending = new Set<string>()
   function collect(v: unknown) {
@@ -285,6 +293,7 @@ export async function repairChineseCopy(report: GeneratedReport, run?: Translato
   }
   collect(report)
   if (!pending.size) return report
+  recordRepair('localization')
   return localizeStrings(report, 'zh', run, pending)
 }
 

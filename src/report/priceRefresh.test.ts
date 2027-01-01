@@ -76,6 +76,29 @@ test('topic and destination filters keep departments, techniques and payer group
   assert.equal(applies('axi', '瑞基奥仑赛'), false)
 })
 
+test('polling and publication are independent for studies and prices', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'huanyu-lastgood-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  let now = Date.now()
+  const first = {checkedAt:new Date(now).toISOString(),digest:fingerprint('v1'),fee:500}
+  const open=()=>new SourceStore<typeof first>(()=>dir,()=>now)
+  for(const id of ['paper','charge']) {
+    const store=open()
+    await store.refresh(id, async()=>first)
+    now+=400*86400_000
+    assert.deepEqual(await open().get(id),first)
+    for(const reason of ['http_403','http_408','challenge']) {
+      await store.refresh(id,async()=>{throw new PublicSourceError(reason)})
+      assert.deepEqual(await open().get(id),first)
+    }
+    const revised={...first,checkedAt:new Date(now).toISOString(),digest:fingerprint('v2'),fee:600}
+    await store.refresh(id,async()=>revised,v=>v.digest)
+    assert.deepEqual(await open().get(id),revised)
+    await store.refresh(id,async()=>{throw new PublicSourceError('http_410')})
+    assert.equal(await open().get(id),null)
+  }
+})
+
 test('package source requires both components, exclusions and published expiry', () => {
   const text =
     'Total Knee Replacement Standard: 36,000 CNY (Excludes implant) Robot‑Assisted: 61,000 CNY (Includes robotic activation fee, excludes implant) Four nights of hospital stay in a standard room. The package price excludes the implant but includes standard consumables. Prices are valid until December 31st, 2026.'
@@ -236,12 +259,12 @@ test('a dated fee needs two matching reads and cannot be rolled back by an older
   assert.equal((await refresh(revision,revision))?.digest,fingerprint(revision))
   current=create()
   assert.equal(await refresh(first,first),null)
-  assert.equal(await current.get('fee'),null)
+  assert.equal((await current.get('fee'))?.digest,fingerprint(revision))
   assert.equal(JSON.parse(await readFile(join(dir,'fee.json'),'utf8')).reason,'older_publication')
   assert.equal(await refresh(revision),null)
   assert.equal((await refresh(revision,revision))?.digest,fingerprint(revision))
 })
-test('single flight, expiry, failed verification, recovery, change confirmation and audit retention', async (t) => {
+test('single flight, failed verification, recovery, change confirmation and audit retention', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'huanyu-pricing-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   let clock = 0,
@@ -271,7 +294,7 @@ test('single flight, expiry, failed verification, recovery, change confirmation 
   assert.equal((await state()).previous.digest, fingerprint('100'))
   assert.equal((await state()).lastGood.digest, fingerprint('110'))
   clock += 21600001
-  assert.equal(await store.get('source'), null)
+  assert.equal((await store.get('source'))?.digest, fingerprint('110'))
   assert.equal((await state()).status, 'changed')
   assert.equal(await refresh(), null)
   assert.equal((await state()).status, 'failed')
@@ -314,7 +337,7 @@ test('reports never wait for a collector, including during a cold restart and a 
   assert.deepEqual(await create().get('temporary'), update)
 })
 
-test('a transport interruption cannot extend validity, reactivate removed prices or publish an unconfirmed change', async (t) => {
+test('a transport interruption retains a published price but cannot reactivate withdrawals or publish unconfirmed changes', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'huanyu-recovery-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   let now = 1
@@ -329,7 +352,7 @@ test('a transport interruption cannot extend validity, reactivate removed prices
   assert.equal(await store.refresh('item', timeout), null)
   assert.deepEqual(await create().get('item'), sample)
   now += 3600000
-  assert.equal(await create().get('item'), null)
+  assert.deepEqual(await create().get('item'), sample)
   sample.checkedAt = new Date(now).toISOString()
   await publish()
   await store.refresh('item', withdraw)
@@ -560,7 +583,22 @@ test('verified provider profiles derive from checked evidence and preserve partn
   assert.equal(matchesReference('pkuAbdomen', 'pancreatic carcinoma proton therapy'), true)
 })
 
-import { currentBenchmark } from './pricing/references.js'
+import { currentBenchmark, benchmarkInDate } from './pricing/references.js'
+test('dated tariff documents expire at the year boundary, independently of the retrieval clock',()=>{
+  const before=Date.parse('2026-12-31T23:59:59Z'),after=before+1000
+  const tariff={id:'ukFusion',checkedAt:new Date(before).toISOString(),summary:'英国 2026 年腰椎融合',summaryEn:'London Spine 2026 · lumbar fusion'}
+  assert(benchmarkInDate(tariff,before))
+  assert(!benchmarkInDate(tariff,after))
+  assert(!benchmarkInDate({...tariff,summaryEn:'London Spine 2027'},before))
+  const sheet='PrivateBackSurgeryPrices2026Lumbarfusionfrom£23,000Minimallyinvasivetransforaminallumbarinterbodyfusion(MIS-TLIF)'
+  assert(currentBenchmark('ukFusion',sheet,'2026-12-31'))
+  assert.equal(currentBenchmark('ukFusion',sheet,'2027-01-01'),null)
+  assert(currentBenchmark('ukFusion',sheet.replace('2026','2027'),'2027-01-01'))
+  const historical={...tariff,id:'sgImplant',summary:'2025 年平均费用',summaryEn:'Implant costs, 2025'}
+  assert(benchmarkInDate(historical,after))
+  assert(!benchmarkInDate(historical,Date.parse('2029-01-01')))
+  assert(benchmarkInDate({...tariff,id:'npcEarlyImrt'},after))
+})
 test('live benchmarks update only within the reviewed payer, period, price and unit', () => {
   const usd = 'Hybridgeis$18,500*perarchwhenyouneedfourimplantsandnoextractionsorbonegrafts'
   assert.equal(currentBenchmark('usArch', usd, '2026-12-21')?.('USD 18,000'), 'USD 18,500')

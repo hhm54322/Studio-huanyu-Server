@@ -22,7 +22,7 @@ test('Only approved current administrative information can be attached to a hosp
   assert.equal(one.url,url)
   assert.deepEqual(Object.keys(one).sort(),['checkedAt','digest','id','summary','summaryEn','url'])
   assert.equal(monitorIds.some(id=>Object.hasOwn(accessSources,id)),false)
-  assert.deepEqual(publishedGuides(keys,good,t+31*86400000),[])
+  assert.deepEqual(publishedGuides(keys,good,t+365*86400000),[one])
   for(const invalid of [{checkedAt:'bad'},{checkedAt:new Date(Date.now()+86400000).toISOString()},{revision:'obsolete'},{digest:'broken'}]){
     assert.deepEqual(publishedGuides(keys,{dzSzDental:{...real,...invalid}}),[])
   }

@@ -1,6 +1,6 @@
 import { total } from './aningBudget.js'
-import { asksAboutStay, asksForAmount, asksReader } from './patientQuestions.js'
-import { coreTreatment } from './serviceScope.js'
+import { asksAboutStay, asksForAmount, asksReader, faqIssue, englishFaqIssue } from './patientQuestions.js'
+import { coreTreatment, operationService } from './serviceScope.js'
 import { bookkeepingInstruction, definiteLargest, patientChargeName } from './patientCostText.js'
 import { addedToVisit, interventionAtVisit } from './visitStageCheck.js'
 import { editorial } from './editorial.js'
@@ -9,7 +9,7 @@ import { patientCopy, phaseCopy, triageOnly, visitStage, type Budget, type Patie
 
 type Card = [string,string]
 type Cards = NonNullable<Budget['guide']>
-export const emptyCopy = /^(?:[—–. -]*|其他|见上|暂无|待定|不确定|核实条件|核对资料|核实资料|先咨询|先评估|资料|按需|已有|按需安排|检查|安排|另计|依据不足|未提供|不适用|未确认|待(?:进一步)?(?:核实|确认)|暂不确定|需面诊|还需面诊|TBD|TBC|n\/?a|pending|unknown|not specified|not provided|a confirmar|belum disahkan|belum dikonfirmasi)[。. ]*$/iu
+export const emptyCopy = /^(?:[—–. -]*|其他|见上|暂无|待定|不确定|核实条件|核对资料|核实资料|先咨询|先评估|资料|按需|已有|按需安排|有则提供|如有(?:则)?提供|需了解的个人情况|与就诊问题有关的已有材料|直接影响本次判断的病史信息|待解决的问题|关键收费项|变动原因|收费评估受理条件|已有资料|短标题|一句说明|用途，中文十八字内|检查|安排|另计|依据不足|未提供|不适用|未确认|待(?:进一步)?(?:核实|确认)|暂不确定|需面诊|还需面诊|TBD|TBC|n\/?a|pending|unknown|not specified|not provided|a confirmar|belum disahkan|belum dikonfirmasi)[。. ]*$/iu
 export const copiedDraft = /样稿|示例未列|例子未|仅用于测试|验证编号|\bQA[-_][a-z0-9-]+|复验编号|核实条件|更精确到|精确到[±\d]|退费承诺|误差不超过|误差[在约为]?±|±\s*\d+\s*[%％]|完全行得通|性价比很高|我们给了|绝对可以|完全可以|经验最|全球领先|疗效最好|一定可以|保证(?:接诊|疗效|治愈|手术|疗程)|保证.{0,8}(?:有效|拿到|成功)|全球最|国内最|国内第一|首选医院|优先号源|最有优势|能插队|成功率达|治疗成功率|guaranteed (?:cure|access|results|admission|outcome)|guarantee (?:a|that|you)|best in the world|best hospital|world[- ]class|100% (?:safe|effective)|garantimos|jaminan kesembuhan|dijamin sembuh|jamina[n] berhasil|等待时间有保障|出具邀请函|直通绿色|无需排队|买了|包治|咨询包.*赠送|[🔗⻓⻔]|https?:\/\/|www\./iu
 export const quotedTime = /(?:[0-9]+|[一二三四五六七八九十两几数]+)\s*(?:(?:[-~‑‒–—至到]|to|até|a|hingga|sampai)\s*[\d一二三四五六七八九十两]+\s*)?(?:个?工作日|天|个?星期|周(?!期)|个?月|小时|分钟|weeks?|days?|months?|hours?|minutes?|dias?|semanas?|meses|horas?|minutos?|hari|minggu|bulan|jam|menit|minit)(?![a-z])|\b(?:few|several|one|two|three|four|five|six|seven|eight|ten|twenty|thirty)\s+(?:business )?(?:days?|weeks?|months?|hours?)\b/iu
 export const precondition = /先(?:在(?:本地|当地|国内|境外))?(?:做(?:完|好|影像|检查|病理|分期|MRI|CT|验|血|评估)|完成|补|备齐|带齐|凑齐|取得|提交|上传|寄|拍|提供|发给|把.{0,25}(?:发给|传给|寄给|提交|上传|准备齐))|(?:提交|取得|上传|提供|完成|拿到|准备|备|补)(?:好|齐|全|完整|全部|这几项|所有检查)|(?:必须|务必|必带|一定要|请把|请先|要求你|需要你|要先|应先|需先|优先)(?:带|有|补|交|提供|做|上传|准备|拍|完成|寄|整理|取得|带齐)|(?:出发|来华|赴华|前往中国|入境)前.{0,12}(?:完成|补做|安排检查|做完|至少要|准备好)|请提交|请上传|上传.{0,20}(?:后再|才能|再申请|付费)|资料齐全|资料完备|齐备后|核心必交|必需材料|必备检查|强制提交|先支付|直接付费|付费才|交费后再确认|唯一前提|见到医生之前|you (?:must|need to|should first)|must (?:send|complete|obtain|submit|provide|upload)|(?:first|please) (?:send|complete|obtain|submit|provide|upload)|(?:^|[.!?]\s*)(?:upload|send|submit|obtain|complete|bring) (?!any |what |available |existing |if )|complete records (?:are|must|before)|required (?:for|before)|before you can|upload .{0,30}before (?:payment|travelling)|(?:harus|wajib|mesti|hendaklah|perlu terlebih dahulu|sila) (?:membawa|bawa|melakukan|buat|menghantar|mengirim|hantar|kirim|menyediakan|menyerahkan|menjalani|melengkapkan|muat naik|unggah|melampirkan|menyelesaikan|sediakan)|^(?:muat naik|unggah|serahkan|kirim|hantar|sediakan|lengkapi)\b|(?:é preciso|deve|tem de|precisa) (?:fazer|enviar|apresentar|levar|realizar|completar|obter)|^(?:envie|apresente|faça|submeta|traga) (?!se |os que |o que )/iu
@@ -40,7 +40,7 @@ export function keyItem(b:Budget,lang:PatientLanguage) {
     tx('本次就诊的医疗费','the cost of this visit','o custo desta consulta','biaya kunjungan ini','kos lawatan ini')
 }
 
-function serviceCards(lang:PatientLanguage):string[]{
+export function serviceCards(lang:PatientLanguage):string[]{
   const tx=patientCopy(lang)
   return [
     tx('已有检查或治疗建议，想把分歧、费用和复诊问题整理成一份书面清单。','Choose a written review to organise questions about your results, proposed plan, costs and follow-up.',
@@ -208,6 +208,39 @@ export function patientQuestion(q:string,lang:PatientLanguage) {
   return ''
 }
 
+// Align an answer pair as a unit, before the medical review. A stray
+// consultation answer is never a description of a surgical or treatment bill.
+export function alignGuideQuestions(a:ReportContent,faq:Card[],lang:'zh'|'en'){
+  const b=a.budget
+  const stage=visitStage(b)
+  const treatment=stage!=='consultation' && stage!=='planning'
+  const zh=lang==='zh'
+  const defaults=answers(a,lang)
+  for (const [i,[question,reply]] of faq.entries()) {
+    const problem=zh?faqIssue(i,question,reply):englishFaqIssue(i,question,reply,[b.disease,b.standard,...b.medical.map(m=>m.item)].join(' '))
+    if (i===1) {
+      if (!problem && !(treatment && /初诊的?(?:预算|费用)|(?:本次|预算)(?:仅|只)含一次(?:专家|专科|门诊|诊查)|consultation only|(?:initial|first) (?:visit|consultation) (?:cost|budget)/i.test(question+' '+reply)))continue
+      const note=b.standardNote?.trim()
+      if (note && note.length<=(zh?135:310) && !unsuitableAdvice(note) && !moneyInText.test(note) && !quotedTime.test(note))
+        faq[i]=[zh?'本次医疗费估算包含哪些服务？':'What services does this medical estimate cover?',note]
+      continue
+    }
+    // Reuse the same verified contact, cost and appointment guidance as
+    // the saved report. The reviewer still sees every complete question.
+    if ((problem || i===2 && /具体金额由费用明细提供|refer to the (?:price|cost) table/i.test(reply)) && [0,2,3,5].includes(i)) {
+      const fallback=defaults[i]
+      if(fallback?.every(s=>s && !unsuitableAdvice(s) && !moneyInText.test(s) && !quotedTime.test(s)))faq[i]=fallback
+    }
+  }
+}
+
+// Only a named, missing topic can be supplied from these reviewed
+// service facts. Topic positions are independent of the model's key order.
+export function extraCostAnswer(a:ReportContent,lang:'zh'|'en'):Card|undefined {
+  const pair=answers(a,lang)[2]
+  if(pair?.every(s=>s && !unsuitableAdvice(s) && !moneyInText.test(s) && !quotedTime.test(s)))return pair
+}
+
 function answers(a:ReportContent,lang:PatientLanguage):Card[] {
   const {budget:b,team:t}=a
   const tx=patientCopy(lang)
@@ -238,8 +271,8 @@ function answers(a:ReportContent,lang:PatientLanguage):Card[] {
     'Confirme as datas da consulta e dos resultados.','Tanyakan waktu konsultasi dan hasil.','Semak tarikh lawatan dan keputusan.')
   const stay=end(visit,lang)+(lang==='zh'?'':' ')+phase.decision
   return [
-    [tx('不会中文，看诊时如何沟通？','How can I communicate at the appointment?','Como posso me comunicar durante a consulta?','Bagaimana cara berkomunikasi saat konsultasi?','Bagaimanakah saya boleh berkomunikasi semasa konsultasi?'),
-      tx('预约时告诉接诊方你习惯使用的语言。请对方确认能否安排口译、收费方式，以及哪些已有报告需要翻译。',
+    [tx('已有的外文报告需要先翻译吗？','How can I communicate at the appointment?','Como posso me comunicar durante a consulta?','Bagaimana cara berkomunikasi saat konsultasi?','Bagaimanakah saya boleh berkomunikasi semasa konsultasi?'),
+      tx('先列出手头的报告和检查日期，向接诊科室确认哪些原件可以直接使用、哪些需要翻译。需要口译时，可在预约时一并询问安排和费用。',
         'Tell the clinic your preferred language when booking. Ask whether interpreting is available, what it costs and which reports need translation.',
         'Informe seu idioma ao agendar. Pergunte se há intérprete, quanto custa e quais documentos precisam de tradução.',
         'Sebutkan bahasa pilihan Anda saat membuat janji. Tanyakan ketersediaan dan biaya juru bahasa serta laporan yang perlu diterjemahkan.',
@@ -309,6 +342,27 @@ function caption(a:ReportContent,lang:PatientLanguage) {
   return tx('仅指治疗阶段，另留初诊时间','Treatment only. Allow time for the first visit.','Apenas tratamento. Reserve tempo para a consulta.','Hanya pengobatan. Siapkan waktu untuk konsultasi.','Rawatan sahaja. Peruntukkan masa untuk konsultasi.')
 }
 
+// Keep a caregiver's practical suggestions. Decisions about changing
+// medication belong to the treating team, even if a draft echoed an instruction.
+export function companionAdvice(advice:string, lang:PatientLanguage, operation:boolean) {
+  if (!operation || (lang!=='zh' && lang!=='en')) return advice
+  const zh = lang==='zh'
+  const guidance = zh
+    ? '可带上日常用药清单，请手术和麻醉团队逐项确认手术前后的用药安排。'
+    : 'Bring a list of regular medicines and ask the surgical team to confirm how to take each one before and after the operation.'
+  const instruction = zh
+    ? /(?:服药|(?:继续|照常|按时|按原.{0,5}|提醒.{0,5})服用|停药|停用.{0,12}药|改量|调整剂量|按(?:原|平时|以往).{0,8}用药|只建议.{0,14}用药)/
+    : /\b(?:continue|keep taking|stop|withhold|change|skip|adjust|resume|discontinue|advise|instruct)\b[^.!?]{0,60}\b(?:medications?|medicines?|pills?|doses?|dosing|tablets?|drugs?)\b/i
+  if (!instruction.test(advice)) return advice
+  const statements = advice.split(/(?<=[。？！；;]|[.!?](?=\s|$))\s*/u)
+  const keep = statements.filter(s=>!instruction.test(s) && s!==guidance)
+  const action = /用药清单|medication list|list of (?:regular )?medicines/i.test(keep.join(' '))
+    ? zh ? '请手术和麻醉团队逐项确认手术前后的用药安排。'
+      : 'Ask the surgical team to confirm how to take each medicine before and after the operation.'
+    : guidance
+  return [...keep.map(s=>s.replace(/[；;]$/,zh?'。':'.')),action].join(zh?'':' ')
+}
+
 // No generic blocks on the client. Preserve personal, safe wording and
 // reconstruct only missing, contradictory or unsubstantiated elements.
 export function completeGuide(a:ReportContent,lang:PatientLanguage) {
@@ -346,6 +400,11 @@ export function completeGuide(a:ReportContent,lang:PatientLanguage) {
     if(!original || i===6 || (i!==4 && asksReader(original[0])) ||
        (i===4 && asksAboutStay(original[0])) || (i===1 && asksForAmount(original[0])))return p
     const prev:Card=[i===4 ? patientQuestion(original[0],lang) : original[0],original[1]]
+    // Inclusions and contingent charges have their own adjacent questions.
+    if (i===1 && b.medical.every(row=>row.cny) &&
+        /另(?:外)?收|额外|另外付|另计|extra|additional|separate(?:ly)?|not included/i.test(prev[0]) &&
+        /包含|包括|覆盖|include|cover/i.test(prev[0]) && (lang==='zh' || lang==='en'))
+      prev[0]=lang==='zh'?'本次预算包含哪些服务？':'What does this estimate cover?'
     // Cost and timing answers must use the current items and schedule.
     // A saved "not included" answer is stale once a source supplies the fee.
     if(prev.some(wrongStage) || used.has(prev[0]) || used.has(prev[1]) ||
@@ -362,12 +421,12 @@ export function completeGuide(a:ReportContent,lang:PatientLanguage) {
     if(!prev || prev.some(wrongStage) || !clean(prev[0],100,2) || !clean(prev[1],380,enough) || used.has(prev[1]) ||
       (i===2 && !attendant.test(prev.join(' '))))return p
     used.add(prev[1])
+    prev[1] = companionAdvice(prev[1], lang, operationService.test(b.standard))
     return prev
   }),serviceIntro:services.map((s,i)=>{
     const prev=old?.serviceIntro?.[i]
     return prev && clean(prev,175,enough) && serviceRole[i].test(prev)?prev:s
   })}
-  if(old?.timingLabels?.length===3 && old.timingLabels.every(v=>clean(v,100,2)))result.timingLabels=old.timingLabels
   if(old?.courseTitle && period && clean(old.courseTitle,100,3) && !/治疗全程|全部疗程|complete treatment|full course/i.test(old.courseTitle))result.courseTitle=old.courseTitle
   const consult=visitStage(b)==='consultation' || visitStage(b)==='planning'
   if (!a.pricing?.visitExample && old?.captions?.[0] && (!consult || !interventionAtVisit(old.captions[0])) && clean(old.captions[0],100,5) && !b.medical.some(row=>!row.cny))result.captions[0]=old.captions[0]

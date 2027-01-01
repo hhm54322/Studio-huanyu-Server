@@ -85,9 +85,9 @@ export function applyTriageAdvice(report:GeneratedReport,lang:PatientLanguage,in
   const status=safetyStatus(report,input)
   if(status!=='urgent' && status!=='mismatch')return false
   const a=report.aning,b=a.budget,tx=patientCopy(lang),reason=priority(report,input)
-  report.score=b.score=null
+  report.score=b.score=0
   delete b.factors
-  if(b.scoreBasis?.version!==4||b.scoreBasis.status!==status)b.scoreBasis={version:4,status,checks:{site:false,technology:false,pathway:false,tariff:false,secondIssuer:false,timing:false,international:false}}
+  b.scoreBasis={version:5,focus:'hold',status,checks:{site:false,technology:false,pathway:false,tariff:false,secondIssuer:false,timing:false,international:false}}
   if(status==='mismatch'){
     const advice=routing(tx)
     a.alert=reason?briefWarning(tx,reason):advice.action

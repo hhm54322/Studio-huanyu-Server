@@ -50,7 +50,7 @@ const copy={
     product:'CAR-T cell product',combined:'CAR-T product, manufacturing and quality control',item:'Ask the centre for the eligible product and self-pay price of one dose, including whether manufacturing and quality control are covered.',
     decision:'Ask the centre to review your pathology and treatment history, confirm the eligible product and check whether its price already includes manufacturing.',
     limit:'The self-pay subtotal excludes the cell product. Its price depends on eligibility and the product confirmed by the treating centre.',
-    subtotal:'Excludes the cell product',conditions:'The cell product can be a major expense. Ask the centre which product is suitable based on your records and what its price covers.',
+    subtotal:'Excludes the cell product',conditions:'The choice of cell product affects the total cost. Ask the centre which product is suitable based on your records and what its price covers.',
   },
   id:{
     review:'Evaluasi sebelum terapi saja',assess:'Hanya evaluasi yang tercantum, tanpa pengobatan.',separate:'Biaya evaluasi sudah tercantum dalam rincian terapi. Jangan ditambahkan lagi. Subtotal bukan biaya satu rangkaian lengkap.',
@@ -150,7 +150,7 @@ function subtotalNotice(b:Episode,lang:Language) {
 // unresolved service. A single registration or test is not an assessment.
 function partialTreatment(b:Episode,lang:Language,need:string){
   const missing=b.medical.filter(row=>!row.cny)
-  if(!missing.length || missing.some(r=>r.billing==='included' || r.billing==='conditional' || r.billing==='bundlable') || !missing.every(row=>/化疗药物|用药|照射|chemotherapy|medicines?|irradiation|radiation delivery|medicamentos?|irradiação|penyinaran|ubat|obat/i.test(row.item)))return false
+  if(!missing.length || missing.some(r=>r.billing==='included' || r.billing==='conditional' || r.billing==='bundlable') || !missing.every(row=>/化疗药物|治疗药物|靶向药|内分泌药|用药|照射|chemotherapy|immunotherapy|medicines?|irradiation|radiation delivery|medicamentos?|irradiação|penyinaran|ubat|obat/i.test(row.item)))return false
   if(!/治疗|手术|放疗|放化疗|imrt|surgery|therapy|treatment|cirurgia|terapia|tratamento|operasi|terapi|pembedahan|rawatan/i.test(b.standard))return false
   // Plan inclusions can reflect all proposed care. The note immediately
   // above the subtotal must instead describe the services actually priced.
@@ -161,7 +161,9 @@ function partialTreatment(b:Episode,lang:Language,need:string){
     const omitted=missing.map(r=>r.item)
     for(const clause of original.split(/[。；;]/)){
       if(!/^\s*(?:不含|排除|不包括|另计)/.test(clause))continue
-      for(const item of clause.trim().replace(/^(?:不含|排除|不包括|另计)/,'').split('、')){
+      const services = clause.trim().replace(/^(?:不含|排除|不包括|另计)/,'')
+        .replace(/(?:[，\s]+)(?:不是院方报价|非正式报价|本次预算按明细分项计费).*$/u,'')
+      for(const item of services.split('、')){
         const key=item.trim()
         if(key && !omitted.some(name=>name.includes(key)))omitted.push(key)
       }
@@ -213,6 +215,55 @@ function useAssessment(b:Episode,lang:Language,rows:Episode['medical']){
   return true
 }
 
+// A standalone drug line can be a quote for a supply, a cycle or one
+// defined course. Do not treat a unit tariff or an unassigned duration
+// as an episode total. A follow-up interval never supplies the quantity.
+const systemicDrug = /^(?:(?:同步|辅助|术前|术后|巩固|口服|新辅助|维持|联合|初始|起始|首阶段))*(?:化疗|免疫(?:治疗)?|靶向(?:治疗)?|内分泌(?:治疗)?|抗肿瘤)(?:起始|初始|首次|首阶段)?(?:用药|药品|药物|药费|药)|^(?:(?:initial|starting|first|adjuvant|oral|concurrent|systemic|maintenance|induction|neoadjuvant) )*(?:chemotherapy|immunotherapy|(?:targeted|hormon(?:e|al)|endocrine)(?: therapy)?) (?:drug|medication|medicine|tablet)s?\b/i
+const assignedSupply = /(?:(?:首|[一二两三四五六七八九十\d]+)\s*个?\s*(?:周期|月|年|周|疗程|天|日|次|片|盒|支|剂|瓶))(?![的后]?(?:复查|随访|一查|住院|监测))|按年用药|\b(?:first|one|two|three|four|five|six|seven|eight|nine|ten|twelve|\d+)[ -](?:cycles?|months?|courses?|weeks?|days?|years?|doses?|vials?|tablets?|packs?)\b(?![ -]+(?:of )?(?:review|follow[- ]?up|monitoring|interval|hospital stay))/i
+function includedInOneCourse(b: Pick<Episode,'standardNote'>, item: string) {
+  if (!b.standardNote || !item.trim()) return false
+  const full = /(?:完整|一(?:个)?|本次|上述)(?:放化疗|放疗|用药|治疗)?疗程|\b(?:one (?:complete |full )?|a (?:complete |single |full )|the (?:assumed |planned |entire ))(?:radiotherapy |treatment |chemo(?:radio)?therapy )?course\b/i
+  if (!full.test(b.standardNote)) return false
+  const token = item.toLowerCase().trim()
+  return b.standardNote.split(/[。;；]|\.(?!\d)/).some(part =>
+    /(?:包含|包括|涵盖|含有|计入|includes?|covers?)\b|包含|包括|涵盖|计入/i.test(part) &&
+    !/不含|另计|未(?:包括|计入)|不包括|exclud|not included|separate charge/i.test(part) &&
+    part.toLowerCase().includes(token))
+}
+
+export function unassignedDrugAmount(row: Episode['medical'][number], bill?: Pick<Episode,'standardNote'>) {
+  if (!row.cny || row.billing === 'included' || row.billing === 'conditional' ||
+      !systemicDrug.test(row.item) || /复查|检测|化验|测试|评估|咨询|随访|monitoring|test|review|assessment|consultation/i.test(row.item)) return false
+  if (bill && includedInOneCourse(bill,row.item) &&
+      !/另计|另收|分开计费|charged separately|per (?:the )?cycle|per dose/i.test(row.note)) return false
+  // A unit price, "initial supply" or "priced by cycle" does not
+  // establish the quantity in this estimate. Look for positive evidence.
+  const detail = [row.item,row.note].flatMap(s=>s.split(/[，。；,;]|\.(?!\d)/))
+  return !detail.some(s => !/随访|复查|住院|常见|通常|可能|例如|每隔|follow[- ]?up|recheck|monitor|usually|typical|hospital stay|example|every /i.test(s) &&
+    assignedSupply.test(s))
+}
+
+function itemiseMedication(b: Episode, lang: Language) {
+  if (lang !== 'zh' && lang !== 'en') return false
+  let changed = false
+  for (const row of b.medical) {
+    if (!unassignedDrugAmount(row)) continue
+    if (!unassignedDrugAmount(row,b)) {
+      row.note = lang === 'zh'
+        ? '按本次计划中的一个疗程估算，实际费用取决于药物和剂量。'
+        : 'Estimated for the planned course. The medicine and dose affect the cost.'
+      changed = true
+      continue
+    }
+    row.cny = null
+    row.note = lang === 'zh'
+      ? '请肿瘤科确认药物、每次用量和治疗次数，再向药房核对这段治疗的自费药费。'
+      : 'Ask the oncologist about the medicine, dose and number of cycles, then check the self-pay drug cost for that period.'
+    changed = true
+  }
+  return changed
+}
+
 export function reconcileStages(b:Episode,lang:Language,e:EpisodeEvidence|undefined,need:string){
   const t=copy[lang]
   let changed=false
@@ -256,7 +307,10 @@ export function reconcileStages(b:Episode,lang:Language,e:EpisodeEvidence|undefi
       changed=true
     }
   }
-  if(!cellTherapy.test(b.standard))return partialTreatment(b,lang,need) || changed
+  if (!cellTherapy.test(b.standard)) {
+    const medicationChanged = !e?.budgetBasis?.source && itemiseMedication(b,lang)
+    return partialTreatment(b,lang,need) || medicationChanged || changed
+  }
   if(!need || !review.test(need) || quotedAlternative.test(need) || !b.medical.some(r=>!r.cny) ||
       !b.medical.some(r=>r.cny && !visitOption(r.item)) || evaluationOnly(b.standard))return changed
   if(b.alternative!==t.review && /(?:transplant|移植|transplante|替代治疗|other treatment|trial|临床试验|临床研究|免疫治疗|放化疗|terapi lain)/i.test(need))return changed

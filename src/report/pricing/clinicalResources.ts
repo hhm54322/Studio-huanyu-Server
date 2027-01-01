@@ -10,9 +10,14 @@ export const loadedArch = (s: string) =>
   !/不(?:做|考虑|建议|采用)?即刻|without immediate|delayed loading|延期负重|延迟负重|单颗|single tooth/i.test(
     s,
   )
-export const primary = (s: string) =>
-  npc.test(s) &&
-  !/复发|远处转移|再照射|姑息|recurrent|metastatic|palliative|re.?irradiation/i.test(s)
+export function primary(s:string) {
+  if(!npc.test(s))return false
+  // Preserve an explicit negative staging result. It must not suppress
+  // evidence for a primary course or hide a later positive finding.
+  const status=s.replace(/(?:未见|无|没有|未发现|排除了|已排除)(?:明确|明显)?(?:颈(?:部)?淋巴结(?:转移)?(?:和|及|或|、))?(?:远处转移|复发)(?!待排|不能排除)/g,' ')
+    .replace(/\b(?:non[- ]metastatic|(?:without|no)(?: evidence of)? (?:(?:enlarged )?(?:cervical |regional )?(?:lymph )?nodes? (?:and|or) )?(?:distant )?(?:metastatic disease|metastases|recurrence))\b/gi,' ')
+  return !/复发|远处转移|再照射|姑息|recurrent|recurrence|metastatic|distant metastases|palliative|re.?irradiation|\bM1\b|N[0-3]M1/i.test(status)
+}
 const xml = (id: string) =>
   'https://www.ebi.ac.uk/europepmc/webservices/rest/PMC' + id + '/fullTextXML'
 export function paperURL(id: string) {
@@ -23,7 +28,85 @@ export function paperURL(id: string) {
     '%20AND%20SRC:MED&resultType=core&format=json'
   )
 }
+// A study interval describes exactly one clinical phase. It cannot
+// establish the length of a trip, eligibility to fly or the price of care.
+export const vatsResection=(s:string)=>/胸腔镜|\bVATS\b|thoracoscopic|video[- ]assisted thoracic/i.test(s)
+  && /肺(?:叶|段|部)?切除|lobectomy|segmentectomy|lung resection/i.test(s)
+  && !/机器人|开胸|中转|全肺切除|袖式|楔形|robot|open |pneumonectomy|sleeve|wedge/i.test(s)
+export const whippleProcedure=(s:string)=>/胰十二指肠切除|Whipple|pancreat(?:ic)?oduodenectomy/i.test(s)
+  && !/腹腔镜|laparoscop|全胰切除|total pancreatectomy/i.test(s)
+export const breastConservationRT=(s:string)=>/保乳|保留乳房|breast[- ]conserv|lumpectomy/i.test(s)
+  && /全乳放疗|全乳照射|术后放疗|whole[- ]breast (?:irradiation|radiation|radiotherapy)|adjuvant (?:radiotherapy|radiation)/i.test(s)
+  && !/部分乳房照射|部分乳腺放疗|partial breast|re[- ]irradiat|再照射|术中放疗|intraoperative radiation/i.test(s)
+export const phaseStudies={
+  cnLungStay:{
+    url:paperURL('42597497'),pmid:'42597497',doi:'10.62347/qepx4181',
+    match:vatsResection,verify:['201patients','pulmonarylobectomyorsegmentectomy','postoperativehospitalization(5.63vs.6.76days','China'],
+    timing:{kinds:['phase'],accepts:vatsResection},facts:['clinicalFamily','assessment'],
+    zh:'2026 年中国一项 201 人研究中，单孔和多孔胸腔镜肺叶或肺段切除术后住院时间分别为 5.63 天和 6.76 天。',
+    en:'A 2026 Chinese study of 201 patients reported postoperative stays of 5.63 and 6.76 days after single-port and multiport thoracoscopic lobectomy or segmentectomy, respectively.',
+  },
+  cnPancreasStay:{
+    url:paperURL('38428441'),pmid:'38428441',doi:'10.1016/s2468-1253(24)00005-0',
+    match:whippleProcedure,verify:['threehigh-volumehospitalsinChina','afterRPDthanafterOPD','median11·0days','vs13·5days'],
+    timing:{kinds:['phase'],accepts:whippleProcedure},facts:['clinicalFamily','assessment'],
+    zh:'2024 年中国多中心试验中，胰十二指肠切除术后住院中位时间为机器人组 11 天、开腹组 13.5 天。',
+    en:'In a 2024 Chinese multicentre trial, the median postoperative hospital stay was 11 days after robotic pancreaticoduodenectomy and 13.5 days after open surgery.',
+  },
+  cnBreastRadiation:{
+    url:paperURL('32780661'),pmid:'32780661',doi:'10.1200/jco.20.01024',
+    match:breastConservationRT,verify:['4Chineseinstitutions','breast-conservingsurgery','3.5-weekschedule','6-weekschedule','whole-breastirradiation'],
+    timing:{kinds:['phase'],accepts:breastConservationRT},facts:['clinicalFamily','assessment'],
+    zh:'2020 年中国多中心研究比较了保乳术后两种全乳放疗安排，含瘤床加量，疗程分别为 3.5 周和 6 周。',
+    en:'A 2020 Chinese multicentre trial compared two schedules of whole-breast radiation with a tumour-bed boost after breast conservation, lasting 3.5 weeks and 6 weeks.',
+  },
+} as const
+// Published patient outcomes must never supply a fee, guarantee or score.
+export const outcomeStudies = {
+  npcEarlyImrt: {
+    url:paperURL('31730020'),pmid:'31730020',doi:'10.1186/s40880-019-0415-3',
+    match:(s:string)=>npc.test(s)&&imrt.test(s),
+    verify:['SunYat-senUniversityCancerCenter','329stageINPCpatientstreatedwithIMRT',
+      '5-yearoverallsurvival','100%vs.99.1%'],
+    facts:[],
+    zh:'中山大学肿瘤防治中心 2019 年发表的研究中，329 名初诊Ⅰ期鼻咽癌患者接受调强放疗，5 年总生存率为 99.1%。这是该组患者的随访结果，个人预后还要结合分期复核和治疗反应判断。',
+    en:'A 2019 study from Sun Yat-sen University Cancer Center reported 99.1% five-year overall survival among 329 newly diagnosed stage I patients treated with IMRT. Your outlook depends on confirmed staging and response to treatment.',
+  },
+} as const
+// The sentinel-node cohort gives a postoperative mean, not time to discharge
+// for another procedure or a trip length. The full paper, not its abstract,
+// identifies the group, eligibility criteria and units in Table 1.
+export const conservationAdmission = {
+  url:'https://www.srant.com/CN/article/downloadArticleFile.do?attachType=PDF&id=1045',
+  doi:'10.3969/j.issn.2095-378X.2025.01.014',
+  pages:[1,2,3],
+  verify:[
+    '珠海市第五人民医院普外科','保乳联合前哨淋巴结活检手术与改良根治术在早期乳腺癌治疗中的应用价值分析',
+    '观察组采用保乳联合前哨淋巴结活检手术','观察组患者年龄36～74岁','第一次手术治疗','患者为女性',
+    '排除标准','活检提示前哨淋巴结阳性','表1两组围手术期有关指标比较','组别对照组观察组t值P值例数5050',
+    '术后住院时间/d13.92±3.779.66±2.62',
+  ],
+  match:(s:string)=>/保乳|保留乳房|breast[- ]conserv|lumpectomy/i.test(s) &&
+    /前哨(?:淋巴结|淋巴)?活检|sentinel (?:lymph )?node biopsy|\bSLNB\b/i.test(s),
+  facts:[],
+  zh:'珠海一项 2025 年发表的研究中，50 名早期乳腺癌患者接受保乳手术和前哨淋巴结活检，术后平均住院约 10 天。研究未纳入前哨淋巴结阳性的患者。',
+  en:'In a 2025 Zhuhai study, 50 women with early breast cancer and negative sentinel nodes stayed about 10 days on average after lumpectomy and node biopsy.',
+} as const
+export const boneRadiationTopic=(s:string)=>
+  /骨转移|转移至.{0,8}骨|肋骨.{0,5}转移|bone metastas|osseous metastas|rib metastas|metasta\w* to (?:the )?(?:rib|bone)/i.test(s) &&
+  /放疗|放射治疗|照射|radiotherapy|radiation|irradiation/i.test(s)
+export const boneSchedules={
+  url:paperURL('38788923'),pmid:'38788923',doi:'10.1016/j.prro.2024.04.018',
+  match:boneRadiationTopic,verify:['bonemetastases','conventionalRT','2000cGy/5fx,2400cGy/6fx','3000cGy/10fx'],
+  facts:[],
+  zh:'2024 年 ASTRO 指南列出多种缓解症状的常规放疗安排。仅用其中五次照射作为费用示例，部位、既往照射和患者情况须由放疗科评估。',
+  en:'The 2024 ASTRO guideline describes several conventional schedules for symptomatic bone metastases. Five sessions illustrate costs only. The radiation team must assess the site, prior radiation and individual circumstances.',
+} as const
 export const clinicalResources = {
+  boneSchedules,
+  cnBreastStay:conservationAdmission,
+  ...outcomeStudies,
+  ...phaseStudies,
   lungMdtCN: {
     url: paperURL('37288699'),
     pmid: '37288699',

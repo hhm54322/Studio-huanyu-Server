@@ -9,7 +9,7 @@ const cities:Record<string,Names|string>={
   '上海':['Shanghai','Shanghai','Shanghai','Xangai'],
   '广州':['Guangzhou','Guangzhou','Guangzhou','Cantão'],
   '杭州':'Hangzhou','天津':'Tianjin','成都':'Chengdu','武汉':'Wuhan','深圳':'Shenzhen',
-  '苏州':'Suzhou','海口':'Haikou','齐齐哈尔':'Qiqihar','博鳌':'Boao','南京':'Nanjing','重庆':'Chongqing',
+  '苏州':'Suzhou','琼海':'Qionghai','海口':'Haikou','齐齐哈尔':'Qiqihar','博鳌':'Boao','南京':'Nanjing','重庆':'Chongqing',
 }
 const countries:Record<string,Names>={
   '中国':['China','Tiongkok','China','China'],
@@ -24,6 +24,7 @@ const countries:Record<string,Names>={
 // matched provider, without letting a translation pick a different hospital.
 const sites:Record<string,[string,string|Names]>={
   ...Object.fromEntries(Object.values(departmental).map(({org})=>[org[0],[org[1],org[2]]])),
+  '上海市儿童医院':['上海',["Shanghai Children's Hospital",'Rumah Sakit Anak Shanghai','Hospital Kanak-Kanak Shanghai','Hospital Infantil de Xangai']],
   '北京协和医院':['北京',['Peking Union Medical College Hospital','Rumah Sakit Peking Union Medical College',
     'Hospital Kolej Perubatan Kesatuan Peking','Hospital da Faculdade de Medicina da União de Pequim']],
   '复旦大学附属中山医院':['上海','Zhongshan Hospital, Fudan University'],
@@ -47,6 +48,8 @@ const sites:Record<string,[string,string|Names]>={
   '东方肝胆外科医院':['上海','Eastern Hepatobiliary Surgery Hospital'],
   '中国医学科学院阜外医院':['北京','Fuwai Hospital, Chinese Academy of Medical Sciences'],
   '复旦大学附属华山医院':['上海','Huashan Hospital, Fudan University'],
+  '海军军医大学第二附属医院':['上海','Shanghai Changzheng Hospital, Naval Medical University'],
+  '上海交通大学医学院附属瑞金医院海南医院':['琼海','Ruijin Hospital Hainan (Boao Research Hospital)'],
   '上海长征医院':['上海','Shanghai Changzheng Hospital'],
   '北京积水潭医院':['北京','Beijing Jishuitan Hospital'],
   '南方医科大学南方医院':['广州','Nanfang Hospital, Southern Medical University'],
@@ -66,6 +69,28 @@ const sites:Record<string,[string,string|Names]>={
 const get=(term:string|Names,index:number)=>typeof term==='string'?term:term[index]
 const han=/\p{Script=Han}/u
 const normalize=(s:string)=>s.toLowerCase().normalize('NFKC').replace(/[\p{P}\s]+/gu,'')
+
+// The writer can return a directory key or its full local translation.
+// Resolve the pair only with an unambiguous city and the complete name,
+// before matching the shortlist. Never equate another campus or alias
+// by substring or move a recommendation to a different institution.
+export function resolveClinicalKey(
+  site: {name:string; city:string}, candidates: readonly {name:string; city:string}[], locale:string,
+) {
+  if (!locales.includes(locale) || candidates.some(c => c.name===site.name && c.city===site.city)) return
+  const label = (name:string) => normalize(locale==='en'
+    ? name.replace(/\b(?:affiliated (?:with|to))\b/gi,' ') : name)
+  const matched = candidates.filter(c => {
+    const local = clinicalSite(c.name, locale)
+    if (!local || clinicalSite(c.name,'zh')?.city !== c.city) return false
+    return (site.name===c.name || label(site.name)===label(local.name)) &&
+      (site.city===c.city || normalize(site.city)===normalize(local.city))
+  })
+  if (matched.length===1) {
+    site.name=matched[0].name
+    site.city=matched[0].city
+  }
+}
 
 export function clinicalSite(name:string,locale:string) {
   if(!Object.hasOwn(sites,name))return

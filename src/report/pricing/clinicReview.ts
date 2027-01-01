@@ -1,5 +1,10 @@
 // Original pages checked by ops/review-clinic-guides.mjs. No tariffs or appointment data.
 export const reviewedGuides = {
+  "pkuThoracicSurgery": {
+    "revision": "9fd2b164f7a814f1f4f49136e06656bd1312e12cf22a55de598646b789351120",
+    "checkedAt": "2026-12-31T17:34:19.994Z",
+    "digest": "8de6183ebcad83e9413a2f6ed10719004fbdeb454e2cda18234568faa207f4e5"
+  },
   "usInternational": {
     "revision": "ae34ca4c60fffccdfd4ddd177fe7bb093246468037967291df2826876cfb09ca",
     "checkedAt": "2026-12-31T04:48:11.058Z",

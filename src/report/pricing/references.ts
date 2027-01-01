@@ -1,6 +1,9 @@
+import { paediatricRequest } from './serviceTopics.js'
+import { metabolicReferral, specialtySubject } from '../clinicalIntent.js'
 import { evidence } from './catalog.js'
 import {courseBulletinCopy, courseSources, type CourseSource} from './courseSources.js'
 import { screeningMenu, readScreeningMenu } from './screeningMenu.js'
+import { ordinaryBeam, readBeamExample } from './radiationExample.js'
 import { officeSheets, confirmEyeSheet } from './providerSheet.js'
 import { clinicalService, clinicalServices } from './serviceEvidence.js'
 import { verifyBeijingEye } from './officeVisit.js'
@@ -71,6 +74,7 @@ const monitors = {
     en: 'Stay for consultation with testing if needed. Excludes treatment. Do not add the arrival interval.',
   },
   ...officeSheets,
+  xhBeam:ordinaryBeam,
   ...courseSources,
   ...consultationDepartments,
   ...internationalVisits,
@@ -633,14 +637,30 @@ export const retiredRefs: Monitor[] = ['cms', 'nhs', 'qdLatest']
 export const monitorIds = (Object.keys(monitors) as Monitor[]).filter(
   (id) => !retiredRefs.includes(id),
 )
+// Dated tariffs and published historical averages have different validity
+// windows. Enforce the same window when reading the cache and reopening a
+// report, including before the next collection job runs after New Year.
+function withinPeriod(id: string, printedYear: number, current: number) {
+  return id === 'ukFusion' ? printedYear === current :
+    id === 'sgImplant' ? printedYear < current && printedYear >= current - 3 : true
+}
+export function benchmarkInDate(row:Pick<Ref,'id'|'checkedAt'|'summary'|'summaryEn'>, now = Date.now()) {
+  if(row.id!=='ukFusion' && row.id!=='sgImplant')return true
+  const year=new Date(now).getUTCFullYear()
+  const checked=new Date(row.checkedAt).getUTCFullYear()
+  const [zh,en]=[row.summary,row.summaryEn].map(v=>v?.match(/(?:^|[^\d])(20\d{2})(?!\d)/)?.[1])
+  if(!en||zh!==en)return false
+  return withinPeriod(row.id, Number(en), checked) && withinPeriod(row.id, Number(en), year)
+}
 const store = new SourceStore<Ref>(undefined, undefined, row => row.courseOffer?.published,
   (id, row) => row.id === id && monitorIds.includes(id as Monitor) &&
     evidence.shape.references.unwrap().element.safeParse(row).success &&
-    approvedReference(id as Monitor, row.url) && !!row.summary && !!row.summaryEn)
+    approvedReference(id as Monitor, row.url) && !!row.summary && !!row.summaryEn && benchmarkInDate(row))
 // Compare the billed facts for both first visits and saved reports. In
 // particular, a standard-clinic fee can change without a change to the
 // international fee in visitRates. The collection timestamp is not a change.
 export function referenceVersion(v:Ref){
+  if(v.id==='xhBeam')return JSON.stringify([v.id,v.url,v.digest,v.departmentProof?.url,v.departmentProof?.digest,v.summary,v.summaryEn])
   if(v.id==='shSinoCourse')return JSON.stringify([v.id,v.url,v.digest,v.courseOffer])
   return JSON.stringify([v.id,v.url,v.summary,v.summaryEn,v.planningDays,v.stagingDays,
     v.id==='xhVision'?v.digest:undefined,v.visitRates,v.visitPairs,
@@ -766,7 +786,7 @@ export function currentBenchmark(id: Monitor, page: string, checkedAt: string) {
       /Lumbarfusionfrom£(\d{2},\d{3})Minimallyinvasivetransforaminallumbarinterbodyfusion\(MIS-TLIF\)/g,
       23000,
     )
-    return amount && vintage && Number(vintage) === year
+    return amount && vintage && withinPeriod(id, Number(vintage), year)
       ? (s: string) => s.replace('23,000', amount).replace('2026', vintage)
       : null
   }
@@ -776,13 +796,39 @@ export function currentBenchmark(id: Monitor, page: string, checkedAt: string) {
       /NationalDentalCentreofSingapore(?:\$(?:\d{1,3},)?\d{3}){4}\$(\d,\d{3})(?:\$(?:\d{1,3},)?\d{3}){3}(?!\$)/g,
       5568,
     )
-    if (!period || !amount || !(Number(period[1]) < year && Number(period[1]) >= year - 3))
+    if (!period || !amount || !withinPeriod(id, Number(period[1]), year))
       return null
     return (s: string) => s.replace('5,568', amount).replace('2025', period[1])
   }
   return (s: string) => s
 }
-export async function readReference(id: Monitor, get = publicDocument, previous?: Ref): Promise<Ref | null> {
+type Mirrored = keyof typeof secondary
+const hasMirror = (id: Monitor): id is Mirrored => Object.hasOwn(secondary,id)
+async function readRepublication(id: Mirrored, get: typeof publicDocument): Promise<Ref|null> {
+  const alt=secondary[id]
+  const response=await get(alt.url)
+  const text=visible(response.doc).replace(/\s/g,'')
+  if(!alt.verify.every(token=>text.includes(token)))return null
+  return {id,url:alt.url,checkedAt:response.checkedAt,digest:response.digest,summary:alt.zh,summaryEn:alt.en}
+}
+
+// One collector cycle can include a second, independent read of a changed
+// document. Confirm the very same publication, even when the original host
+// recovers between reads. A new cycle always checks the primary URL first.
+export function referenceReader(id: Monitor, get = publicDocument, previous?: Ref) {
+  let selected: 'original'|'republication'|undefined
+  return async (): Promise<Ref|null> => {
+    if (selected==='republication' && hasMirror(id)) return readRepublication(id,get)
+    const ref=await readFromPublisher(id,get,previous,!selected)
+    if (ref) selected=hasMirror(id) && ref.url===secondary[id].url ? 'republication' : 'original'
+    return ref
+  }
+}
+export function readReference(id: Monitor, get = publicDocument, previous?: Ref) {
+  return referenceReader(id,get,previous)()
+}
+async function readFromPublisher(id: Monitor, get:typeof publicDocument, previous: Ref|undefined, allowAlternate: boolean): Promise<Ref | null> {
+  if(id==='xhBeam')return readBeamExample(get)
   if(comparisonSource(id)){
     const {url,zh,en}=comparisonSources[id]
     const {doc,checkedAt,digest}=await get(url)
@@ -799,23 +845,14 @@ export async function readReference(id: Monitor, get = publicDocument, previous?
     // A changed or withdrawn bulletin must never be overridden by a copy.
     downloaded = id==='nhsaProton'
       ? await get(meta.url, undefined, 'utf8', undefined, 0, 4500)
-      : await get(meta.url)
+      : await get(meta.url, 'pages' in meta ? [...meta.pages] : undefined)
   } catch (error) {
-    if (id !== 'nhsa' && id !== 'dentalSupply' && id !== 'nhsaProton') throw error
-    if(id==='nhsaProton' && error instanceof PublicSourceError && !/^http_(?:5\d\d|408|429)$/.test(error.reason))return null
-    const alt = secondary[id]
+    if (!hasMirror(id) || !allowAlternate) throw error
+    const reason=error instanceof PublicSourceError ? error.reason :
+      (error as NodeJS.ErrnoException)?.code ?? (error instanceof Error ? error.message : '')
+    if (!/^(?:http_(?:5\d\d|408|429)|unreachable|timeout|ABORT_ERR|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN)$/.test(reason)) return null
     console.warn('Report primary unreachable, validating alternate source', id)
-    const response = await get(alt.url)
-    const content = visible(response.doc).replace(/\s/g, '')
-    if (!alt.verify.every((token) => content.includes(token))) return null
-    return {
-      id,
-      url: alt.url,
-      checkedAt: response.checkedAt,
-      digest: response.digest,
-      summary: alt.zh,
-      summaryEn: alt.en,
-    }
+    return readRepublication(id,get)
   }
   const { doc, checkedAt, digest } = downloaded
   if (isVisitListing(id)) {
@@ -853,6 +890,7 @@ export async function readReference(id: Monitor, get = publicDocument, previous?
       body=[paper.abstractText,paper.affiliation].join(' ')
     }else if(!doc.includes(resource.doi)||/article-type="retraction"|ref-type="retraction-in"/i.test(doc))return null
     const clean=visible(body).replace(/\s/g,'')
+    if('pages' in resource && /撤稿|更正声明|retractionnotice|articleretracted/i.test(clean))return null
     if(!resource.verify.every(token=>clean.includes(token)))return null
     return {id,url:'https://doi.org/'+resource.doi,checkedAt,digest,summary:resource.zh,summaryEn:resource.en}
   }
@@ -975,8 +1013,21 @@ export function timeScope(id:string,disease:string,standard:string){
   const plan=disease+' '+standard
   return meta.match(plan) && meta.timing.accepts(standard,disease) ? meta.timing.kinds : []
 }
+// A practice in a broad specialty does not establish a more specific service.
+// Apply this boundary to selection, scoring, reopened reports and public cards.
+const childClinics = new Set(['shChild', 'shChildNeuro', 'pumchGenetics', 'shChildDental'])
+export function applicableClinic(id: string, subject: string, child = paediatricRequest('', subject)) {
+  if (child && !childClinics.has(id)) return false
+  if (id === 'pkuUrology' && /无法手术|不能手术|不宜手术|不适合手术|inoperable|not (?:a candidate|eligible|suitable) for surgery|unable to undergo surgery/i.test(subject)) return false
+  if (/^(?:tjuSpine|pkuSpine)$/.test(id) && /脊髓疾病|脊柱转移|脊髓肿瘤|spinal (?:cord|metasta)/i.test(subject)) return false
+  return true
+}
 export function matchesReference(id: string, plan: string) {
-  return Object.hasOwn(monitors, id) && monitors[id as Monitor].match(plan)
+  if (id === 'btEndo' && !metabolicReferral(plan)) return false
+  const clinical = isProfile(id) || isConsultationDepartment(id) || isVisitListing(id)
+  const scope = clinical ? specialtySubject(plan) : plan
+  if (clinical && !applicableClinic(id, scope)) return false
+  return Object.hasOwn(monitors, id) && monitors[id as Monitor].match(scope)
 }
 function referenceResults(ids: Monitor[], rows: (Ref | null)[]) {
   return {
@@ -999,7 +1050,7 @@ export async function refreshReferences(requested: readonly string[] = monitorId
         const id = item
         const previous = isVisitListing(id) ? await store.get(id) : undefined
         rows[ids.indexOf(id)] = await store.refresh(id,
-          () => readReference(id, publicDocument, previous ?? undefined), referenceVersion)
+          referenceReader(id, publicDocument, previous ?? undefined), referenceVersion)
       }
     }))
   }
@@ -1021,7 +1072,7 @@ export async function lookupReferences(
   const ids = monitorIds.filter((id) => {
     if (isVisitListing(id) || isConsultationDepartment(id)) return matchesReference(id, intent)
     // The itinerary depends on the visit, never on incidental treatment keywords.
-    if (isScheduleExample(id)) return matchesReference(id, visitCategory)
+    if (isScheduleExample(id)) return matchesReference(id, visitCategory+' '+specialtySubject(intent))
     const service=clinicalService(id)
     if(service)return service.indication(intent) && service.procedure(standard)
     const resource=clinicalResource(id)
@@ -1084,6 +1135,11 @@ export function resourceFacts(id:string, disease:string,standard:string):readonl
 
 // Older reports have no structured itinerary. Reuse the public source cache
 // without a full price lookup or any patient data in the request.
+export async function beamReferences() {
+  if (process.env.REPORT_PRICE_LOOKUP === 'false') return []
+  const rows=await Promise.all([store.get('xhBeam'),store.get('boneSchedules')])
+  return rows.filter((v):v is Ref=>!!v)
+}
 export async function archivedVisitReferences(
   score?: { intent: string; standard: string; migrate?:boolean; disease?:string }, includePlanning = true, office = false, courses: CourseSource[] = [],
   consultation?: keyof typeof internationalVisits,
@@ -1106,6 +1162,8 @@ export async function archivedVisitReferences(
     const { intent, standard } = score
     for (const id of monitorIds) {
       const service = clinicalService(id)
+      const paper = clinicalResource(id)
+      if(paper?.match(intent+' '+standard))ids.add(id)
       if (service ? service.indication(intent) && service.procedure(standard)
         : (isConsultationDepartment(id) || isVisitListing(id) || isProfile(id) || isScheduleExample(id))
           && id !== 'btGeneral' && matchesReference(id,intent)) {

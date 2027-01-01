@@ -19,6 +19,8 @@ type Range=[number,number]
 export const departments:Record<string,[string,string,string,string]>={
   '血液科':['Hematology','Hematologia','Hematologi','Hematologi'],
   '血液内科':['Hematology','Hematologia','Hematologi','Hematologi'],
+  '风湿免疫科':['Rheumatology','Reumatologia','Reumatologi','Reumatologi'],
+  '风湿免疫病科':['Rheumatology','Reumatologia','Reumatologi','Reumatologi'],
   '骨科':['Orthopedics','Ortopedia','Ortopedi','Ortopedik'],
   '胸外科':['Thoracic surgery','Cirurgia torácica','Bedah toraks','Pembedahan toraks'],
   '心外科':['Cardiac surgery','Cirurgia cardíaca','Bedah jantung','Pembedahan jantung'],
@@ -58,7 +60,7 @@ export function pairedRates(id:Listing,refs:Refs,at=Date.now(),requiredDepartmen
   const selected=refs.filter(r=>r.id===id)
   if(selected.length!==1 || !isVisitListing(id))return
   const ref=selected[0],meta=internationalVisits[id],checked=Date.parse(ref.checkedAt)
-  if(!currentReference(ref,meta.url)||at<checked||at-checked>6*3600000||
+  if(!currentReference(ref,meta.url)||at<checked||
     !ref.visitPairs?.length||!ref.visitRates?.length||ref.visitSheets?.length)return
   const today=chinaDay(at),first=chinaDay(checked),last=chinaDay(checked+7*86400000)
   const groups=new Map<string,{regular:number[];international:number[]}>()

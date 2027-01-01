@@ -78,6 +78,9 @@ function chinese(value: string) {
     .replace(/基因检测扩展\s*panel/gi,'扩展基因检测组合')
     .replace(/检测\s*panel/gi,'检测组合')
     .replace(/cadence按工作日核实时/g,'治疗频次按工作日核实')
+    // Resolve a single embedded verb, leaving full sentences, brand names
+    // and other compounds to the ordinary language validator.
+    .replace(/(暂不|暂时不|暂缓|暂不能|不宜|是否适合|适合|不方便|不便|尚未计划)\s*travel\b(?=\s*(?:[\p{Script=Han}，。；、！？]|$))\s*/giu,'$1出行')
     .replace(/穿颧穿翼\s*Longer\s*路径/g,'穿颧穿翼路径')
     .replace(/concierge\/高端诊所/gi,'高端诊所')
     .replace(term, token => lookup.get(token.toLowerCase())!)

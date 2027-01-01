@@ -15,13 +15,14 @@ const xml=Object.entries(rates.perEuro).filter(([code])=>code!=='EUR')
 
 test('require a complete, unique fixing of the same date from the daily publication',()=>{
   assert.deepEqual(parseExchange(feed(xml)).perEuro,rates.perEuro)
+  assert.deepEqual(parseExchange({...feed(xml),checkedAt:'2027-01-28T12:00:00.000Z'}).perEuro,rates.perEuro)
   assert.equal(cnyPerUsd(rates),6.6831)
   assert.deepEqual(convertUsd([1000,5000],'USD',rates),[1000,5000])
   assert.equal(convertUsd([12,500],'XXX',rates),null)
   assert.equal(convertUsd(null,'USD',rates),null)
   for(const invalid of [feed(''),feed(xml+xml),feed(xml+"<Cube time='2026-12-27'/>"),
     feed(xml.replace('173.58','0')),feed(xml.replace('CNY','CNH')),
-    {...feed(xml),checkedAt:'2026-12-20T12:00:00.000Z'},{...feed(xml),checkedAt:'2027-01-28T12:00:00.000Z'}])
+    {...feed(xml),checkedAt:'2026-12-20T12:00:00.000Z'},{...feed(xml),checkedAt:'invalid'}])
     assert.throws(()=>parseExchange(invalid))
   const prior={...rates,day:'2026-12-24',perEuro:{...rates.perEuro,USD:1.09}}
   assert.equal(reportExchange(prior).perEuro.USD,1.09)

@@ -26,16 +26,11 @@ export function singleVisitDescription(text:string|undefined){
 
 // Reject the original task result before learning it, even if today's
 // patient projection later removes or rewrites the offending field.
-export function reusableVisitContent(kind:string, value:unknown) {
+export function reusableVisitContent(value:unknown) {
   function allowed(v:unknown):boolean {
     if(typeof v==='string')return !interventionAtVisit(v) && !addedToVisit(v)
     if(v && typeof v==='object')return Object.values(v).every(allowed)
     return true
-  }
-  if(kind==='world'){
-    const routes=(value as {routes?:{tech?:string}[]})?.routes
-    if(!Array.isArray(routes) || !routes.length ||
-       routes.some(row=>typeof row?.tech!=='string' || !singleVisitDescription(row.tech)))return false
   }
   return allowed(value)
 }

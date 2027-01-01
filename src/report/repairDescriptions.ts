@@ -1,5 +1,5 @@
 import { briefVoice, briefSafety } from './patientGuide.js'
-import { requestMedicalChatCompletion } from './medicalLlmProvider.js'
+import { recordRepair, requestMedicalChatCompletion } from './medicalLlmProvider.js'
 import { outputLanguage } from './reportLocale.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 import { z } from 'zod'
@@ -9,7 +9,6 @@ import { z } from 'zod'
 type Row = Record<string, unknown>
 export async function repairDescriptions(
   candidate: Row,
-  key: 'world' | 'budget',
   locale: ReportSubmissionInput['locale'],
   chat = requestMedicalChatCompletion,
 ) {
@@ -17,23 +16,16 @@ export async function repairDescriptions(
   const add = (row: Row, field: string, context: unknown) => {
     if (typeof row[field] !== 'string' || !row[field].trim()) targets.push({ row, field, context })
   }
-  if (key === 'budget') {
-    if (candidate.standardDescription || candidate.standardNote)
+  if (candidate.standardDescription || candidate.standardNote)
       add(candidate, 'standard', [
         candidate.standardDescription,
         candidate.standardNote,
         candidate.course,
       ])
-    if (candidate.alternativeDescription || candidate.alternativeNote)
+  if (candidate.alternativeDescription || candidate.alternativeNote)
       add(candidate, 'alternative', [candidate.alternativeDescription, candidate.alternativeNote])
-  } else if (Array.isArray(candidate.routes) && candidate.routes.length <= 16) {
-    for (const row of candidate.routes) {
-      if (typeof row?.method !== 'string' || typeof row?.country !== 'string') continue
-      for (const field of ['tech', 'outcome', 'experience', 'wait'])
-        add(row, field, [row.country, row.method])
-    }
-  }
   if (!targets.length) return
+  recordRepair('budget')
   const slots = targets.map(({ field, context }, i) => ({ i, field, context }))
   const output = z.object({
     values: z.array(z.string().trim().min(1).max(150)).length(targets.length),
@@ -53,7 +45,7 @@ export async function repairDescriptions(
         role: 'system',
         content:
           [briefVoice(locale), briefSafety(locale,false), outputLanguage(locale),
-            '只返回一个含values数组的对象，按slots顺序每项一个非空字符串。保留原就医目的、阶段及方法。standard与alternative只提取原方案简称，初诊用具体咨询名称。tech说明实际服务，outcome写本次要弄清的问题，experience写会影响就诊选择的服务条件，wait说明预约环节。不增加报价、排名、网址或承诺。中文每项二十字内。'].join('\n'),
+            '只返回一个含values数组的对象，按slots顺序每项一个非空字符串。保留原就医目的、阶段及方法。standard与alternative只提取原方案简称，初诊用具体咨询名称。禁止增加新疗法、数字或费用。'].filter(Boolean).join(' '),
       },
       { role: 'user', content: JSON.stringify({ slots, requiredLength: targets.length }) },
     ],

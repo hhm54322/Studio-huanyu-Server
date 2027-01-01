@@ -4,6 +4,7 @@ const languages = ['id', 'ms', 'pt']
 // Full labels supplied by the clinic directory. Match the entire field so a
 // specialty name cannot replace a clause in a patient's treatment advice.
 const clinicLabels: Record<string, [string, string, string]> = {
+  Rheumatology: ['Reumatologi','Reumatologi','Reumatologia'],
   'Dingzhi Shenzhen branch profiles. Confirm availability, treatment and materials directly with the clinic.': [
     'Hubungi cabang Dingzhi di Shenzhen untuk memastikan jadwal dokter, tindakan, dan biaya bahan.',
     'Hubungi cawangan Dingzhi di Shenzhen untuk menyemak jadual doktor, rawatan dan kos bahan.',
@@ -23,10 +24,13 @@ const clinicLabels: Record<string, [string, string, string]> = {
   'Cerebrovascular interventions': ['Intervensi pembuluh darah otak', 'Intervensi salur darah otak', 'Intervenções cerebrovasculares'],
   'Cardiology and angina': ['Kardiologi dan angina', 'Kardiologi dan angina', 'Cardiologia e angina'],
   'Coronary and heart valve surgery': ['Bedah arteri koroner dan katup jantung', 'Pembedahan arteri koronari dan injap jantung', 'Cirurgia coronariana e das válvulas cardíacas'],
-  'Neuro-oncology and glioma research': ['Neuro-onkologi dan penelitian glioma', 'Neuro-onkologi dan penyelidikan glioma', 'Neuro-oncologia e pesquisa de gliomas'],
+  'Neurosurgical oncology': ['Bedah saraf onkologi', 'Bedah saraf onkologi', 'Neurocirurgia oncológica'],
+  'Breast surgery': ['Bedah payudara','Pembedahan payudara','Cirurgia mamária'],
+  'Thyroid cancer surgery': ['Bedah kanker tiroid','Pembedahan kanser tiroid','Cirurgia oncológica da tiroide'],
+  'Hepatopancreatobiliary surgery': ['Bedah hepatopankreatobilier','Pembedahan hepatopankreatobiliari','Cirurgia hepatopancreatobiliar'],
   'Endocrinology, diabetes and thyroid disorders': ['Endokrinologi, diabetes, dan gangguan tiroid', 'Endokrinologi, diabetes dan gangguan tiroid', 'Endocrinologia, diabetes e doenças da tireoide'],
   'Health management centre': ['Pusat pengelolaan kesehatan', 'Pusat pengurusan kesihatan', 'Centro de gestão da saúde'],
-  'Haematology, myeloma and CML research': ['Hematologi, penelitian mieloma dan leukemia mieloid kronis', 'Hematologi, penyelidikan mieloma dan leukemia mieloid kronik', 'Hematologia, pesquisa de mieloma e leucemia mieloide crônica'],
+  Haematology: ['Hematologi', 'Hematologi', 'Hematologia'],
   'Joint replacement': ['Penggantian sendi', 'Penggantian sendi', 'Substituição articular'],
   'Minimally invasive spine surgery': ['Bedah tulang belakang minimal invasif', 'Pembedahan tulang belakang invasif minimum', 'Cirurgia minimamente invasiva da coluna'],
   'Haematology and CAR-T research': ['Hematologi dan penelitian CAR-T', 'Hematologi dan penyelidikan CAR-T', 'Hematologia e pesquisa em CAR-T'],

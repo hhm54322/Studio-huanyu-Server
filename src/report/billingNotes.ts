@@ -23,7 +23,7 @@ export const billing = {
     largest: '主要开支预计是',
     tariff: '基础项目的价格可能只含部分服务，比较费用时请留意具体包含哪些项目。',
     quantity: '预约前可以先问清这笔费用包括几次。', threshold: '超过套餐所含次数的部分另收费。',
-    separate: '这里按单项估算。如果医院提供套餐，可以先看看套餐包含哪些服务。',
+    separate: '本次预算按明细分项计费。若医院提供套餐，可对照明细查看哪些项目已包含。',
     reason: '预约前可以问这个科室能否先看已有报告，哪些问题需要面诊。',
   },
   en: {
@@ -37,7 +37,7 @@ export const billing = {
     largest: 'One of the main costs is',
     tariff: 'A basic service price may cover only part of your care. Check which services each price covers.',
     quantity: 'Ask how many sessions this price covers.', threshold: 'This fee applies only to sessions beyond those included in your plan.',
-    separate: 'These estimates are for individual services. If the hospital offers a package, check what it includes.',
+    separate: 'This budget assumes separate charges for the listed services. If the hospital offers a package, check which items it covers.',
     reason: 'Ask this department whether it can provide the assessment and services you requested. Confirm the exact scope directly.',
   },
   pt: {
@@ -137,7 +137,10 @@ const priorLine = /(?:表中按分开收费估算。若该项已含在其他收�
 type ScopeBudget = Pick<Report['budget'],'standardNote'|'medical'|'costAdvice'|'guide'>
 export function alignBundleScope(b:ScopeBudget, locale:keyof typeof billing){
   const label=billing[locale].separate
-  const clear=(s:string)=>(s??'').replace(priorTotal,'')
+  // A previously itemised total can become one package after scope correction.
+  // Recompute this sentence from the retained rows, including copies in the FAQ.
+  const clear=(s:string)=>(s??'').replaceAll(label,'').replace(priorTotal,'')
+    .replace(/这里按单项估算。如果医院提供套餐，可以先看看套餐包含哪些服务。|These estimates are for individual services\. If the hospital offers a package, check what it includes\./gi,'')
     .replace(/以上按明细分开收费估算，已包含的服务不应重复收费。|The estimate assumes separate billing for the listed items\. Do not pay again for included services\./gi,'').trim()
   let separate=false
   for (const row of b.medical) {
@@ -155,6 +158,23 @@ export function alignBundleScope(b:ScopeBudget, locale:keyof typeof billing){
     b.standardNote=appendOnce(b.standardNote,label)
   for (const pair of b.guide?.faq??[]) {
     if(pair[1])pair[1]=clear(pair[1]) || b.standardNote || label
+  }
+}
+
+// Both the reviewer and the patient must see the ranking supported
+// by the reconciled ledger, never the ordering in an unverified draft.
+export function alignExpenseAdvice(b:Report['budget'],locale:keyof typeof billing) {
+  const l=billing[locale]
+  const end=locale==='zh'?'。':'.'
+  if (expenseRanking.test(b.costAdvice)) {
+    const largest = definiteLargest(b.medical)
+    const other = otherAdvice(b.costAdvice,locale)
+    if (largest && b.medical.length > 1) {
+      const first = l.largest + (locale === 'zh' ? '' : ' ') + largest.item + end
+      b.costAdvice = appendOnce(first, other).replace(/。 +/g,'。')
+    } else {
+      b.costAdvice = other || b.standardNote || l.uncertain
+    }
   }
 }
 
@@ -244,20 +264,13 @@ export function reconcileBillingNotes(a: Report, locale: string) {
       pair[1] = items && answer.length <= 380 ? answer : l.variable
     }
   }
-  if (expenseRanking.test(b.costAdvice)) {
-    const largest = definiteLargest(b.medical)
-    const other = otherAdvice(b.costAdvice,locale)
-    if (largest && b.medical.length > 1) {
-      const first = l.largest + (locale === 'zh' ? '' : ' ') + largest.item + end
-      b.costAdvice = appendOnce(first, other).replace(/。 +/g,'。')
-    } else {
-      b.costAdvice = other || b.standardNote || l.uncertain
-    }
-  }
+  alignExpenseAdvice(b,locale as keyof typeof billing)
   for (const row of b.medical) {
     if (reference.test(row.note) && /差异|差额|difference|diferença|selisih|perbezaan/i.test(row.note))
       row.note = appendOnce(row.note, l.tariff)
-    if (row.cny && units.test(row.note) && !count.test(row.note) && !/一个完整|一个常规|一套|一次|一个疗程|一疗程/.test(row.note) &&
+    const includesQuantity = /(?:\d+|[一二两三四五六七八九十]+)个?(?:周期|月|疗程|次)|\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve)[ -](?:cycles?|months?|sessions?|courses?|fractions?)\b/i.test(row.item)
+    if (includesQuantity && row.note.includes(l.quantity)) row.note = row.note.replace(l.quantity, '').trim()
+    if (row.cny && !includesQuantity && units.test(row.note) && !count.test(row.note) && !/一个完整|一个常规|一套|一次|一个疗程|一疗程/.test(row.note) &&
         /(?:周期|数次|多次|疗程|several|regimen|cycles|applications|sessões|ciclos|beberapa|siklus|kitaran)/i.test(row.note))
       row.note = appendOnce(row.note, l.quantity)
   }

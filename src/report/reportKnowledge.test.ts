@@ -38,36 +38,33 @@ async function files(dir:string){
   return (await Promise.all(buckets.map(async b => (await readdir(join(dir,b))).map(f=>join(dir,b,f))))).flat()
 }
 const visit={service:'One outpatient visit',fee:[100,150]}
-test('store a validated edit only at its own slot in a split comparison and reuse only the final wording',()=>tempStore(async dir=>{
+test('store a validated edit only at its own slot in a hospital section and reuse only the final wording',()=>tempStore(async dir=>{
   const input=request('白内障费用')
   const before='预约初诊，带上现有报告。'
   const revised='请问医生是否能直接采用现有报告。'
   let checks=0, calls=0
   for(const run of [0,1,2]){
     await withReportKnowledge(input,false,async()=>{
-      const routes:{tech:string}[]=[]
-      for(const i of [0,1]){
-        const u=await knowledgeUnit('world',{batch:i})
-        const body=(u?.prior ?? {routes:[{tech:before},{tech:before}]}) as {routes:{tech:string}[]}
-        if(!u?.prior)recordMedicalCall()
-        if(run>0)assert.equal(body.routes[0].tech,i?revised:before)
-        u?.accept(body,i*2)
-        routes.push(...body.routes)
-      }
-      await auditGuide({routes},{amount:run===2?450:300},'zh',()=>{
+      const u=await knowledgeUnit('hospitals',{section:'hospitals'})
+      const body=(u?.prior ?? {hospitals:[{tech:before},{tech:before}]}) as {hospitals:{tech:string}[]}
+      if(!u?.prior)recordMedicalCall()
+      const {hospitals}=body
+      if(run>0)assert.deepEqual(hospitals.map(h=>h.tech),[before,revised])
+      u?.accept(body)
+      await auditGuide({hospitals},{amount:run===2?450:300},'zh',()=>{
         checks++
         return []
       },async()=>{
         calls++
         recordMedicalCall()
-        return JSON.stringify({edits:run?[]:[{id:2,text:revised}]})
+        return JSON.stringify({edits:run?[]:[{id:1,text:revised}]})
       })
-      assert.deepEqual(routes.map(r=>r.tech),[before,before,revised,before])
+      assert.deepEqual(hospitals.map(r=>r.tech),[before,revised])
     })
     assert.equal(checks,run+1)
     assert.equal(calls,run===2?2:1)
   }
-  assert.equal((await files(dir)).length,4)
+  assert.equal((await files(dir)).length,3)
 }))
 test('all medical directory labels use the requested language without rewriting names or advice',()=>{
   for(const lang of ['pt','ms','id']){
@@ -91,7 +88,7 @@ test('a clean patient projection cannot teach the underlying appointment unit a 
       let stats:KnowledgeStats|undefined
       await withReportKnowledge(request(q,locale),false,async()=>{
         recordMedicalCall()
-        ;(await knowledgeUnit('world',[]))?.accept({routes:[{tech,local:[20,40]}]})
+        ;(await knowledgeUnit('hospitals',[]))?.accept({hospitals:[{tech,local:[20,40]}]})
         ;(await knowledgeUnit('pathway',[]))?.accept({timeline:[{description:tech}]})
       },s=>{stats=s})
       assert.equal(stats?.rejected,2,locale)
@@ -162,7 +159,7 @@ test('an individual history may reuse verified public spans but cannot share per
   let calls=0
   const consult=(complaint:string,digest='a'.repeat(64),plan='方案甲')=>
     withReportKnowledge(request(complaint),false,async()=>{
-      for(const kind of ['pathway','budget','world','hospitals','guide','translation','review'] as const){
+      for(const kind of ['pathway','budget','hospitals','guide','translation','review'] as const){
         assert.equal(await knowledgeUnit(kind,{text:complaint}),undefined)
       }
       const spans=await courseEvidence(document(digest),'疾病',plan,async()=>{
@@ -222,7 +219,15 @@ test('successful approved clinical units withstand paraphrases but not changed e
   const [path]=await files(dir)
   assert.equal((await stat(path)).mode&0o777,0o600)
   const content=await readFile(path,'utf8')
-  assert.doesNotMatch(content,/Demo Name|example|1980|初诊费用|complaint|submissionNo|passport/)
+  const saved=JSON.parse(content)
+  assert.deepEqual(Object.keys(saved).sort(),['item','seal'])
+  assert.deepEqual(Object.keys(saved.item).sort(),['body','created','key','kind','locale','origin','v'])
+  assert.match(saved.seal,/^[a-f0-9]{64}$/)
+  assert.match(saved.item.key,/^[a-f0-9]{64}$/)
+  assert.ok(Number.isSafeInteger(saved.item.created))
+  // A digest or millisecond timestamp can contain the digits of a birth year.
+  assert.deepEqual(saved.item.body,visit)
+  assert.doesNotMatch(JSON.stringify(saved.item.body),/Demo Name|example|1980|初诊费用|complaint|submissionNo|passport/)
   const updated=request('请问白内障初诊的流程和费用？')
   updated.basicInfo.fullName='Duo Test'
   updated.basicInfo.email='other@example.invalid'
@@ -258,20 +263,26 @@ test('failed or untrusted results, personal names and unverified histories never
   assert.equal((await exercise(chinese,{data:{plan:'李林的计划'}})).stats.learned,0)
   assert.deepEqual(await files(dir),[])
 }))
-test('never trust an expired, corrupted or publicly readable record',()=>tempStore(async dir=>{
+test('old verified units remain reusable, corrupted or publicly readable records stay isolated',()=>tempStore(async dir=>{
   await exercise(request())
   const [path]=await files(dir)
   const value=JSON.parse(await readFile(path,'utf8'))
+  assert.equal('expires' in value.item, false)
   value.item.body.fee=[1,1]
   await writeFile(path,JSON.stringify(value))
   assert.equal((await exercise(request())).stats.rejected,1)
-  value.item.created-=7*3600000
-  value.item.expires-=7*3600000
+  const recovered=JSON.parse(await readFile(path,'utf8'))
+  value.item=recovered.item
+  value.item.created-=365*86400000
+  // Legacy sealed units can still be reused after their old cleanup date.
+  value.item.expires=value.item.created+6*3600000
   value.seal=createHash('sha256').update(JSON.stringify(value.item)).digest('hex')
   await writeFile(path,JSON.stringify(value))
   const r=await exercise(request())
-  assert.equal(r.stats.rejected,1)
-  assert.equal(r.stats.learned,1)
+  assert.equal(r.stats.rejected,0)
+  assert.equal(r.stats.found,1)
+  assert.equal(r.stats.learned,0)
+  assert.deepEqual(r.result,visit)
   await chmod(path,0o644)
   assert.equal((await exercise(request())).stats.errors,1)
   assert.deepEqual((await exercise(request())).result,visit)

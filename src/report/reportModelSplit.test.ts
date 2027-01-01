@@ -15,7 +15,7 @@ const {
   requestMedicalChatCompletion: chat,
 } = await import('./medicalLlmProvider.js')
 const { reviewCopy } = await import('./writePatientGuide.js')
-const { readCards, studyEndpoints, timingLabelIssue } = await import('./guideCards.js')
+const { readCards, studyEndpoints } = await import('./guideCards.js')
 const { auditGuide } = await import('./auditGuide.js')
 const { sectionConflict } = await import('./serviceScope.js')
 
@@ -71,27 +71,23 @@ test('only designated writing calls use Air, concurrently, with separate usage a
 })
 
 test('named slots preserve the display order and never shift an absent label', () => {
-  const slots = { course: '依方案确定', firstVisit: '按约初诊', stay: '初诊后再定' }
-  assert.deepEqual(readCards('timingLabels', slots), ['初诊后再定', '按约初诊', '依方案确定'])
-  assert(!Array.isArray(readCards('timingLabels', { stay: 'a', course: 'b', other: 'c' })))
+  const slots = {course:'依方案确定', firstVisit:'按约初诊', stay:'初诊后再定', budget:'按次收费'}
+  assert.deepEqual(readCards('captions', slots), ['按次收费','初诊后再定','按约初诊','依方案确定'])
+  assert(!Array.isArray(readCards('captions', { budget: 'a', stay:'b',course: 'c', other:'d' })))
   assert.deepEqual(studyEndpoints(['某研究从完成治疗至首次复查间隔四周']), {
     from: '完成治疗',
     to: '首次复查',
   })
-  for (const text of ['约需分段停留', '门诊后定方案', '按约复诊', '预约后治疗', '约工作日照射'])
-    assert(timingLabelIssue(1, text, 'zh', true))
-  assert(!timingLabelIssue(1, '按约门诊', 'zh', false))
   for (const text of ['先住几周', '停留数日', '等待两个月', 'Stay a few weeks']) {
     const locale = text.startsWith('Stay') ? 'en' : 'zh'
-    assert(timingLabelIssue(0, text, locale, false))
-    assert(reviewCopy({ duration: text }, 90, locale, '').includes('duration'))
+    assert(reviewCopy({ duration: text }, locale, '').includes('duration'))
   }
 })
 
 test('Flash receives precise problem IDs on the mandatory first audit and cannot overwrite prices', async () => {
-  const draft = { timingLabels: ['先住几周', '约需分段停留', '受方案影响'] }
+  const draft = { captions: ['覆盖本次检查', '先住几周', '约需分段停留', '受方案影响'] }
   const facts = { items: [{ item: '场景费用', cny: [1, 10] }] }
-  const validate = () => reviewCopy(draft, 90, 'zh', '').filter((k) => k === 'timingLabels')
+  const validate = () => reviewCopy(draft, 'zh', '').filter((k) => k === 'captions')
   let calls = 0
   await auditGuide(
     { draft },
@@ -102,14 +98,14 @@ test('Flash receives precise problem IDs on the mandatory first audit and cannot
       calls++
       assert.equal(request.purpose, undefined)
       const { errors, reviewLines } = JSON.parse(request.messages[1].content)
-      assert.match(errors.join(' '), /ID 0 .*日期/)
-      assert.match(errors.join(' '), /ID 1 .*初诊.*预约/)
+      assert.match(errors.join(' '), /ID 1 /)
+      assert.match(errors.join(' '), /ID 2 .*初诊/)
       assert.doesNotMatch(errors.join(' '), /四个字|含预约|含“定”/)
-      assert.equal(reviewLines.length, 3)
+      assert.equal(reviewLines.length, 4)
       return JSON.stringify({
         edits: [
-          { id: 0, text: '初诊后再定' },
-          { id: 1, text: '预约后初诊' },
+          { id: 1, text: '初诊后再定' },
+          { id: 2, text: '院方确认初诊日期' },
         ],
       })
     },
@@ -117,7 +113,7 @@ test('Flash receives precise problem IDs on the mandatory first audit and cannot
   )
   assert.equal(calls, 1)
   assert.deepEqual(facts.items[0].cny, [1, 10])
-  assert.deepEqual(draft.timingLabels, ['初诊后再定', '预约后初诊', '受方案影响'])
+  assert.deepEqual(draft.captions, ['覆盖本次检查', '初诊后再定', '院方确认初诊日期', '受方案影响'])
 })
 
 test('treatment budgets cannot quietly become an initial assessment', () => {
@@ -230,17 +226,12 @@ test('do not expose writing keys, infer treatment intent or use a therapy name a
   assert(
     reviewCopy(
       { captions: ['预算', '分阶段确认', '初诊预约', 'cadence按工作日核实时'] },
-      90,
       'zh',
       '',
     ).includes('captions'),
   )
-  assert(timingLabelIssue(0, '分期与同步化疗', 'zh', true))
-  assert(timingLabelIssue(0, '分次来华就诊', 'zh', true))
-  assert(!timingLabelIssue(0, '初诊后确认', 'zh', true))
-  assert(timingLabelIssue(1, '按预约到初诊', 'zh', true))
   assert(
-    reviewCopy({ courseTitle: '根治性治疗周期' }, 90, 'zh', '', [], false, undefined, false, [
+    reviewCopy({ courseTitle: '根治性治疗周期' }, 'zh', '', [], false, undefined, false, [
       '文献提及治疗周期',
     ]).includes('courseTitle'),
   )
@@ -318,15 +309,13 @@ test('generic return-home questions are distinct from an invented country', asyn
 })
 
 test('keep a valid conditional stay and minimize any remaining scheduling correction', async () => {
-  const draft = { timingLabels: ['初诊后由医生定', '按预约看初诊', '依复查安排'] }
+  const draft = { captions: ['本次评估费用','初诊后由医生定', '按预约看初诊', '依复查安排'] }
   const facts = {
     complaint: 'patient narrative',
     items: ['fee records'],
     hospitals: ['hospital list'],
   }
   let calls = 0
-  assert(!timingLabelIssue(0, '初诊后由医生定', 'zh', true))
-  assert(!timingLabelIssue(0, '评估后院方定', 'zh', true))
   await auditGuide(
     { draft },
     facts,
@@ -337,15 +326,17 @@ test('keep a valid conditional stay and minimize any remaining scheduling correc
       if (++calls === 1) {
         assert.deepEqual(data.errors, [])
         assert.deepEqual(data.facts, facts)
-        return JSON.stringify({ edits: [{ id: 1, text: '需要预约后才能到院初诊' }] })
+        return JSON.stringify({ edits: [{ id: 2, text: '一定能当天接诊，费用固定' }] })
       }
-      assert.deepEqual(data.reviewLines, [[1, 'timingLabels.firstVisit', '按预约看初诊']])
-      assert.deepEqual(data.facts, { locale: 'zh', triage: false, series: false, hasPeriod: false })
+      assert.deepEqual(data.reviewLines, [[2, 'captions.firstVisit', '按预约看初诊']])
+      assert.equal(data.facts.hospitals,undefined)
+      assert.equal(data.facts.items,undefined)
       return '{"edits":[]}'
     },
   )
   assert.equal(calls, 2)
-  assert.equal(draft.timingLabels[0], '初诊后由医生定')
+  assert.equal(draft.captions[1], '初诊后由医生定')
+  assert.equal(draft.captions[2], '按预约看初诊')
 })
 
 test('formatting a supported title never manufactures a treatment duration', async () => {
@@ -410,18 +401,8 @@ test('a focused title repair cannot conflate the treatment interval with the who
 })
 
 test('summary values answer the heading and keep trip length separate from the care course', () => {
-  for (const [locale, timingLabels] of Object.entries({
-    en: ['China stay', 'First visit', 'Care pathway'],
-    zh: ['在华停留时间', '初诊时间', '治疗周期'],
-    pt: ['Tempo de permanência', 'Primeira consulta', 'Duração do tratamento'],
-  })) {
-    timingLabels.forEach((v, i) => assert(timingLabelIssue(i, v, locale, false), v))
-    assert(reviewCopy({ timingLabels }, null, locale, '').includes('timingLabels'))
-  }
-  const timingLabels = ['Decided after assessment', 'By appointment', 'Depends on the plan']
-  assert(!reviewCopy({ timingLabels }, null, 'en', '').includes('timingLabels'))
-  assert(reviewCopy({ courseTitle: 'Stay after surgery' }, null, 'en', '').includes('courseTitle'))
+  assert(reviewCopy({ courseTitle: 'Stay after surgery' }, 'en', '').includes('courseTitle'))
   assert(
-    !reviewCopy({ courseTitle: 'Recovery after surgery' }, null, 'en', '').includes('courseTitle'),
+    !reviewCopy({ courseTitle: 'Recovery after surgery' }, 'en', '').includes('courseTitle'),
   )
 })

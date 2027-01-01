@@ -1,19 +1,25 @@
+import { standardLiving } from './pricing/living.js'
+import { withoutGenericRequest } from './archiveStage.js'
+import { useSelfPayEpisode } from './archiveEstimates.js'
+import { paediatricRequest } from './pricing/serviceTopics.js'
+import { institutionalTeams } from './institutionalTeams.js'
+import type { ProgressCallback } from './assessmentProgress.js'
 import { resetDraftTiming } from './patientGuide.js'
 import { discardHospitalQuotes } from './hospitalCosts.js'
 import { applyVisitExample } from './pricing/visitExample.js'
 import { applyPatientContent } from './patientContent.js'
 import { applyScreeningMenu, screeningSections } from './screening.js'
-import { patientLanguage, treatmentStage } from './patientContext.js'
+import { patientLanguage } from './patientContext.js'
 import { generalQuestionRule, knowledgeScope, unsupportedCaseClaim } from './knowledgeScope.js'
 import { dentalVisit, implantTopic } from './dentalVisit.js'
-import { clinicalDetails } from './clinicalDetails.js'
+import { marketPlan } from './marketPlan.js'
 import { pathwayFields, pathwayShape } from './pathwayFields.js'
 import { outcomeQuestion } from './pricing/feeText.js'
 import { pathwayContext, modulatedRadiation } from './pricing/scopePrompt.js'
 import { reconcileBillingNotes } from './billingNotes.js'
 import { describeDual, separateVisitOptions } from './priceScenarios.js'
 import { consultationTopic } from './consultationTopics.js'
-import { budgetScope, contradictoryRoute, evaluationOnly, comparisonRows, scopeConflict } from './comparisonScope.js'
+import { budgetScope, evaluationOnly, scoringService, scopeConflict } from './comparisonScope.js'
 import {queueDiscovery} from './pricing/discovery.js'
 import {courseEvidence,type CourseSpan} from './courseEvidence.js'
 import { readiness } from './readiness.js'
@@ -21,6 +27,12 @@ import { bindPackage, catalogueExample } from './quoteContext.js'
 import { partnerEstimate } from './dentalKnowledge.js'
 import {populationReferences} from './pricing/cohorts.js'
 import { partnerMatches, prioritize, type PartnerMatch } from '../partners/match.js'
+import { splitVisitTreatment } from './pricing/visitTreatment.js'
+import { distinctPaths, separateDeclaredAlternative } from './pricing/exclusivePaths.js'
+import { ambiguousCharges, mixedLine } from './includedServices.js'
+import { recoverBudget, sectionFields } from './sectionRecovery.js'
+import { recordRepair } from './medicalLlmProvider.js'
+import { alignVisitInclusions, invalidAlternative, separateReviewOption } from './clinicalIntent.js'
 import { coreTreatment, visitOption, conflictingProcedures, positiveRequests, assessmentFeeConflict, draftScopeIssues, sectionConflict, checkServiceScope } from './serviceScope.js'
 import { writePatientGuide } from './writePatientGuide.js'
 import { repairDescriptions } from './repairDescriptions.js'
@@ -35,7 +47,8 @@ import {
 } from './clinicalReferences.js'
 import { mergeRepair } from './feeReview.js'
 import { evidencedProviders } from './pricing/providers.js'
-import { lookupReferences, isProfile } from './pricing/references.js'
+import { beamQuestion, isPlanningForBeam, pricedBeamExample } from './pricing/radiationExample.js'
+import { lookupReferences, isProfile, beamReferences } from './pricing/references.js'
 import { lookupVolumes } from './pricing/centres.js'
 import { retrieve, selectSources } from './pricing/retrieve.js'
 import {
@@ -53,11 +66,15 @@ import { bindPair, pairedRates, pairRequest, visitSections } from './pricing/con
 import { internationalVisits } from './pricing/internationalVisits.js'
 import { appendExpertKnowledge } from '../expert/knowledge.js'
 import { reportServices } from './reportServices.js'
-import { diseases, regions } from './knowledgeBase.js'
+import { briefSpecialty,serviceInquiry } from './briefCatalogue.js'
+import { resolveClinicalKey } from './clinicalNames.js'
+import { caseIssues, repairConditionalNotes } from './caseConsistency.js'
+import { caseFacts, partnerInquiry, type CaseFacts } from './caseFacts.js'
 import { generatedReportSchema, type GeneratedReport } from './types.js'
 
 import { budget, world, team, aningSchema } from './aningSchema.js'
-import { total, estimate, finalizeEstimate } from './aningBudget.js'
+import { unassignedDrugAmount } from './pricing/stageBudget.js'
+import { total, estimate, finalizeEstimate, normalizeBudgetDraft, restoreBudgetCopy } from './aningBudget.js'
 type Range = z.infer<typeof budget>['alternativeCny']
 export { total }
 const currency = (range: Range) => (range ? '￥' + range.join('–￥') : '—')
@@ -95,6 +112,8 @@ export function reconcile(data: z.infer<typeof aningSchema>, locale = 'zh', exch
 }
 
 export type AssessmentContext = {
+  onProgress?:ProgressCallback
+  history?: CaseFacts
   specialty: string
   medicalEvidence: string[]
   uploadStatus: 'parsed' | 'unreadable' | 'none'
@@ -117,21 +136,17 @@ function sections(
   // an opening here. A brief safety notice is separate from the full guide.
   const writerOpening = !!context && !context.mismatch
   const p = input.basicInfo
-  const destinations = [
-    ...new Set(input.selectedRegions.map((k) => regions[k]?.[0]?.name || k)),
-  ].slice(0, 6)
   const topic=context && !context.mismatch && !context.urgent ? knowledgeScope(input) : undefined
-  const { request, dual, reviewOnly, visitScope, assessmentOnly, comparisonScope } =
+  const { request, dual, treatment, reviewOnly, visitScope, assessmentOnly, comparisonScope } =
     briefScope(input, disease, topic, context?.mismatch)
   const imrt = !assessmentOnly && modulatedRadiation.test(positiveRequests(request).join(' '))
-  const countries = ['中国', ...destinations.filter((x) => x !== '中国')]
-  const allRoutes = countries.flatMap((country) =>
-    ['常规', '备选'].map((kind) => ({ country, kind })),
-  )
   const knowledge = knowledgeFor(disease)
-  const specialty = context ? diseases[context.specialty] : undefined
+  const specialty = context ? briefSpecialty(context.specialty) : undefined
   const oral = context?.specialty==='dental' ? dentalVisit(request) : undefined
-  const fixedCentres =
+  const child = paediatricRequest(p.dateOfBirth, [request,disease].join(' '))
+  const travel = child || !context || context.mismatch ? undefined :
+    standardLiving(input.locale,withoutGenericRequest([p.chiefComplaint,p.careNeedOther].filter(Boolean).join(' ')))
+  const fixedCentres = child ? undefined :
     knowledge.centres?.map(({name,city,service})=>({name,city,service})) ??
     (specialty?.hospitals.length === 1
       ? specialty.hospitals.map(({ name, city, reason }) => ({ name, city, service: oral?.service ?? reason }))
@@ -139,11 +154,13 @@ function sections(
   const partner = fixedCentres?.length === 1
   const example = !dual && !assessmentOnly && context && partner
     ? catalogueExample(context.specialty,request) : undefined
+  const history=context?.history ?? caseFacts([p.chiefComplaint,p.careNeedOther].filter(Boolean).join('\n'))
   const facts = {
     // Pass only current intake context. Prices and clinic details use their
     // own scoped evidence, never numbers from a document search summary.
     context: context && {
-      specialty: context.specialty, medicalEvidence: context.medicalEvidence,
+      specialty: context.specialty, caseFacts:history,
+      medicalEvidence: context.medicalEvidence.filter(v=>v && v!=='暂未形成可用医学事实摘要'),
       uploadStatus: context.uploadStatus, guidance: context.guidance,
       priorities: context.priorities, materials: context.materials,
       urgent: context.urgent, mismatch: context.mismatch,
@@ -151,6 +168,7 @@ function sections(
     example,
     // A partner directory is for referrals. Only a matched package supplies a price.
     clinicalContext: knowledge.summary,
+    ...(child && {ageGroup:'儿童，仅按明确提供儿童服务的机构和科室匹配，不使用成人收费或成人诊疗案例推断本次费用和安排。'}),
     comparisonScope,
     disease,
     complaint: p.chiefComplaint,
@@ -163,33 +181,9 @@ function sections(
   async function part<T extends z.ZodTypeAny>(
     key: BriefSection,
     schema: T,
-    routeOrder = allRoutes,
-    budget?: z.infer<typeof estimate>,
   ): Promise<z.infer<T>> {
-    // A damaged long comparison can be retried in two independent batches.
-    // Keep the two methods for each country together. There is no recursive
-    // fan-out. The assembled comparison must pass the original schema.
-    const mandatoryRows = budget ? comparisonRows(routeOrder, budget) : routeOrder.map(row => ({ ...row, method: undefined }))
-    const language=patientLanguage(input.locale)?input.locale:undefined
-    const clinicalFacts = budget && key === 'world' && language
-      ? [budget.standard,budget.alternative].map((method,i)=>{
-          const scope=budgetScope({standard:method,standardNote:i?budget.alternativeNote:budget.standardNote,medical:i?[]:budget.medical})
-          return clinicalDetails(method,scope==='treatment'?treatmentStage(method):scope,language,budget.disease)
-        }) : undefined
-    const canSplit = key === 'world' && routeOrder === allRoutes && routeOrder.length >= 4
-    const splitComparison = async (): Promise<z.infer<T>> => {
-      const pivot = 2 * Math.ceil(routeOrder.length / 4)
-      const [first, rest] = await Promise.all([
-        part('world', world, routeOrder.slice(0, pivot), budget),
-        part('world', world.pick({routes:true}), routeOrder.slice(pivot), budget),
-      ])
-      return schema.parse({...first, routes:[...first.routes,...rest.routes]})
-    }
-    // Large regions lists never have to fail once to qualify for batching.
-    if (canSplit && routeOrder.length > 6) return splitComparison()
-    const routesOnly = key === 'world' && routeOrder[0]?.country !== allRoutes[0].country
     let centres = fixedCentres
-    if (key === 'hospitals' && !centres && pricing && profiles) {
+    if (key === 'hospitals' && !child && !centres && pricing && profiles) {
       const [rates, refs] = await Promise.all([pricing, profiles])
       const verified = evidencedProviders({ ...rates, references: refs.references })
       if (verified.length) centres = verified
@@ -204,21 +198,24 @@ function sections(
     }
     const count = centres?.length ?? 3
     const repairable =
-      key === 'budget' ? estimate.shape : key === 'world' ? world.shape : team.shape
+      key === 'budget' ? estimate.shape : team.shape
     function budgetShape(fields?: string[]) {
+      // Array slots describe the two amounts without seeding an example price.
+      const range = ['下限数字', '上限数字']
       const full = {
-        disease:'已知病名、症状或就诊目的，保留不确定性',
-        standard: dual ? '假设实施的治疗名称，不能只写评估' : '本次主要服务的具体名称',
-        alternative: dual ? '仅门诊评估与已有资料复核' : '按就医目的可比较的另一选择',
-        planComparison:'分别适合什么条件，多解决什么', standardDescription:'适用前提，不把未计价的疗程环节写成费用包含项', alternativeDescription:'备选适用前提',
-        standardNote:'本次已含和未含的项目，不写金额', alternativeNote:'备选只写包含与排除项，禁止金额',
+        disease:'简短的病名、症状或就诊目的。保留疑似、复发等限定，分级和分期要分清，不在标题罗列检查结果或治疗清单',
+        standard: treatment ? '实际治疗的简短名称和计费阶段。条件与除外项另写在说明中' : '本次主要服务的具体名称',
+        alternative: dual ? '仅门诊评估与已有资料复核' : '与原病灶和当前分期相符的另一选择，或一次专科初诊',
+        planComparison:'一句话说清两项实际服务的做法或就诊安排有何不同。适用条件和收费范围分别写入各自的说明。', standardDescription:'只写临床适用条件，不写报价或包含项目', alternativeDescription:'只写备选的临床适用条件',
+        standardNote:'与所有计价明细一致的包含项与除外项，不能只按手术或单个项目描述整个预算', alternativeNote:'另一种选择包含哪些服务，哪些条件会改变开支',
         alternativeBasis: 'independent 独立价格（含仅评估）或 basePlus 在本次方案上加一项升级差价或 variable 按需检查组合',
-        alternativeCny:'[低,高] 或 null', course:'预算覆盖的临床阶段',
+        alternativeCny:range, course:'预算覆盖的临床阶段',
         ...(imrt ? {imrtSessions:'只按本次明确的调强放疗预算假设填次数，不能从限价推算，无依据填null'} : {}),
-        medical:[{item:dual ? '含核心治疗在内的独立收费项目' : '独立收费项目',cny:'[低,高] 或 null',billing:'separate 独立计费或 bundlable 可能打包或 historical 只有历史参考价',note:'计价单位及变动原因'}],
-        extras:[{item:'按需独立收费项目，名称使用当前语言',cny:'固定null',billing:'conditional 按需或 upgrade 唯一升级差价或 replacement 整项替换',note:'何时另付费，保留原项目的范围和计费单位'}],living:['住宿每晚','市内交通每天','餐饮每天','签证保险单次'].map(item=>({item,cny:'[低,高] 或 null',note:'包含的服务或影响费用的因素'})),
+        medical:[{item:treatment ? '只列standard对应的本阶段核心治疗或明确含该治疗的整包。独立备选价格只填入alternativeCny' : '独立收费项目',cny:range,billing:'separate 独立计费或 bundlable 可能打包或 historical 只有历史参考价',note:'计价单位及变动原因'}],
+        extras:[{item:'按需独立收费项目，名称使用当前语言',cny:null,billing:'conditional 按需或 upgrade 唯一升级差价或 replacement 整项替换',note:'何时另付费，保留原项目的范围和计费单位'}],
+        ...(travel ? {} : {living:['住宿每晚','市内交通每天','餐饮每天','签证和旅行保险单次'].map(item=>({item,cny:range,note:'旅行开支的计价单位和影响因素，不涉及医疗保障'}))}),
         costAdvice:'本次哪项服务在什么条件下会改变费用',reminders:['估算范围','波动因素','不含项目'],
-        ...(writerOpening ? {} : {message:'本次评估目标，限一句话'}),next:'现阶段可以就哪项选择继续咨询',uncertainty:'哪个条件会改变选择，如何弄清',
+        ...(writerOpening ? {} : {message:'本次评估目标，限一句话',next:'现阶段可以就哪项选择继续咨询',uncertainty:'哪个条件会改变选择，如何弄清'}),
       }
       return fields ? Object.fromEntries(Object.entries(full).filter(([k]) => fields.includes(k))) : full
     }
@@ -253,15 +250,13 @@ function sections(
         expertKnowledgeModules:
           patch ? [] : key === 'pathway' ? ['assessment','itinerary'] : key === 'hospitals'
             ? ['hospitals', 'itinerary']
-            : key === 'world'
-              ? ['comparison']
-              : ['assessment', 'cost'],
+            : ['assessment', 'cost'],
         messages: [
           {
             role: 'system',
             content: sectionPrompt({
-              key, locale:input.locale, urgent:!!context?.urgent, fields:repair?.fields,
-              count, fixedCentres:!!centres, example:!!example, routesOnly, correction,
+              key, locale:input.locale, urgent:!!context?.urgent, fields:repair?.fields, treatment, assessmentOnly, dual, knownLiving:!!travel,
+              count, fixedCentres:!!centres, example:!!example, correction,
             }),
           },
           {
@@ -276,22 +271,9 @@ function sections(
                     correctionContext:{fields:patch.fields,
                       timeline:team.shape.timeline.safeParse(patch.original.timeline).data},
                   }
-                : key === 'world' && repair
-                ? {
-                    ...facts,
-                    correctionContext: { fields: repair.fields, routes: repair.original.routes },
-                    outputKeys: { root: repair.fields },
-                  }
-                : key === 'world'
-                  ? {
+                : {
                       ...facts,
-                      mandatoryRows, clinicalFacts,
-                      outputKeys:{root:routesOnly ? ['routes'] : ['routes','warning','waitSummary'],
-                        routeFields:['country','method','currency','local','usd','tech','wait','outcome','experience']},
-                    }
-                  : {
-                      ...facts,
-                      billingUnits:key==='budget' ? pathwayContext(request,assessmentOnly,dual) : undefined,
+                      billingUnits:key==='budget' ? pathwayContext(request,assessmentOnly,dual,treatment) : undefined,
                       requiredShape: key === 'budget' ? budgetShape(repair?.fields) : undefined,
                       correctionContext: repair
                         ? {
@@ -300,7 +282,9 @@ function sections(
                             ...(key === 'budget'
                               ? { course:repair.original.course, alternative:repair.original.alternative,
                                   standardNote:repair.original.standardNote, alternativeNote:repair.original.alternativeNote,
-                                  medical:repair.original.medical, extras:repair.original.extras }
+                                  medical:repair.original.medical,
+                                  extras:repair.fields.includes('medical') && !repair.fields.includes('extras')
+                                    ? undefined : repair.original.extras }
                               : { timeline:repair.original.timeline }),
                             previous: Object.fromEntries(
                               repair.fields.map((k) => [k, repair!.original[k]]),
@@ -342,15 +326,35 @@ function sections(
         ],
       }
       if(!attempt)unit=await knowledgeUnit(key,appendExpertKnowledge(options.messages,options.expertKnowledgeModules))
-      const content = !attempt && unit?.prior!==undefined ? JSON.stringify(unit.prior) :
+      if(attempt)recordRepair(key)
+      let content = !attempt && unit?.prior!==undefined ? JSON.stringify(unit.prior) :
         await requestMedicalChatCompletion(options).catch((err: unknown) => {
         if (err instanceof Error && err.message === 'Incomplete medical response') return null
         throw err
       })
+      if(key==='budget' && attempt===0 && Date.now()-started<60000 && !content?.trim()) {
+        recordRepair('budget')
+        const source=JSON.parse(options.messages[1].content as string)
+        content=await recoverBudget(source.requiredShape,{},async(shape,known)=>{
+          if(Date.now()-started>100000)return
+          const fields=Object.keys(shape)
+          return requestMedicalChatCompletion({
+            ...options,maxTokens:6500,maxAttempts:1,
+            messages:[
+              {role:'system',content:sectionPrompt({key,locale:input.locale,urgent:!!context?.urgent,fields,treatment,assessmentOnly,dual,
+                count,fixedCentres:!!centres,example:!!example,
+                correction:'仅返回本组要求的字段。已知内容用于保持前提一致，不能重复、改写或另立计价单位。'})},
+              {role:'user',content:JSON.stringify({...source,requiredShape:shape,correctionContext:{...known,fields}})},
+            ]
+          }).catch((err:unknown)=>{
+            if(err instanceof Error && err.message==='Incomplete medical response')return null
+            throw err
+          })
+        }) ?? null
+      }
       if (process.env.ANING_QA === '1')
         console.log(key, 'ms', Date.now() - started, 'chars', content?.length)
       if (!content || content.trim().length < 3) {
-        if(canSplit && !repair && attempt===0) return splitComparison()
         retryDraft = true
         // An empty response to a narrow repair must not discard the validated
         // module. Permit one extra patch only, within the module time budget.
@@ -367,55 +371,34 @@ function sections(
           json = JSON.parse(cleaned)
         } catch {
           // Never guess a lost digit, range boundary or currency on damaged JSON.
-          if (key === 'world' || key === 'budget') throw Error('Invalid price JSON')
+          if (key === 'budget') throw Error('Invalid price JSON')
           json = JSON.parse(jsonrepair(cleaned))
         }
-        // Accept a sole section envelope, never arbitrary nested objects or a
-        // different section. The same strict schema is applied to the payload.
-        if (key === 'budget' && json && Object.keys(json).length === 1 &&
-            json.requiredShape && typeof json.requiredShape === 'object' && !Array.isArray(json.requiredShape))
-          json = json.requiredShape
-        else if (key === 'pathway' && json && Object.keys(json).length === 1 &&
-            json.requiredPathway && typeof json.requiredPathway === 'object' &&
-            !Array.isArray(json.requiredPathway))
-          json = json.requiredPathway
-        else if (
-          json &&
-          typeof json === 'object' &&
-          !Array.isArray(json) &&
-          Object.keys(json).length === 1 &&
-          Object.hasOwn(json, key) &&
-          json[key] &&
-          typeof json[key] === 'object' &&
-          !Array.isArray(json[key])
-        )
-          json = json[key]
-        if (key==='pathway') json=pathwayFields(json,repair?.fields)
+        const shape = key === 'budget' ? budgetShape(repair?.fields) :
+          key === 'pathway' ? pathwayShape(repair?.fields) : { hospitals: [], selection: '' }
+        json = sectionFields(json, shape, [key, key === 'budget' ? 'requiredShape' :
+          key === 'pathway' ? 'requiredPathway' : 'outputKeys', 'data', 'result'])
+        if (key==='pathway') json=pathwayFields(json,repair?.fields) as Record<string,unknown>
         const candidate = repair ? mergeRepair(repair.original, repair.fields, json, repairable) : json
-        // Both fields are derived after verification. In a free report there
-        // is no schedule feed or comparable rating, so never ask for guesses.
-        if (key==='world' && Array.isArray(candidate?.routes)) {
-          // Take the three raw points directly from this comparison. The
-          // writer interprets them only after money and timing are reconciled.
-          if(!routesOnly && candidate.routes.length && candidate.warning) {
-            const row=candidate.routes[0]
-            candidate.interpretation=[candidate.warning,candidate.waitSummary||row?.wait,row?.tech]
-          }
-          for(const row of candidate.routes) if(row && typeof row==='object'){
-            row.days=null
-            row.scores=[null,null,null,null,null]
-          }
-        }
         // The intake has no confirmed calendar. Discard guessed trips, totals and provenance.
         if (key === 'budget' && candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+          if (travel) candidate.living = structuredClone(travel)
+          normalizeBudgetDraft(candidate,repair?.fields)
+          restoreBudgetCopy(candidate, history, input.locale)
           if(topic) candidate.disease=topic.label
-          if (writerOpening) candidate.message = candidate.standard
+          if (writerOpening) {
+            // The guide owns the lead and follow-up. A fee request should
+            // not re-decide the care sequence or the consultation offer.
+            candidate.message = candidate.standard
+            candidate.next = candidate.standard
+            candidate.uncertainty = candidate.costAdvice
+          }
           if (!imrt) delete candidate.imrtSessions
           resetDraftTiming(candidate,input.locale)
         }
-        if ((key === 'budget'||key==='world') && candidate && typeof candidate==='object' && !repair) {
+        if (key === 'budget' && candidate && typeof candidate==='object' && !repair) {
           try {
-            await repairDescriptions(candidate,key,input.locale)
+            await repairDescriptions(candidate,input.locale)
           } catch (error) {
             // A rejected text-only patch leaves all fields for normal schema repair.
             if (!(error instanceof SyntaxError || error instanceof z.ZodError ||
@@ -423,34 +406,45 @@ function sections(
           }
         }
         const result = schema.superRefine((obj,ctx)=>{
-          if(!topic || !obj || typeof obj!=='object')return
+          if(!obj || typeof obj!=='object')return
+          // Reject an incompatible operation and all its associated text and
+          // prices as a unit. Validate the replacement and the primary bill
+          // against the intake before requesting any other edits.
+          if (key === 'budget') {
+            separateReviewOption(obj, request, input.locale)
+            alignVisitInclusions(obj, input.locale)
+            if (repair?.fields.includes('extras'))
+              repairConditionalNotes(obj.extras, history, input.locale)
+          }
+          for (const {field,reason} of caseIssues(obj,history)) {
+            ctx.addIssue({code:'custom',path:[field],message:reason+'与自述冲突，按原始病史校正，未证实的结论不能写成既定事实。'})
+          }
+          if(!topic)return
           for(const [field,value] of Object.entries(obj)){
             if(unsupportedCaseClaim(topic,value))
               ctx.addIssue({code:'custom',path:[field],message:generalQuestionRule})
           }
         }).safeParse(candidate)
         if (
-          (key === 'budget' || key === 'pathway' || key === 'hospitals' || key === 'world') &&
           (attempt < 2 || (attempt === 2 && Date.now() - started < 45000)) &&
           !result.success &&
           json &&
           typeof json === 'object' &&
           !Array.isArray(json)
         ) {
-          // Interpretation is computed after validating the actual routes.
-          // Never ask for two competing interpretations in different passes.
-          const issues = result.error.issues.filter(e => key !== 'world' || e.path[0] !== 'interpretation')
+          const issues=result.error.issues
           const fields = Array.from(new Set(issues.map((x) => String(x.path[0]))))
-          if(key==='world' && (!Array.isArray(json.routes) || json.routes.length!==routeOrder.length) && !repair)
-            fields.push('routes')
           if (
             fields.length > 0 && fields.length <= (key==='budget' ? 6 : 3) &&
-            (key !== 'world' || !fields.includes('routes')) &&
             fields.every((k) => Object.hasOwn(repairable, k)) &&
             (repair ||
               Object.keys(json).some((k) => !fields.includes(k) && Object.hasOwn(repairable, k)))
           ) {
-            if (attempt === 2) retryIncompletePatch = true
+            const repeatedClinicalClaim = !!repair && issues.some(e =>
+              e.code === 'custom' && e.message.includes('与自述冲突')) && fields.every(field =>
+              repair!.fields.includes(field) && Object.hasOwn(json, field) &&
+              JSON.stringify(repair!.original[field]) === JSON.stringify(json[field]))
+            if (attempt === 2 && !repeatedClinicalClaim) retryIncompletePatch = true
             repair = {
               original: repair
                 ? mergeRepair(repair.original, repair.fields, json, repairable)
@@ -459,18 +453,34 @@ function sections(
             }
             correction =
               '仅返回列出的键，不覆盖其他字段。修正 ' +
-              issues.slice(0, 8).map(e => e.path.join('.') + ' ' + e.code).join(', ') + '。' +
+              issues.slice(0, 8).map(e => {
+                const field=e.path.join('.')
+                if (key==='budget' && e.path.some(k=>k==='cny'||k==='alternativeCny'))
+                  return field+' 只能填由两个人民币数字组成的数组，未知填null。禁止把数组或数字包成字符串。'
+                return field+' '+e.code
+              }).join(', ') + '。' +
               issues.filter(e => e.code==='custom').map(e => e.message).join(' ')
+            if (repeatedClinicalClaim)
+              correction += '上次原样返回，问题仍在。请逐项核对原始病史。适用前提用假设表达，不得当作患者经历。保留所有已核实项目和费用。'
             continue
           }
         }
         if (result.success) {
+          if(key==='budget'){
+            separateDeclaredAlternative(result.data)
+            if(treatment && !example && !context?.mismatch && !context?.urgent)
+              splitVisitTreatment(result.data,input.locale,request)
+          }
+          const separateBeamEstimate=key==='budget' && !!context && !context.mismatch && !context.urgent &&
+            treatment && !dual && (input.locale==='zh'||input.locale==='en') &&
+            isPlanningForBeam(result.data) && beamQuestion(request,p.dateOfBirth) &&
+            pricedBeamExample(request,await beamReferences(),p.dateOfBirth)
           const conflict = key==='budget' && oral?.specific && implantTopic(
               [result.data.standard,result.data.alternative,...result.data.medical.map((m:{item:string})=>m.item)].join(' '))
             ? '用户问的是患牙本身和保牙，种植修复不能列为本次方案、备选或收费明细。分清初诊检查和可能的后续治疗。'
             : example && key==='budget' && !partnerEstimate(result.data.standard)
             ? '选定计价单位与example不一致，只能按单颌All-on-6即刻负重这一参考套餐列一项，不能推断个人适用。'
-            : sectionConflict(key, result.data, request)
+            : sectionConflict(key, result.data, request,separateBeamEstimate)
           if (conflict) {
             // If just the second scenario drifted, keep all validated primary
             // charges and request only the missing visit. Revalidate both.
@@ -523,6 +533,12 @@ function sections(
         // Repair conflicting scope copy without letting that patch modify
         // prices. A repeated contradiction can never escape as a valid report.
         if (result.success && key === 'budget') {
+          if (invalidAlternative(result.data.alternative, request)) {
+            repair = { original: result.data, fields: ['alternative','alternativeDescription','alternativeNote',
+              'alternativeCny','alternativeBasis','planComparison'] }
+            correction = '备选与分期或手术前提矛盾。仅重写备选相关字段。没有适用的第二种治疗时改为专科复核，不能将原治疗金额移给复核。'
+            continue
+          }
           if (scopeConflict(visitScope, result.data)) {
             repair = undefined
             retryDraft = true
@@ -531,10 +547,32 @@ function sections(
           }
           if(example) bindPackage(result.data,example,input.locale)
           separateVisitOptions(result.data,input.locale)
+          if ((input.locale === 'zh' || input.locale === 'en') &&
+              result.data.medical.some((row: z.infer<typeof estimate>['medical'][number]) => row.cny) &&
+              result.data.medical.every((row: z.infer<typeof estimate>['medical'][number]) => !row.cny || unassignedDrugAmount(row, result.data))) {
+            repair = { original: result.data, fields: ['medical','standardNote'] }
+            correction = '请注明本次估算的用药量或周期数。每周期单价不能当成全疗程，未确定疗程时只按一次或一个周期说明。保留其他服务的包含范围。'
+            continue
+          }
           const initialConflict = assessmentFeeConflict(result.data)
           if (initialConflict) {
             repair = { original: result.data, fields: ['medical','standardNote','extras','costAdvice'] }
             correction = initialConflict+'仅修正correctionContext.fields。保留独立收费项目已有金额，不新增价格。'
+            continue
+          }
+          if(distinctPaths(result.data)){
+            repair={original:result.data,fields:['medical','standard','standardDescription','standardNote','alternative','alternativeDescription','alternativeNote','alternativeCny','planComparison']}
+            correction='把互斥路径拆成两个独立的选择。medical只保留本次主方案的明细，第二种选择的包含范围和整项金额独立填写。需确认的支持治疗写明适用条件。术后等前后阶段按实际方案处理。'
+            continue
+          }
+          if(ambiguousCharges(result.data.medical,input.locale)){
+            repair={original:result.data,fields:['medical','standardNote']}
+            correction='收费项目重复或两个套餐相互包含。只保留一个不重叠的本次自费组合，不同次数或阶段要写在名称中。不能确认的金额用null，保留无关项目和金额。'
+            continue
+          }
+          if(result.data.medical.some(mixedLine)){
+            repair={original:result.data,fields:['medical','standardNote','reminders']}
+            correction='不能合并不同接诊渠道的价格。只按一个自费渠道重新核对冲突行的金额和范围，不能只换名称。保留其他独立项目。无法核对的金额用null。'
             continue
           }
           const fields = draftScopeIssues(result.data)
@@ -549,6 +587,7 @@ function sections(
         }
         if (result.success && key === 'hospitals') {
           const hs = result.data.hospitals as z.infer<typeof team>['hospitals']
+          if (centres) for (const h of hs) resolveClinicalKey(h,centres,input.locale)
           if (centres && (await partners).length)
             hs.sort((a,b) => centres.findIndex(c=>c.name===a.name) - centres.findIndex(c=>c.name===b.name))
           if (
@@ -561,27 +600,9 @@ function sections(
             continue
           }
         }
-        if (result.success && key === 'world') {
-          const rows = result.data.routes as z.infer<typeof world>['routes']
-          if (process.env.ANING_QA === '1') console.log('route count', rows.length)
-          if (
-            rows.length !== routeOrder.length ||
-            rows.some((row, i) => {
-              const expected = mandatoryRows[i]
-              return row.country !== expected.country || (expected.method && row.method !== expected.method) ||
-                contradictoryRoute(row.method, row.tech)
-            })
-          ) {
-            repair = undefined
-            correction =
-              ' 上次国家或方法偏离预算，请逐字复制mandatoryRows的country和method。必须按这个次序逐行输出，country键字符串完全一致：' +
-              routeOrder.map((r) => r.country).join('、')
-            continue
-          }
-        }
         if (result.success) {
           if (process.env.ANING_QA === '1') console.log(key, 'ok', attempt + 1)
-          unit?.accept(result.data,key==='world' ? allRoutes.indexOf(routeOrder[0]) : 0)
+          unit?.accept(result.data)
           return result.data
         }
         if (process.env.ANING_QA === '1')
@@ -613,7 +634,6 @@ function sections(
             .map((e) => e.path.join('.') + ' ' + e.code)
             .join(', ')
       } catch {
-        if(canSplit && !repair && attempt===0) return splitComparison()
         if (attempt === 2 && Date.now() - started < 65000) retryIncompletePatch = true
         retryDraft = true
         if (process.env.ANING_QA === '1') console.log(key, 'parse failure')
@@ -634,7 +654,7 @@ export async function generateAningBudget(input: ReportSubmissionInput, disease:
   ])
   auditComponents(raw, prices, input.locale)
   const b = finalizeEstimate(raw, input.locale, prices, [input.basicInfo.chiefComplaint,input.basicInfo.careNeedOther].filter(Boolean).join(' '))
-  return Object.assign(b,readiness(input,prices,false,Date.now(),{standard:b.standard,spans:await courseEvidence(prices,disease,b.standard)}))
+  return Object.assign(b,readiness(input,prices,false,Date.now(),{standard:scoringService(b).standard,spans:await courseEvidence(prices,disease,b.standard)}))
 }
 export async function generateAning(
   input: ReportSubmissionInput,
@@ -647,7 +667,7 @@ export async function generateAning(
   const complaint = [input.basicInfo.chiefComplaint, input.basicInfo.careNeedOther].join(' ').trim()
   const intent = [disease, complaint].join(' ').trim()
   const topic=context.mismatch || context.urgent ? undefined : knowledgeScope(input)
-  const visitIntent = [disease,topic?.topic ?? consultationTopic(complaint)].join(' ').trim()
+  const visitIntent = [disease,serviceInquiry(topic?.topic ?? consultationTopic(complaint))].join(' ').trim()
   const ids = selectSources(intent, japan, input.selectedRegions)
   const profiles = lookupReferences(visitIntent, input.selectedRegions)
   const lookup = async (selected: typeof ids): Promise<Evidence> => {
@@ -660,8 +680,14 @@ export async function generateAning(
   const pricing = lookup(ids)
   if (process.env.ANING_QA === '1')
     void pricing.then((p) => console.log('pricing ms', Date.now() - started, p.status))
-  const partners = partnerMatches(disease, [input.basicInfo.chiefComplaint, input.basicInfo.careNeedOther].join(' '),
-    context.mismatch || context.specialty === 'dental')
+  const history = context.history ?? caseFacts(complaint)
+  const unconfirmed = !history.reported.length &&
+    (history.familyOnly.length > 0 || history.suspected.length > 0 || history.denied.some(k =>
+      k !== 'diabetes' && k !== 'hypertension' && k !== 'metastases'))
+  const partners = partnerMatches(disease, partnerInquiry(complaint),
+    context.mismatch || context.urgent || context.specialty === 'dental' || history.conflictingHistory || unconfirmed ||
+    paediatricRequest(input.basicInfo.dateOfBirth, intent))
+  await context.onProgress?.('planning')
   const part = sections(input, disease, context, profiles, pricing, partners)
   // The directory can supply the whole appointment bill and its clinic,
   // never a work-up, review of slides, second opinion or treatment. Preserve
@@ -690,9 +716,19 @@ export async function generateAning(
   const draft=sourced.then(x=>x?.budget ?? part('budget',estimate))
   const budgetTask = Promise.all([pricing, draft]).then(
     async ([initial, original]) => {
+      // A directory match by diagnosis is not a hospital quote. A
+      // requested site or a service that names one remains bound to it.
+      const episode=patientLanguage(input.locale) && !context.urgent && !context.mismatch &&
+        !(await sourced) && !input.uploadedFiles.length && !input.parsedFiles.length &&
+        !initial.budgetBasis?.source && !initial.consultationPair && !initial.visitExample &&
+        !initial.screeningExample && !original.medical.some(r=>r.cny) &&
+        !(await partners).some(({hospital})=>[complaint,original.standard,original.standardNote,
+          ...original.medical.map(m=>m.item+' '+m.note)].some(text=>text.includes(hospital.name)))
+        ? useSelfPayEpisode(original,input.locale,complaint,input.basicInfo.dateOfBirth) : undefined
+      if(episode)recordSourceUse('budget')
       // A generic intake may only identify the procedure once the budget
       // is structured. Match locally again before reviewing the actual rows.
-      const consultation = evaluationOnly(original.standard)
+      const {assessment:consultation,standard:service}=scoringService(original)
       const referenceIntent = consultation ? visitIntent : intent
       const plan = [
         intent,
@@ -704,24 +740,38 @@ export async function generateAning(
       const rates = planIds.some((id) => !ids.includes(id)) ? lookup(planIds) : initial
       const [prices, refs] = await Promise.all([
         rates,
-        lookupReferences(consultation ? [referenceIntent, original.standard].join(' ') : [plan, disease, original.standard].join(' '),
-          input.selectedRegions, referenceIntent, original.standard, disease || intent),
+        lookupReferences(consultation ? [referenceIntent, service].join(' ') : [plan, disease, original.standard].join(' '),
+          input.selectedRegions, referenceIntent, service, disease || intent),
       ])
-      const evidence = { ...prices, references: refs.references, flags: [...prices.flags, ...refs.flags] }
-      const spans = context.mismatch || evaluationOnly(original.standard)
+      const evidence:Evidence = { ...prices, references: refs.references, flags: [...prices.flags, ...refs.flags] }
+      if(episode)evidence.budgetBasis={kind:'self-pay',source:episode.key}
+      const spans = context.mismatch || consultation
         ? [] : await courseEvidence(evidence, disease, original.standard)
       if (process.env.ANING_QA === '1') console.log('reviewed ms', Date.now() - started)
       return {raw: original, prices: evidence, spans}
     },
   )
-  const [{ raw, prices, spans }, w, h, path] = await Promise.all([
+  const hospitalsTask=async()=>{
+    const source=await sourced
+    if(source)return source.sites
+    // Urgent cases retain the immediate-care alert. Any later enquiry in
+    // China still has to use the same verified procedure and department.
+    if(!context.mismatch){
+      const {raw,prices}=await budgetTask
+      const sites=institutionalTeams(disease,raw,input.locale,complaint,prices,await partners,input.basicInfo.dateOfBirth)
+      if(sites){recordSourceUse('hospitals');return sites}
+    }
+    return part('hospitals',team.pick({hospitals:true,selection:true}))
+  }
+  const [{ raw, prices, spans }, h, path] = await Promise.all([
     budgetTask,
-    draft.then(b => part('world', world, undefined, b)),
-    sourced.then(x=>x?.sites ?? part('hospitals', team.pick({ hospitals: true, selection: true }))),
+    hospitalsTask(),
     part('pathway', team.omit({ hospitals: true, selection: true })),
   ])
   if (scopeConflict(briefScope(input, disease, topic, context.mismatch).visitScope, raw))
     throw Error('Reviewed fees outside requested scope')
+  if(!patientLanguage(input.locale))throw Error('UNSUPPORTED_REPORT_LANGUAGE')
+  const w=marketPlan(raw,input.selectedRegions,input.locale)
   const original = displayStrings([raw, w, h, path])
   applyVisitBasis(raw, spans, disease, input.locale)
   // A model estimate is not a dated appointment. No booking feed is attached here.
@@ -754,9 +804,10 @@ export async function generateAning(
     }
   }
   const basis=details.scoreBasis
-  if(basis?.version===4 && !context.mismatch && basis.audit?.scope==='treatment' && basis.audit.gaps.length)
+  if(basis?.version===5 && !context.mismatch && basis.audit?.scope==='treatment' && basis.audit.gaps.length)
     void queueDiscovery(details.standard).catch(()=>console.warn('Literature discovery unavailable'))
 
+  await context.onProgress?.('writing')
   await writePatientGuide(assembled,input,context)
   // Structured evidence remains on the private record. Its audit annotations
   // are not patient text, and should never trigger a translation request.
@@ -769,10 +820,10 @@ export async function generateAning(
   describeItinerary(localized, input.locale)
   reconcileBillingNotes(localized.aning, input.locale)
   applyPatientContent(localized,input.locale,undefined,request,{...input.basicInfo,hasRecords:!!(input.parsedFiles.length || input.uploadedFiles.length)},prices.references)
-  const previewPeople = (await partners).slice(0,3).map(m => ({
-    person: m.personId,
-    hospitalIndex: h.hospitals.findIndex(row => row.name === m.hospital.name && row.city === m.hospital.city),
-  }))
+  const previewPeople = (await partners).flatMap(m => {
+    const hospitalIndex = h.hospitals.findIndex(row => row.name === m.hospital.name && row.city === m.hospital.city)
+    return hospitalIndex < 0 ? [] : [{person:m.personId, hospitalIndex}]
+  }).slice(0,3)
   return { ...localized, previewPeople }
 }
 export function assembleAning(
@@ -872,7 +923,7 @@ export function assembleAning(
     specialty: context?.specialty,
     urgent: context?.urgent,
     mismatch: context?.mismatch,
-    standard: b.standard,
+    standard: scoringService(b).standard,
     disease: [disease,b.disease].join(' '),
   }))
   Object.assign(aning.budget,{score:b.score,factors:b.factors,scoreBasis:b.scoreBasis})

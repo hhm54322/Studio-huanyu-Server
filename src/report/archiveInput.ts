@@ -1,9 +1,14 @@
+import {caseFacts} from './caseFacts.js'
+import {briefTopic} from './briefCatalogue.js'
+import {departmental} from './pricing/departmentProfiles.js'
+import type {Evidence} from './pricing/catalog.js'
 import type { GeneratedReport } from './types.js'
 import type { ArchiveIntake } from './archiveReadiness.js'
 import { archiveCaption, archiveSites } from './archiveLocale.js'
 import { archiveStage, archiveVisit, clinicTopic, specifiesSite } from './archiveStage.js'
 import { cnyPerUsd, reportExchange } from './pricing/exchange.js'
 import { shortVisitAllowance } from './pricing/living.js'
+import { selectedTopic } from './knowledgeScope.js'
 import { marketName } from './clinicalNames.js'
 import { marketCurrency } from './routeReview.js'
 import { patientLanguage, patientCopy, type PatientLanguage } from './patientContext.js'
@@ -48,12 +53,28 @@ export function importArchiveItems(r:GeneratedReport,locale='zh',input?:ArchiveI
   }))
   if (!items.length)return
   const purpose=[input?.chiefComplaint||r.need,input?.careNeedOther].filter(Boolean).join(' ')
-  const disease=r.disease=archiveCaption(r.disease,locale,purpose)
+  const unknown=/^待医生确认的就医方向|^暂未明确|^其他$/.test(r.disease)
+  const selected=unknown && selectedTopic(input?.visitPurpose,locale)
+  const disease=r.disease=archiveCaption(selected?selected.label:r.disease,locale,purpose)
   const plan:ReturnType<typeof archiveStage>=disease?archiveStage(r,items,locale,input):{name:r.plan.direction,lines:items,scope:''}
   const hospitals=archiveSites(r.hospitals,disease,locale)
   if(!hospitals.length && !specifiesSite(purpose) && clinicTopic(disease)==='imsProstate'){
     // https://www.pumch.cn/detail/13285.html
     hospitals.push(...archiveSites([{name:'北京协和医院',city:'北京',department:'泌尿外科',reason:''}],disease,locale))
+  }
+  if(!hospitals.length && !specifiesSite(purpose) && /结直肠癌|colon cancer|colorectal cancer|rectal cancer/i.test(disease)){
+    // Beijing Cancer Hospital, Department 1207. Referral scope only, no transfer of prices.
+    hospitals.push(...archiveSites([{name:locale==='en'?'Peking University Cancer Hospital':'北京大学肿瘤医院',
+      city:locale==='en'?'Beijing':'北京',department:locale==='en'?'Colorectal oncology':'胃肠肿瘤中心',reason:''}],disease,locale))
+  }
+  if(!hospitals.length && !specifiesSite(purpose) && selected){
+    const linked:Record<string,[string,string]>={
+      breast_cancer:['北京大学肿瘤医院','乳腺外科'],
+      lung_cancer:['北京大学肿瘤医院','肺癌内科'],
+      dental:['北京协和医院','口腔科'],
+    }
+    const site=linked[input?.visitPurpose||'']
+    if(site)hospitals.push(...archiveSites([{name:site[0],city:'北京',department:site[1],reason:''}],disease,locale))
   }
   const exchange=reportExchange()
   const standard=plan.name,alternative=plan.alternative?.name||''
@@ -97,6 +118,35 @@ export function importArchiveItems(r:GeneratedReport,locale='zh',input?:ArchiveI
   delete r.advancedCare
   delete r.layoutSections
   delete r.paymentAndInsurance
+}
+
+// Use an active department record for an otherwise empty referral. Do not
+// attach a fee or turn a family history, an enquiry or a symptom into a diagnosis.
+export function restoreReferral(r:GeneratedReport,lang:PatientLanguage,refs:NonNullable<Evidence['references']>,request:string) {
+  const a=r.aning
+  if(!a || a.team.hospitals.length || !['zh','en'].includes(lang) || specifiesSite(request))return
+  const facts=caseFacts(request)
+  if(facts.reported.length!==1 || facts.conflictingHistory || facts.suspected.length)return
+  const condition=facts.reported[0]
+  const subject=condition==='colorectal_cancer'?'结直肠癌':condition==='lung_cancer'?'肺癌':
+    condition==='lymphoma'?'淋巴瘤':briefTopic(condition)?.[0]
+  if(!subject)return
+  const locale=lang==='zh'?'zh':'en'
+  const seen=new Set<string>()
+  for(const ref of refs){
+    if(!Object.hasOwn(departmental,ref.id) || ref.id==='btGeneral')continue
+    const profile=departmental[ref.id as keyof typeof departmental]
+    if(!profile.match(subject) || !profile.match(request) || ref.url!==profile.url ||
+      ref.summary!==profile.zh || ref.summaryEn!==profile.en || !/^[a-f0-9]{64}$/i.test(ref.digest))continue
+    const age=Date.now()-Date.parse(ref.checkedAt)
+    if(!(age>=0) || seen.has(profile.org[0]))continue
+    const department=locale==='zh'?profile.subject:profile.enSubject
+    const added=archiveSites([{name:profile.org[0],city:profile.org[1],department,reason:''}],subject,lang)
+    if(!added.length)continue
+    seen.add(profile.org[0])
+    a.team.hospitals.push(...added)
+    if(a.team.hospitals.length===3)break
+  }
 }
 
 function archivedCny(value: string): [number, number] | null {

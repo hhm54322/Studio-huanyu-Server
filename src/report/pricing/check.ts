@@ -1,6 +1,9 @@
+import { clinicalResource } from './clinicalResources.js'
+import { clinicalService } from './serviceEvidence.js'
+import {serviceInquiry} from '../briefCatalogue.js'
 import { outsideGeneralClinic } from './selfPay.js'
 import { consultationTopic } from '../consultationTopics.js'
-import { evaluationOnly } from '../comparisonScope.js'
+import { scoringService } from '../comparisonScope.js'
 import { isConsultationDepartment, isVisitListing } from './internationalVisits.js'
 import { serviceMethods, eligible } from './departmentFees.js'
 import { departmental, dentalDirectory } from './departmentProfiles.js'
@@ -56,6 +59,7 @@ export function checkLine(row: PriceRow, count: number | undefined, e: Evidence)
 // set of instructions, URLs or historical tariffs to the patient's reminders.
 export function attachEvidence(report: Report, raw: Evidence, request = '', disease = '') {
   const b = report.budget
+  const scoring=scoringService(b)
   const china = [b.standard, b.alternative, ...b.medical.map((r) => r.item)].join(' ')
   // Never infer an implant plan by joining e.g. a full-mouth cleaning
   // and a hypothetical alternative mentioning implant assessment.
@@ -83,7 +87,7 @@ export function attachEvidence(report: Report, raw: Evidence, request = '', dise
   const services = china + ' ' + (b.disease ?? '')
   // The Beijing public outpatient tariff is not an international consultation quote.
   const records = raw.records
-    .filter((r) => r.id !== 'bjVisit' || !evaluationOnly(b.standard))
+    .filter((r) => r.id !== 'bjVisit' || !scoring.assessment)
     .map((r) => ({
       ...r,
       items: r.items.filter((i) =>
@@ -111,7 +115,7 @@ export function attachEvidence(report: Report, raw: Evidence, request = '', dise
     .filter((r) => r.items.length)
   // The final evidence filter must use the same intake identity as lookup and scoring.
   // Keep the original request for procedure selection and negation checks above.
-  const intake = [disease || b.disease, evaluationOnly(b.standard) ? consultationTopic(request) : request].join(' ')
+  const intake = [disease || b.disease, scoring.assessment ? serviceInquiry(consultationTopic(request)) : request].join(' ')
   const e: Evidence = {
     ...raw,
     records,
@@ -119,9 +123,15 @@ export function attachEvidence(report: Report, raw: Evidence, request = '', dise
     references: raw.references?.filter((r) => {
       // Use the intake category for travel references. A localized diagnosis
       // can express uncertainty without repeating the original disease label.
-      if (isScheduleExample(r.id)) return matchesReference(r.id, disease || b.disease || '')
+      if (isScheduleExample(r.id)) return matchesReference(r.id, intake)
+      // Keep studies attached to the primary procedure. A second option
+      // with a different technique can neither qualify nor disqualify it.
+      const study=clinicalResource(r.id)
+      if(study)return study.match(intake+' '+scoring.standard)
+      const service=clinicalService(r.id)
+      if(service)return service.indication(intake) && service.procedure(b.standard)
       if (isVisitListing(r.id) || isConsultationDepartment(r.id) || r.id === 'lungMdtCN')
-        return evaluationOnly(b.standard) && matchesReference(r.id, intake)
+        return scoring.assessment && matchesReference(r.id, intake)
       if (
         [
           'dentalSupply',

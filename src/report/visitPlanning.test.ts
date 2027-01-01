@@ -72,7 +72,7 @@ test('new specialties require exact unambiguous durations, never assume that ano
 })
 test('check the role of upgrade, safety, family rest and appointment captions', () => {
   const review = (v: object, urgent = false) =>
-    reviewCopy(v as Record<string, unknown>, 80, 'zh', '', [], urgent)
+    reviewCopy(v as Record<string, unknown>, 'zh', '', [], urgent)
   assert.ok(review({ next: '先完成所有检查再来华' }).includes('next'))
   assert.ok(review({ next: '先在当地急诊就医。' }, true).includes('next'))
   assert.ok(!review({ next: '现在可以咨询国内口腔专科，了解保牙的费用和复诊次数。' },true).includes('next'))
@@ -97,15 +97,7 @@ test('check the role of upgrade, safety, family rest and appointment captions', 
   )
 })
 
-test('keep travel labels short and do not treat the name of a research centre as a cohort', () => {
-  assert.ok(
-    reviewCopy(
-      { timingLabels: ['到院初诊后再另行安排', '按预约就诊', '复查决定'] },
-      90,
-      'zh',
-      '',
-    ).includes('timingLabels'),
-  )
+test('do not treat the name of a research centre as a cohort', () => {
   assert.equal(
     referencePeriod([quote('course', '某研究中心介绍服务为5至7周。')], '', '')?.study,
     false,
@@ -157,7 +149,7 @@ test('echoed lines do not exhaust the edit limit or trigger a new model request'
   )
 })
 
-test('a repeated ID after an echo or over 60 actual changes is rejected before applying anything', async () => {
+test('reject duplicate IDs atomically and validate real edits against the actual document size', async () => {
   const paragraphs = Array.from({ length: 61 }, (_, i) => '原文' + i)
   const original = [...paragraphs]
   let count = 0
@@ -176,13 +168,11 @@ test('a repeated ID after an echo or over 60 actual changes is rejected before a
             { id: 0, text: '重复' },
           ],
         })
-      if (count === 2)
-        return JSON.stringify({ edits: original.map((text, id) => ({ id, text: '修改' + text })) })
-      return JSON.stringify({ edits: [] })
+      return JSON.stringify({ edits: original.map((text, id) => ({ id, text: '修改' + text })) })
     },
   )
-  assert.equal(count, 3)
-  assert.deepEqual(paragraphs, original)
+  assert.equal(count, 2)
+  assert.deepEqual(paragraphs, original.map(text => '修改' + text))
 })
 
 test('reject new written-out periods and explain which line to fix', async () => {

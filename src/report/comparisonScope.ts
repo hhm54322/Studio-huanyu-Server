@@ -1,3 +1,4 @@
+import { medicationMonths } from './clinicalIntent.js'
 import { consultationTopic } from './consultationTopics.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 import { assessmentLinesOnly, includesTreatment, positiveRequests, scopeInstruction, separateVisitAndTreatment, treatmentBudgetRequested } from './serviceScope.js'
@@ -55,6 +56,7 @@ export function intakeScope(disease: string, input: ReportSubmissionInput) {
   if (input.uploadedFiles.length || input.parsedFiles.length) return
   const lung = lungScope(disease, request)
   if (lung) return lung
+  if (treatmentBudgetRequested(submitted)) return
   // Only an intake without a chosen procedure gets this default. Do not
   // turn a checkup request into a cancer workup or a dental visit into implants.
   const namedCondition = /^(?:[\u3400-\u9fffBT]{1,22}(?:癌|肿瘤|瘤|结石|结节|炎|疾病|病|畸形|血管病变|鳞状细胞癌|血管瘤|神经痛|坏死|发育不良|狭窄|滑脱|退变|间盘突出|淋巴瘤转化)|(?:[a-z]+ ){1,3}(?:cancer|tumou?r|disease|arthritis)|gallstones)$/i.test(request)
@@ -115,6 +117,7 @@ const assessmentLine = /^(?:术前|preoperative)|咨询费|评估费|方案评�
 export function budgetScope(b: EstimateScope): 'planning'|'consultation'|'treatment' {
   const note = b.standardNote ?? ''
   const charged = b.medical.filter(row => row.cny && !assessmentLine.test(row.item))
+  if (charged.some(row => medicationMonths(row.item) || /药(?:物|品)?(?:费|一个周期)/i.test(row.item) && !/评估|检测|测试|咨询|复查|随访/i.test(row.item))) return 'treatment'
   if (charged.some(row => delivered.test(row.item))) return 'treatment'
   // A missing fee affects the subtotal, not the requested clinical stage.
   // Excluding surgery, for example, does not exclude a listed irradiation.
@@ -127,9 +130,17 @@ export function budgetScope(b: EstimateScope): 'planning'|'consultation'|'treatm
   const assessment = assessmentLinesOnly(b) || evaluationOnly(b.standard) || limitedAssessment.test(note) ||
     /体检|健康筛查|check[- ]?up|health screen|pemeriksaan (?:kesehatan|kesihatan|asas)|saringan kesihatan/i.test(b.standard) ||
     (workup.test(b.standard) && /不含手术|不含治疗|excludes surgery|without treatment|sem cirurgia|tidak termasuk (?:operasi|pembedahan)/i.test(note))
-  if (planningNote.test(note) || (assessment && charged.some(r => planningLine.test(r.item)))) return 'planning'
+  if (planningNote.test(note) || (charged.some(r => planningLine.test(r.item)) && (assessment || planningLine.test(b.standard)))) return 'planning'
   return assessment ? 'consultation' : 'treatment'
 }
+// Score the priced stage, independent of whether this is a new result
+// or a reopened one. A planning-only visit does not document delivery.
+export function scoringService(b:EstimateScope, enquiry=false) {
+  const visit = evaluationOnly(b.standard)
+  const assessment = enquiry || visit || (!!b.medical?.length && budgetScope(b)!=='treatment')
+  return {assessment,standard:assessment && !visit ? '专科初诊与资料复核' : b.standard}
+}
+
 export function consultationBudget(b: EstimateScope) {
   return budgetScope(b) === 'consultation'
 }

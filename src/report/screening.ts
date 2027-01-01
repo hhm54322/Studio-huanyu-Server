@@ -2,6 +2,7 @@ import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 import type { ArchiveIntake } from './archiveReadiness.js'
 import type { Evidence } from './pricing/catalog.js'
 import { shortVisitAllowance } from './pricing/living.js'
+import { declaredPlan } from './paymentGuidance.js'
 import { selectedTopic } from './knowledgeScope.js'
 import { estimate } from './aningBudget.js'
 import { team } from './aningSchema.js'
@@ -82,7 +83,7 @@ function verifiedMenu(refs:Refs) {
   const rows=refs.filter(r=>r.id==='btScreen')
   if(rows.length!==1)return
   const entry=rows[0],age=Date.now()-Date.parse(entry.checkedAt)
-  if(entry.url===screeningMenu.url && entry.digest===menuDigest && age>=0 && age<=6*3600*1000)return entry
+  if(entry.url===screeningMenu.url && entry.digest===menuDigest && age>=0)return entry
 }
 
 function executivePackage(lang:PatientLanguage,variant:'female'|'male'){
@@ -98,6 +99,10 @@ function executivePackage(lang:PatientLanguage,variant:'female'|'male'){
   const visit=tx('预约时确认检查日期和准备要求。','Confirm the appointment date and preparation instructions.',
     'Confirme a data e o preparo para os exames.','Konfirmasikan jadwal dan persiapan pemeriksaan.',
     'Sahkan tarikh dan persediaan untuk pemeriksaan.')
+  const stay=tx('先确定体检日，再看是否需要留到出结果。','Check whether you need to stay for the results before booking your return.',
+    'Confirme se precisa ficar até receber os resultados.', 'Tanyakan apakah Anda perlu tinggal sampai hasil tersedia.', 'Semak sama ada perlu menunggu keputusan sebelum pulang.')
+  const course=tx('体检后领取报告并预约解读','Screening, results and a follow-up discussion',
+    'Exames, resultados e consulta de revisão','Pemeriksaan, hasil dan penjelasannya','Pemeriksaan, keputusan dan penerangan')
   const results=tx('请中心提前告知何时出报告，回国后能否线上解读。',
     'Ask when results will be ready and whether you can discuss them online from home.',
     'Pergunte quando os resultados estarão prontos e se poderá discuti-los on-line ao voltar.',
@@ -113,7 +118,7 @@ function executivePackage(lang:PatientLanguage,variant:'female'|'male'){
     'Inclui tomografia de tórax, ressonância da cabeça, ultrassom e consulta nutricional.',
     'Termasuk CT dada, MRI kepala, USG, dan konsultasi gizi.',
     'Termasuk CT dada, MRI kepala, ultrabunyi dan konsultasi pemakanan.')
-  return {clinic,standard,simple,contents,included,focus,after,confirm,choice,scope,department,visit,results,difference}
+  return {clinic,standard,simple,contents,included,focus,after,confirm,choice,scope,department,visit,stay,course,results,difference}
 }
 
 // For a bare selection of the screening menu there is no clinical issue to
@@ -121,19 +126,22 @@ function executivePackage(lang:PatientLanguage,variant:'female'|'male'){
 // Specific tests, symptoms, records, another centre or a different channel
 // always require their own assessment.
 export function screeningSections(input:ReportSubmissionInput,lang:PatientLanguage,refs:Refs) {
-  const p=input.basicInfo
-  if(p.visitPurpose!=='premium_checkup' || p.chiefComplaint.trim() || p.careNeedOther?.trim() ||
-     p.careNeed || p.insurance?.trim() || p.expectedTreatmentTime==='consult_only' ||
-     input.uploadedFiles.length || input.parsedFiles.length || paediatricRequest(p.dateOfBirth,'') ||
+  return screeningByIntake({...input.basicInfo,hasRecords:!!(input.parsedFiles.length || input.uploadedFiles.length)},lang,refs)
+}
+
+export function screeningByIntake(p:ArchiveIntake,lang:PatientLanguage,refs:Refs){
+  if(p.visitPurpose!=='premium_checkup' || p.chiefComplaint?.trim() || p.careNeedOther?.trim() ||
+     p.careNeed || declaredPlan(p) || p.expectedTreatmentTime==='consult_only' ||
+     p.hasRecords || paediatricRequest(p.dateOfBirth,'') ||
      !verifiedMenu(refs))return
   const variant=p.gender
   if(variant!=='female' && variant!=='male')return
   const tx=patientCopy(lang)
-  const {clinic,standard,simple,contents,included,focus,after,confirm,choice,scope,department,visit,results,difference}=executivePackage(lang,variant)
+  const {clinic,standard,simple,contents,included,focus,after,confirm,choice,scope,department,visit,stay,course,results,difference}=executivePackage(lang,variant)
   const entry=screenedPackages[variant==='female'?0:1]
   const budget=estimate.parse({
     disease:selectedTopic(p.visitPurpose,lang)?.label,standard,alternative:simple,message:[scope,difference].join(lang==='zh'?'':' '),next:confirm,uncertainty:after,
-    firstVisit:visit,course:results,stay:results,
+    firstVisit:visit,course,stay,
     schedule:{trips:[],arrival:null,treatmentDays:null,continuous:false,dailyLiving:true},
     planComparison:scope,standardNote:difference,alternativeNote:focus,standardDescription:contents,alternativeDescription:included,
     alternativeCny:[entry.simple.cny,entry.simple.cny],alternativeBasis:'independent',
@@ -154,7 +162,7 @@ function refreshScreeningExample(report:GeneratedReport,lang:PatientLanguage,req
   const variant=pricing?.screeningExample
   if(!pricing || !variant)return
   const h=t.hospitals[0],rows=w.routes.slice(0,2),line=b.medical[0]
-  const {clinic,standard,simple,contents,included,focus,after,confirm,choice,scope,visit,results,difference}=executivePackage(lang,variant)
+  const {clinic,standard,simple,contents,included,focus,after,confirm,choice,scope,visit,stay,course,results,difference}=executivePackage(lang,variant)
   const receipt=verifiedMenu(pricing.references??[])
   const applicable=receipt && !request.trim() && input?.visitPurpose==='premium_checkup' &&
     input.gender===variant && !input.hasRecords && !input.chiefComplaint?.trim() &&
@@ -181,7 +189,14 @@ function refreshScreeningExample(report:GeneratedReport,lang:PatientLanguage,req
   const demo=[scope,difference].join(lang==='zh'?'':' ')
   b.message=demo
   b.firstVisit=visit
-  b.course=b.stay=results
+  b.stay=stay
+  b.course=course
+  if(b.guide?.captions?.length===4){
+    b.guide.captions[1]=tx('部分结果可能稍后出具','Some results may be available later',
+      'Alguns resultados podem sair mais tarde','Sebagian hasil mungkin menyusul','Sesetengah keputusan mungkin mengambil masa')
+    b.guide.captions[3]=tx('可先问能否线上解读','Ask about an online review',
+      'Pergunte sobre a consulta on-line','Tanyakan tentang ulasan daring','Tanya tentang penerangan dalam talian')
+  }
   b.next=confirm
   b.uncertainty=after
   b.standardNote=choice

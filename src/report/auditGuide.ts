@@ -1,27 +1,32 @@
+import { mentionsVisitScore } from './visitScore.js'
+import { caseFacts } from './caseFacts.js'
+import { conflictingClaim } from './caseConsistency.js'
+import { recordRepair } from './medicalLlmProvider.js'
 import { briefVoice, briefSafety, nextStepTask } from './patientGuide.js'
 import { pendingService } from './patientContext.js'
 import { bookkeepingInstruction, expenseRanking } from './patientCostText.js'
-import { answerIssue, englishFaqIssue, faqIssue, faqTask, unsupportedFaqNumber } from './patientQuestions.js'
+import { answerIssue, englishFaqIssue, faqIssue, unsupportedNarrativeNumber } from './patientQuestions.js'
 import { knowledgeUnit, learnReviewedCopy } from './reportKnowledge.js'
 import { z } from 'zod'
 import { isPermanentMedicalLlmError, requestMedicalChatCompletion } from './medicalLlmProvider.js'
 import { excludesPricedItem } from './serviceScope.js'
 import {
-  timingLabelIssue,
   cardFields,
   unstatedDestination,
   costLabel,
   impliesPrerequisite,
+  recordInvitation,
   visitConfirmedByProvider,
+  directsRecordTransfer,
   includesInternalKey,
+  unfinishedSentence,
   inferredDuration,
   durationPhrase,
-  overlappingAdvice,
+  withoutBilledQuantity,
 } from './guideCards.js'
 import { outputLanguage } from './reportLocale.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 
-const maxChanges = 60
 const arrivalCities: Record<string, string> = {
   京: '北京', 沪: '上海', 穗: '广州', 深: '深圳', 津: '天津', 渝: '重庆', 蓉: '成都', 杭: '杭州',
 }
@@ -34,11 +39,21 @@ const editId = z.union([
     .regex(/^(?:0|[1-9]\d{0,5})$/)
     .transform(Number),
 ])
-const verdict = z
-  .object({
-    edits: z.array(z.object({ id: editId, text: z.string().trim().min(1).max(450) }).strict()),
-  })
-  .strict()
+const editText = z.string().trim().min(1).max(450)
+const edit = z.union([
+  z.object({ id: editId, text: editText, reason: z.string().optional() }).strict()
+    .transform(({id,text}) => ({id,text})),
+  z.tuple([editId, editText]).transform(([id,text]) => ({id,text})),
+])
+const reviewBody = z.object({edits:z.array(edit)}).strict()
+// Recognise a complete review, including the providers' named wrappers.
+// No response, truncated JSON, unknown decisions or ambiguous edits can be
+// interpreted as approval. Reasons never enter patient copy or the cache.
+const verdict = z.union([
+  reviewBody,
+  z.object({result:reviewBody}).strict().transform(x=>x.result),
+  z.object({data:reviewBody}).strict().transform(x=>x.data),
+])
 
 function promisesAppointment(text: string) {
   const claims = text.replace(/(?:无法|不能|不)(?:保证|确保)(?:当天|当日|立即)?(?:接诊|预约|开治|挂号)|\bno guaranteed appointments?\b|no waiting (?:time|list) (?:estimate|data|information|has been (?:provided|confirmed)|is (?:available|confirmed|known|guaranteed))/gi, '')
@@ -69,11 +84,19 @@ export async function auditGuide(
   chat = requestMedicalChatCompletion,
   draftErrors: string[] = [],
 ) {
+  // The paid-review invitation is derived from the checked bill, not a
+  // medical recommendation. Do not invite a second author to change its scope.
+  const fixedNext = z.object({ fixedNext: z.string().min(1) }).safeParse(facts)
+  const fixedServices = z.object({ fixedServices: z.literal(true) }).safeParse(facts).success
   const slots: { label: string; parent: Record<string, unknown>; key: string }[] = []
   function walk(node: unknown, label: string) {
     if (!node || typeof node !== 'object') return
     for (const [key, v] of Object.entries(node)) {
       // This label was generated under the duration contract, not free prose.
+      if (label === 'report.draft' && key === 'serviceIntro' && fixedServices && !draftErrors.includes(key))
+        continue
+      if (label === 'report.draft' && key === 'next' && !draftErrors.includes(key) &&
+          fixedNext.success && fixedNext.data.fixedNext === v) continue
       if (label === 'report.draft' && key === 'courseTitle' && !draftErrors.includes(key)) continue
       if (typeof v === 'string' && v.trim())
         slots.push({ label: label + '.' + key, parent: node as Record<string, unknown>, key })
@@ -85,7 +108,8 @@ export async function auditGuide(
   // The appointment field has no live slot feed. Remove unsupported times
   // before review so the same correction also undergoes full validation.
   for (const { label, parent, key } of slots) {
-    const value = String(parent[key])
+    const value = recordInvitation(String(parent[key]), locale)
+    parent[key] = value
     if (/\.(wait|waitSummary)$/.test(label) &&
         (promisesAppointment(value) || unsupportedWait(label, value)))
       parent[key] = bookingQuestion[locale]
@@ -99,13 +123,28 @@ export async function auditGuide(
           .replace(/^draft\./, '')
           .replace(/^(team|budget|world)Copy\./, '$1.')
           .replace(
-            /^(timingLabels|captions)\.(\d+)$/,
+            /^(captions)\.(\d+)$/,
             (_, block: keyof typeof cardFields, i: string) =>
               block + '.' + cardFields[block][Number(i)],
           ),
         parent[key],
       ] as const,
   )
+  // Providers sometimes echo the position from [id, position, text]. Treat it
+  // as metadata only if it belongs to that exact ID. The remaining text goes
+  // through the same clinical and numerical checks as an unlabelled edit.
+  const positions = new Set(reviewLines.flatMap(([id, position]) => [position, slots[id].label]))
+  function replacement(id: number, value: string) {
+    const prefix = /^([a-z][\w.]*)\s*[:：]\s*/i.exec(value)
+    if (!prefix || !positions.has(prefix[1])) return value
+    if (prefix[1] !== reviewLines[id][1] && prefix[1] !== slots[id].label) return ''
+    const copy = value.slice(prefix[0].length).trim()
+    const nested = /^([a-z][\w.]*)\s*[:：]/i.exec(copy)
+    return nested && positions.has(nested[1]) ? '' : copy
+  }
+  const faqReview = locale === 'zh'
+    ? '用患者口吻提问，每次只问一件事，答复要切题。已含服务不能再列为加项。保留有依据的医学名称和编号。'
+    : 'Keep questions in the patient’s voice. Check that each answer directly addresses one concern. Do not count covered care as extra. Keep supported clinical identifiers.'
   // The spending chart is a breakdown of the standard plan. Its largest line
   // comes from the same amounts that are graphed, not from the alternative.
   const budgetFacts = z
@@ -120,6 +159,8 @@ export async function auditGuide(
       ),
     })
     .safeParse(facts)
+  const lines=z.object({items:z.array(z.object({item:z.string(),cny:z.unknown().optional()}))}).safeParse(facts)
+  const billedItems=lines.success ? lines.data.items.filter(x=>Array.isArray(x.cny)&&x.cny.length===2&&x.cny.every(n=>typeof n==='number' && n>0)).map(x=>x.item):[]
   const largest = budgetFacts.success
     ? budgetFacts.data.items.find((row) => row.item === budgetFacts.data.largestEstimate)
     : undefined
@@ -131,7 +172,6 @@ export async function auditGuide(
     return key.length >= 2 ? [key] : []
   })
   const partial = z.object({ unpriced: z.array(z.unknown()).min(1) }).safeParse(facts).success
-  const unscored = z.object({ score: z.null() }).safeParse(facts).success
   const series = z
     .object({ schedule: z.object({ reference: z.object({ series: z.literal(true) }) }) })
     .safeParse(facts).success
@@ -155,11 +195,15 @@ export async function auditGuide(
   const cities = z.object({ hospitals: z.array(z.object({ city: z.string() })) })
     .safeParse(facts).data?.hospitals.map(h => h.city)
   const requested = [focusData.data?.complaint, focusData.data?.desiredCare].join(' ')
+  const history=caseFacts(requested)
   const clinical=z.object({disease:z.string().optional(),standard:z.string().optional()}).safeParse(facts).data
   const faqScope=[requested,clinical?.disease,clinical?.standard,...(budgetFacts.data?.items.map(i=>i.item)??[])].join(' ')
   const reviewIssues = (invalid: string[]) =>
     slots.flatMap(({ label, parent, key }, id) => {
       const text = String(parent[key])
+      if(unfinishedSentence(text,locale))return ['ID '+id+' 句子中途结束。根据该字段原意和已知资料补全谓语或宾语，不增加事实。']
+      const conflicting=conflictingClaim(text,history)
+      if(conflicting)return ['ID '+id+' '+conflicting+'与患者原始病史冲突，只校正本句。未确诊的不做断言。']
       if (locale === 'zh' && cities?.length && label.startsWith('report.draft.timeline.')) {
         // A transit or arrival city supplied by the patient may differ from the hospital.
         const arrivals = text.matchAll(/(?:抵达?|到达|落地)(北京|上海|广州|深圳|天津|重庆|成都|杭州|[京沪穗深津渝蓉杭](?=后|时|当天|次日|第|[，。、\s]|$))/gu)
@@ -169,14 +213,8 @@ export async function auditGuide(
             return ['ID ' + id + ' 行程城市与候选医院及患者提供的信息不符。保留就诊步骤，使用到院或抵达中国，不猜落地城市和天数。']
         }
       }
-      if (
-        unscored &&
-        label.startsWith('report.draft.') &&
-        /评分|可行性.{0,10}(?:打|评|给|级)|[一二三四五六七八九十]颗?星|[★☆⭐]|\b(?:stars?|feasibility score|rating)\b/i.test(
-          text,
-        )
-      )
-        return ['ID ' + id + ' 无评分。删去整个评级、星级和评分句，只谈能帮患者弄清什么。']
+      if (label.startsWith('report.draft.') && mentionsVisitScore(text))
+        return ['ID ' + id + ' 正文不重复页首分数，回答能帮患者弄清什么。']
       if (
         !triage &&
         /(不(?:一定|必|用|需)|无须|无需)(?:要)?(?:一直|全程|持续|连续)?(?:住在|待在|留在|常驻|停留在|在)(?:华|中国|国内)|(?:可以|可先|能先|允许)(?:离境|先回国|回国等候)|(?:can|may) (?:fly home|leave China|travel home)/i.test(
@@ -191,7 +229,7 @@ export async function auditGuide(
       if (locale === 'en' && !triage) {
         const faqLine = /^report\.draft\.faq\.(\d+)\.[01]$/.exec(label)
         if (faqLine) {
-          const problem = englishFaqIssue(Number(faqLine[1]), String(parent[0]), String(parent[1]), faqScope)
+          const problem = englishFaqIssue(Number(faqLine[1]), String(parent[0]), String(parent[1]), faqScope,requested)
           if (problem) return ['ID ' + id + ' ' + problem]
         }
       }
@@ -212,7 +250,7 @@ export async function auditGuide(
               ' 患者未做过检查。只提出记录症状变化和预约初诊，不写旧资料。priority同时回应手上没有检查也能先咨询。',
           ]
 
-        if (/^report\.draft\.timeline\.0\./.test(label) && /寄出|邮寄|寄送|快递|先送达/.test(text))
+        if (/^report\.draft\.timeline\.0\./.test(label) && directsRecordTransfer(text))
           return [
             'ID ' +
               id +
@@ -290,12 +328,6 @@ export async function auditGuide(
           ]
         if (label === 'report.draft.duration' && /停留与初诊分开|停留与治疗分开/.test(text))
           return ['ID ' + id + ' 初诊也是停留的一部分。说明初诊后哪一安排影响在华行程，不猜时长。']
-        if (label === 'report.draft.opening' && /^来华就医可行性评分/.test(text))
-          return [
-            'ID ' +
-              id +
-              ' 先用一句话回答来华初诊能帮你弄清什么，再写原来的来华就医可行性评分和原分数。',
-          ]
         if (
           label === 'report.draft.next' &&
           (text.split('、').length > 3 || /带好|备齐|清单如下|先带上|先咨询来华初诊/.test(text))
@@ -349,11 +381,15 @@ export async function auditGuide(
         )
       )
         return ['ID ' + id + ' 将未提供的目的地改为患者的居住地，不猜所在国。']
-      if (!triage && locale === 'zh' && impliesPrerequisite(text))
+      if (!triage && (locale === 'zh' || locale === 'en') && impliesPrerequisite(text))
         return [
           'ID ' +
             id +
-            ' 不把检查作为来华前提。去掉“先完成”等表达，说明到院后医生会根据需要安排检查。',
+            (locale === 'zh'
+              ? (/带齐|收齐|备齐|资料|病历|上传/.test(text)
+                ? ' 删去要求患者先收集、带齐或上传资料的短语。可以直接询问，有资料时再提供。到院后是否补查由医生判断。保留其余医疗条件和费用信息。'
+                : ' 不把检查作为来华前提。首次咨询可用已有资料，不要求备齐或上传。是否补查由医生到院后判断。')
+              : ' Do not require records or tests for the initial enquiry. Let the patient ask now and share existing reports if available. Preserve treatment prerequisites.'),
         ]
       if (
         locale === 'zh' &&
@@ -361,13 +397,13 @@ export async function auditGuide(
       )
         return ['ID ' + id + ' 去掉内部指令，改为患者能理解的简短说明。']
       if (
-        /^report\.draft\.(?:captions\.1|timingLabels\.0|duration)$/.test(label) &&
+        /^report\.draft\.(?:captions\.1|duration)$/.test(label) &&
         /住院|hospital (?:stay|admission)|inpatient/i.test(text)
       )
         return [
           'ID ' +
             id +
-            ' 这里只写在华停留安排如何确认，初诊与治疗分开计划，不写住院。时间标签限六字。',
+            ' 这里只写在华停留安排如何确认，初诊与治疗分开计划，不写住院。',
         ]
       if (
         label.startsWith('report.draft.') &&
@@ -377,17 +413,13 @@ export async function auditGuide(
         return [
           'ID ' + id + ' 未确认来华次数。说明是否需要分次由医生结合方案确认，不推断跨境往返。',
         ]
-      if (label === 'report.draft.uncertainty') {
-        const overlap = overlappingAdvice(parent, locale)
-        if (overlap)
-          return [
-            'ID ' +
-              id +
-              ' 与前段重复“' +
-              overlap +
-              '”。移除重复检查名称，改写为两句，只说当前未知怎样影响预算或行程、由谁确认。',
-          ]
-      }
+      // Repeated medical terms are expected across headings. Request an
+      // edit only if the whole answer duplicates a previous paragraph.
+      if (label === 'report.draft.uncertainty' &&
+          [parent.priority, parent.opening].some(v => typeof v === 'string' && v.trim() === text.trim()))
+        return ['ID ' + id + (locale === 'zh'
+          ? ' 这整段与前文相同。只说哪个条件会影响预算或行程、由谁确认。'
+          : ' This paragraph is repeated. Explain which unresolved decision affects the budget or the visit.')]
       if (
         locale === 'zh' &&
         label.startsWith('report.draft.') &&
@@ -396,10 +428,6 @@ export async function auditGuide(
         )
       )
         return ['ID ' + id + ' 删除写作指令、内部用语和残句，直接对患者说明能协助的具体事项。']
-      if (label.startsWith('report.draft.timingLabels.')) {
-        const reason = timingLabelIssue(Number(key), text, locale, hasPeriod)
-        if (reason) return ['ID ' + id + ' ' + reason]
-      }
       if (
         (invalid.includes('captions') || (focusData.success && !triage)) &&
         locale === 'zh' &&
@@ -431,7 +459,8 @@ export async function auditGuide(
               ' 只保留cadence或原文中明确的治疗频率，十四字内。不写总时长，禁用周数、天数和住院推测。',
           ]
       }
-      const duration = label.startsWith('report.draft.') && durationPhrase(text)
+      const feeLabel=/^report\.draft\.(?:interpretation\.\d+|captions\.0)$/.test(label)
+      const duration = label.startsWith('report.draft.') && durationPhrase(feeLabel ? withoutBilledQuantity(text,billedItems):text)
       if (duration)
         return [
           'ID ' +
@@ -467,22 +496,22 @@ export async function auditGuide(
             (label.endsWith('captions.2') ? '说明谁能确认初诊日期。' : ''),
         ]
       if ((locale==='zh' || locale==='en') && bookkeepingInstruction(text))
-        return ['ID ' + id + (locale==='zh'
+        return ['ID ' + id + ' ' + (locale==='zh'
           ? ' 直接说这笔钱包含哪些服务、什么情况下另收费。保留范围、适用条件和安全提醒。'
           : ' Explain what this price covers and when extra charges apply. Keep eligibility and safety conditions.')]
       if (/^report\.(?:hospitals|routes)\.\d+\.(?:international|mdt|wait|experience)$/.test(label) && pendingService(text))
-        return ['ID ' + id + (locale==='zh'
+        return ['ID ' + id + ' ' + (locale==='zh'
           ? ' 写出发前能先办什么，或针对这项服务问一个具体问题。不承诺接诊或排期。'
           : ' Give a practical step before travel or a specific question about this service. Do not promise an appointment.')]
       const priceAdvice = label === 'report.budgetCopy.costAdvice' || label === 'report.draft.captions.0'
       if ((priceAdvice || partial || /^report\.draft\.faq\.\d+\.1$/.test(label)) && expenseRanking.test(text)) {
         if (partial || !largest) {
-          return ['ID ' + id + (locale === 'zh'
+          return ['ID ' + id + ' ' + (locale === 'zh'
             ? (partial ? ' 仍有项目未定价。' : '') + '现有金额不足以排序。写本次包含的服务或会改变费用的具体条件。'
             : ' The figures do not establish a ranking. Describe the service covered or what changes the cost.')]
         }
         if (priceAdvice && labels.length && !labels.some(term=>normalizeItem(text).includes(term))) {
-          return ['ID ' + id + (locale === 'zh'
+          return ['ID ' + id + ' ' + (locale === 'zh'
             ? ' 写清主要支出，用“' + shortLabel + (label.endsWith('captions.0')
               ? '”这一简称，仅写主要费用，十七字内。'
               : '”这一简称，解释一项影响收费的因素。不要列检查清单、出行前提或数字，限两句。')
@@ -568,7 +597,7 @@ export async function auditGuide(
             ' 保留已知事实。可以先来华初诊，已有资料可以带来，其余到院后再判断。删除带齐清单和必须先完成检查的暗示。不能称价格来自患者。',
         ]
       return promise || estimate
-        ? ['ID ' + id + (locale === 'zh'
+        ? ['ID ' + id + ' ' + (locale === 'zh'
           ? ' 没有实时号源。用一项可向接诊方确认的预约条件代替无依据的等候时间或保证。'
           : ' Replace the unsupported wait or guarantee with a specific question about booking. No estimated wait, no numbers or promises. Use the patient language.')]
         : []
@@ -576,7 +605,7 @@ export async function auditGuide(
   // A review is mandatory. Narrow the next request only after a complete,
   // well-formed verdict, and only for issues that can be mapped to known IDs.
   // Stage the other edits off-document between calls. Every attempt still has
-  // to pass the same whole-document checks, including the cumulative edit cap.
+  // to pass the same whole-document checks. Each ID has at most one replacement.
   // Include local violations in the *first* independent review. Keep the
   // precise slot if known. Unrelated rows need no second paid review.
   function problems(invalid: string[]) {
@@ -599,12 +628,9 @@ export async function auditGuide(
       priority: locale === 'zh'
         ? '保留现在可以做的一件事与专科如何判断，不列检查清单。'
         : 'Give one practical action and explain how the clinician will decide. Do not list tests.',
-      faq: faqTask(locale),
-      opening: locale !== 'zh' ? (unscored
-        ? 'Explain what this visit can clarify. Do not give a score or ranking.'
-        : 'Explain what this visit can clarify and keep the exact supplied score. Omit lists and other figures.') : unscored
-        ? '不给出分数或星级，只回答这个人来华初诊能解决什么。'
-        : '仅写来华初诊能解决什么和来华就医可行性评分。原分数不变，省略材料清单、型号和其他数字，五十字以内。',
+      faq: faqReview,
+      opening: locale !== 'zh' ? 'Answer the care question briefly. Keep only clinical identifiers from the intake. Omit ratings, lists and unsupported figures.'
+        : '简要回答来华能解决什么，医学编号只能沿用患者提供的原文。不重复评分，不列材料清单，不添加数字。',
       family: locale === 'zh' ? '最后一项给陪伴者一条休息建议。' : 'Address rest for the companion in the last item.',
     }
     for (const field of invalid) {
@@ -613,28 +639,20 @@ export async function auditGuide(
       const ids = slots.flatMap(({ label }, i) =>
         label === prefix || label.startsWith(prefix + '.') ? [i] : [],
       )
-      if (locale !== 'zh' && (field === 'timeline' || field === 'faq') && ids.length) {
+      if ((field === 'faq' || (locale !== 'zh' && field === 'timeline')) && ids.length) {
         // A group name alone cannot be patched by a reviewer restricted to slot IDs.
         for (const id of ids) {
           const slot = slots[id]
           const value = String(slot.parent[slot.key])
           const duplicateTitle = field === 'timeline' && slot.key === 'title' && value.trim() === slot.parent.time
-          const numeric=field==='faq' ? unsupportedFaqNumber(value, faqScope) : /\d/.test(value)
+          const numeric=unsupportedNarrativeNumber(value,faqScope,requested)
           if (duplicateTitle || numeric || inferredDuration(value))
-            issues.push('ID ' + id + (field==='faq' ? ' Rewrite only this FAQ entry. Preserve clinical identifiers. Leave figures to the bill and itinerary.' :
+            issues.push('ID ' + id + (field==='faq' ? (locale==='zh'
+              ? ' 只改本句。保留患者原文中明确的医学编号，去除无依据的数字或时长，金额、日期和时间以表格为准。'
+              : ' Rewrite only this FAQ entry. Preserve clinical identifiers. Leave figures to the bill and itinerary.') :
               ' Rewrite only this timeline entry. No digits, dates, or durations. Give the stage and action distinct wording.'))
         }
         if (issues.some(issue => ids.some(id => issue.startsWith('ID ' + id + ' ')))) continue
-      }
-      if (locale !== 'zh' && field === 'timingLabels' && ids.length) {
-        // A group-only error gave the reviewer no editable ID. Preserve all
-        // three topics and distinguish short answers from their captions.
-        for (const id of ids) issues.push(
-          'ID ' + id + ' Rewrite this timing answer in 2 to 4 words, under 24 characters. ' +
-          'No digits, durations, dates or headings. Do not repeat any caption. ' +
-          ['When is the stay decided?', 'How is the first visit arranged?', 'What sets the pace of care?'][Number(slots[id].key)],
-        )
-        continue
       }
       issues.push(
         (ids.length === 1 ? 'ID ' + ids[0] + ' ' : '') +
@@ -661,6 +679,7 @@ export async function auditGuide(
             [
               'locale',
               'complaint',
+              'caseFacts',
               'uploadStatus',
               'urgent',
               'mismatch',
@@ -682,19 +701,17 @@ export async function auditGuide(
   // facts. A changed scope, date, currency, price or clinic needs a new
   // verdict. Even an unchanged verdict goes through all validators.
   const zh = locale === 'zh'
-  function reviewPrompt(kind: 'full' | 'timing' | 'title' | 'captions' | 'correction') {
+  function reviewPrompt(kind: 'full' | 'title' | 'captions' | 'correction') {
     const rules = zh
       ? {
           full:'逐行核对题文是否相符、前后是否一致、答复能否帮助患者做决定。首段直接回答主诉，priority说明原因，uncertainty说哪种条件会影响费用或行程。选院说明要有该院科室或服务依据。保留有意义的差异，不根据价格推断疗效。只改有错的行，不批量改写。',
           correction:'只改列出的行。previous是上次改稿，保留其中必要的事实修正，已正确的原文可保留。',
-          timing:'只改时间短语，各四至六字。stay只回答何时决定在华停留，firstVisit只回答如何预约初诊，course只写影响就诊节奏的条件。',
           title:'只改周期标题，含周期共四至十字。用intervalQuotes中有时长的治疗或评估名称，若有timeEndpoints则写明两端。',
           captions:'仅改有问题的短注。每句十七字内，写一个重点。费用可用已确认的项目简称。研究仅作参考，频率须有资料支持。初诊短注回答谁能确认日期。',
         }
       : {
           full:'Review each line for accuracy, consistency and relevance. Make sure the opening answers the concern, each answer matches its question and each hospital recommendation is grounded in its services. Preserve genuine differences without ranking outcomes by price. Edit only real errors.',
           correction:'Edit only the indicated lines. Preserve factual corrections from previous. Leave an accurate original unchanged.',
-          timing:'Repair the short timing answers only. Use two to four words under 24 characters for when the stay is decided, how to schedule a visit and what sets the pace of care.',
           title:'Name the specific care or assessment period in at most 40 characters. Use both timeEndpoints if supplied.',
           captions:'Correct the indicated captions only, each under 48 characters. Keep the service, decision or supported frequency specific.',
         }
@@ -704,21 +721,25 @@ export async function auditGuide(
       zh ? '对照facts检查reviewLines里的编号、位置和原文，解决errors并遵守keep。保留原有适用条件和风险提示，不增加金额、日期、百分比或时长。仅在给定largestEstimate时可指明最大开支。'
         : 'Check reviewLines [id, position, text] against facts. Apply errors and retain keep. Preserve safety and uncertainty. Do not introduce amounts, dates, percentages or durations. Rank costs only if largestEstimate is supplied.',
       full && (zh
-        ? '保留给定的来华就医可行性评分，未评分不写分数。首次咨询不要求先做检查。按清单说明已有估算和已含项目，套餐范围不明要点明哪个服务会影响预算。区分初诊、治疗、阶段间隔和在华停留，保留时间依据的起止点。不给出行许可。家属末条提醒轮换休息。'
-        : 'Preserve the exact opening feasibility score if supplied. No tests required before the initial enquiry. Explain what the estimate covers and which service could change it. Distinguish appointments, active care, intervals and stay in China. Preserve timing endpoints. Never give travel clearance. The last family tip addresses rest.'),
-      full && faqTask(locale),
-      full && 'next ' + nextTask,
-      zh ? '只返回JSON对象{"edits":[]}。有错时数组中每项为{"id":整数,"text":"替换后该行全文"}，每个编号一次，限1至450字符，省略原因和未改动行。'
-        : 'Return only JSON {"edits":[]}. For errors use one {"id":integer,"text":"full replacement"} per corrected line, 1 to 450 characters. Omit reasons and unchanged lines.',
+        ? '正文不写分数。可用现有资料咨询，如有病历可补充，咨询前没有检查或材料要求。按清单说明已有估算和已含项目，套餐范围不明要点明哪个服务会影响预算。区分初诊、治疗、阶段间隔和在华停留，保留时间依据的起止点。不给出行许可。家属末条提醒轮换休息。'
+        : 'Omit scores from the narrative. No tests or complete set of records required for the initial enquiry. Explain what the estimate covers and which service could change it. Distinguish appointments, active care, intervals and stay in China. Preserve timing endpoints. Never give travel clearance. The last family tip addresses rest.'),
+      full && faqReview,
+      full && !fixedNext.success && 'next ' + nextTask,
+      full && fixedNext.success && (zh
+        ? 'fixedNext是本次已核定的付费服务说明，无需改写。不要把转诊、付费或准备材料写成开始咨询的条件。'
+        : 'fixedNext describes an optional paid service. Do not rewrite it or make payment, tests or records a condition for an enquiry.'),
+      zh ? '只返回JSON对象{"edits":[]}。有错时数组中每项为{"id":整数,"text":"替换后该行全文"}，每个编号一次，限1至450字符，text只写患者看到的这句话，不抄位置或编号。省略原因和未改动行。'
+        : 'Return only JSON {"edits":[]}. For errors use one {"id":integer,"text":"full replacement"} per corrected line, 1 to 450 characters. Use patient text only, without position or ID prefixes. Omit reasons and unchanged lines.',
     ].filter(Boolean).join('\n')
   }
   const policy = reviewPrompt('full')
   const reviewUnit=await knowledgeUnit('review',{policy,locale,sections,facts,draftErrors})
   const priorReview=reviewUnit?.prior ? verdict.safeParse(reviewUnit.prior) : undefined
-  let splitReview = false
+  let splitReview = reviewLines.length > 96 && JSON.stringify(reviewLines).length > 12500
   let finalRepair = false
   const reviewStarted = Date.now()
   for (let turn = 0; turn < (finalRepair ? 5 : 4); turn++) {
+    if(turn>0)recordRepair('review')
     let accepted = false
     try {
       const keep = Array.from(priorIssues).filter((issue) => {
@@ -729,11 +750,9 @@ export async function auditGuide(
       const lines = focus ? reviewLines.filter(([id]) => focus!.has(id)) : reviewLines
       const captionsOnly =
         focus && lines.every(([id]) => slots[id].label.startsWith('report.draft.captions.'))
-      const timingOnly =
-        focus && lines.every(([id]) => slots[id].label.startsWith('report.draft.timingLabels.'))
       const titleOnly =
         focus && lines.every(([id]) => slots[id].label === 'report.draft.courseTitle')
-      const system = !focus ? policy : reviewPrompt(timingOnly ? 'timing' : titleOnly ? 'title' : captionsOnly ? 'captions' : 'correction')
+      const system = !focus ? policy : reviewPrompt(titleOnly ? 'title' : captionsOnly ? 'captions' : 'correction')
       async function review(batch: typeof lines) {
         const answer = await chat({
           expertKnowledgeModules: [],
@@ -760,8 +779,6 @@ export async function auditGuide(
                             (key === 'standard' && !hasPeriod),
                         ),
                       )
-                    : timingOnly
-                      ? { locale, triage: !!triage, series, hasPeriod }
                       : captionsOnly
                         ? {
                             ...(captionFacts as object),
@@ -803,11 +820,37 @@ export async function auditGuide(
       // A prohibited change never reaches the report. Re-review that original
       // line, retaining the other edits pending whole-report validation.
       const blocked = new Map<number, string>()
-      for (const { id, text } of edits) {
+      for (const { id, text: raw } of edits) {
         if (!slots[id] || seen.has(id) || (focus && !focus.has(id)))
           throw Error('invalid edit ' + id + ' 编号无效或重复')
         seen.add(id)
+        const text = replacement(id, raw)
+        if (!text) {
+          blocked.set(id, 'ID ' + id + (zh ? ' 仅写这一行的正文，不附字段名。' : ' Provide only the text of this line without field names.'))
+          continue
+        }
         if (text === original[id]) continue
+        // The reviewer may rephrase a percentage already in the patient's
+        // history or insert a study duration into the visit overview. Keep
+        // the checked original instead of asking for the same edit again.
+        // A flagged original still needs repair, and the final copy is
+        // always checked with the other accepted changes below.
+        const label = slots[id].label
+        const unflagged = !initialIssues.some(issue => issue.startsWith('ID '+id+' '))
+        if (unflagged && label==='report.teamCopy.background' && /[%％]/.test(text) &&
+            /[%％]/.test(original[id])) continue
+        const schedule = label==='report.draft.duration' ? 'duration'
+          : label.startsWith('report.draft.timeline.') ? 'timeline' : undefined
+        if (unflagged && schedule && !draftErrors.includes(schedule) &&
+            !/\d/.test(original[id]) && (/\d/.test(text) || durationPhrase(text))) continue
+        // The reviewer may introduce a mailing or upload instruction that
+        // neither the intake nor the original contact step called for. Drop
+        // that edit, then validate the unchanged step with the rest of the
+        // proposed report. A defective original still needs a correction.
+        if (slots[id].label.startsWith('report.draft.timeline.0.') &&
+            directsRecordTransfer(text) && !directsRecordTransfer(original[id]) &&
+            !initialIssues.some(issue=>issue.startsWith('ID '+id+' ')) &&
+            !draftErrors.includes('timeline')) continue
         if (
           /^report\.draft\.(?:faq|timeline|duration|captions)(?:\.|$)/.test(slots[id].label) &&
           /[一二三四五六七八九十百两]+个?(天|日|周|月|年|星期)/.test(text)
@@ -838,10 +881,8 @@ export async function auditGuide(
           )
           continue
         }
-        proposed.set(id, text)
+        proposed.set(id, recordInvitation(text, locale))
       }
-      if (proposed.size > maxChanges)
-        throw Error('invalid edit 超出实际修改上限，仅改有事实错误的行')
       for (const [id, text] of proposed) slots[id].parent[slots[id].key] = text
       const invalid = validate()
       const issues = [...blocked.values(), ...problems(invalid)]
@@ -908,6 +949,13 @@ export async function auditGuide(
         (error instanceof Error && /Incomplete medical response|did not include content/.test(error.message))
       if (process.env.ANING_QA === '1') console.log('review rejected',
         schema?.code ?? (error instanceof Error ? error.name : 'unknown'))
+      // A transport interruption on a narrow correction did not change the
+      // accepted full verdict. Keep the exact IDs, constraints and staged edits.
+      // No incomplete response or unchecked text can be committed.
+      if (focus && error instanceof Error && /Incomplete medical response|did not include content/.test(error.message)) {
+        splitReview = false
+        continue
+      }
       // Invalid envelopes, unknown IDs or unsafe patches need a fresh review.
       focus = undefined
       previous = []

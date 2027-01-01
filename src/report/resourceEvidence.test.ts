@@ -40,9 +40,9 @@ test('missing information is distinct from exclusions and urgent cases', () => {
   assert.equal(missing.states.timing, 'unknown')
   assert.equal(missing.states.cost, 'unknown')
   assert.ok(missing.score! < 90)
-  assert.equal(gradeResources({ ...basics, price: 'unknown', urgent: true }).score, null)
-  assert.equal(gradeResources({ ...basics, price: 'unknown', mismatch: true }).score, null)
-  assert.equal(gradeResources({ ...basics, price: 'unknown', site: false }).score, null)
+  assert.equal(gradeResources({ ...basics, price: 'unknown', urgent: true }).score, 0)
+  assert.equal(gradeResources({ ...basics, price: 'unknown', mismatch: true }).score, 0)
+  assert.equal(gradeResources({ ...basics, price: 'unknown', site: false }).status, 'limited')
   assert.equal(
     gradeResources({ ...basics, price: 'unknown', cadence: false, cadenceApplicable: false })
       .factors.timing,
@@ -92,10 +92,10 @@ test('verified institution and inpatient evidence match the primary treatment on
     0,
   )
   assert.equal(
-    readiness(input, refs, false, now, { ...context, disease: '复发鼻咽癌' }).score,
-    null,
+    readiness(input, refs, false, now, { ...context, disease: '复发鼻咽癌' }).scoreBasis.focus,
+    'resources',
   )
-  assert.equal(readiness(input, refs, false, now + 8 * 86400000, context).score, null)
+  assert.equal(readiness(input, refs, false, now + 8 * 86400000, context).scoreBasis.focus, readiness(input, refs, false, now, context).scoreBasis.focus)
   refs.references![0]!.url = 'https://example.org'
   assert.equal(readiness(input, refs, false, now, context).factors.cost, 0)
 })

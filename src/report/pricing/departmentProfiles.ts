@@ -1,3 +1,4 @@
+import { oralCancer } from './serviceTopics.js'
 import { dentalPartner } from '../dentalKnowledge.js'
 // Curated identity, clinical scope and evidence are inseparable. Never source names from the model.
 const pku = ['北京大学肿瘤医院', '北京', 'Peking University Cancer Hospital'] as const
@@ -21,7 +22,7 @@ function profile(
     enName,
     subject,
     enSubject,
-    match: (s: string) => scope.test(s) && !exclude?.test(s),
+    match: (s: string) => scope.test(s) && !exclude?.test(s) && !(org === dz && oralCancer.test(s)),
     verify: [org === dz ? '鼎植口腔深圳' : org[0], name, ...verify],
     zh: org[0] + ' · ' + name + ' · ' + subject + '，出诊另核',
     en: org[2] + ' · ' + enName + ' · ' + enSubject + '. Confirm availability',
@@ -38,6 +39,7 @@ const dentalSite = (
 ) => ({
   url: 'https://www.univadoc.com/dental/doctors/' + slug + '?lang=zh',
   match: (s: string) =>
+    !oralCancer.test(s) &&
     /口腔|牙|植体|种植|正畸|齿科|dental implant|teeth|tooth|periodont|all[ -]?on|edentulous|orthodont/i.test(
       s,
     ) &&
@@ -116,7 +118,7 @@ export const departmental = {
   pkuPulmonary: profile(
     pku,
     pk + '1768.html',
-    /肺癌|肺腺癌|肺恶性|lung (?:cancer|carcinoma)|NSCLC|kan[ks]er paru|câncer de pulmão/i,
+    /肺癌|肺腺癌|肺鳞癌|肺恶性|lung (?:cancer|carcinoma)|NSCLC|kan[ks]er paru|câncer de pulmão/i,
     '方健',
     'Fang Jian',
     '肺癌内科评估',
@@ -146,7 +148,7 @@ export const departmental = {
   pkuUrology: profile(
     pku,
     pk + '1782.html',
-    /前列腺癌|膀胱癌|肾癌|(?:prostate|bladder|kidney) cancer/i,
+    /前列腺癌|膀胱癌|肾癌|(?:prostate|bladder|kidney) cancer|radical cystectomy/i,
     '杜鹏',
     'Du Peng',
     '泌尿肿瘤微创外科',
@@ -189,7 +191,7 @@ export const departmental = {
   btNeuro: profile(
     bt,
     btRoot + 'wkb/sjwk/ysjs_sjwk/87848.htm',
-    /脑动脉瘤|颅内动脉瘤|脑出血|脑梗|脑血管|intracranial aneurysm|cerebral aneurysm|stroke/i,
+    /脑动脉瘤|颅内动脉瘤|脑出血|脑梗|脑血管|intracranial aneurysm|cerebral aneurysm|cerebrovascular|stroke/i,
     '任远',
     'Ren Yuan',
     '脑血管病介入与微创外科',
@@ -199,7 +201,7 @@ export const departmental = {
   btHeartClinic: profile(
     bt,
     btRoot + 'xxgzx/xznk/ysjs_xznk/b5abd47b52f74514afa7cb1b754e8f16.htm',
-    /心内科|心绞痛|冠心病|coronary artery disease|jantung koroner|jantung koronari|doença coronariana|angina|cardiology/i,
+    /心绞痛|冠心病|coronary artery disease|jantung koroner|jantung koronari|doença coronariana|\bangina\b/i,
     '田颖',
     'Tian Ying',
     '心血管内科，冠心病与心绞痛',
@@ -209,7 +211,7 @@ export const departmental = {
   btCardiac: profile(
     bt,
     btRoot + 'xxgzx/ystdxxg/2c578bedb8804cf4b15d2dc136eddc82.htm',
-    /心内科与心胸外科|冠心病|冠脉|心脏瓣膜|心脏外科|冠状动脉|搭桥|coronary|heart valve|CABG|cardiothoracic/i,
+    /冠心病|冠脉|心脏瓣膜|瓣膜病|冠状动脉|搭桥|coronary|heart valve|valvular disease|CABG/i,
     '董念国',
     'Dong Nianguo',
     '心血管中心，冠心病与心脏瓣膜外科',
@@ -219,13 +221,42 @@ export const departmental = {
   ttNeuro: profile(
     ['首都医科大学附属北京天坛医院', '北京', 'Beijing Tiantan Hospital'],
     'https://www.ccmu.edu.cn/jyjx/rczy/gjjrc/27cab0559dfd4131b0dba99115348112.htm',
-    /神经外科|脑肿瘤|胶质瘤|颅内肿|脑膜瘤|neurosurgery|brain tumou?r|glioma|glioblastoma/i,
+    /脑肿瘤|胶质瘤|颅内肿瘤|脑膜瘤|brain tumou?r|glioma|glioblastoma|meningioma/i,
     '张伟',
     'Zhang Wei',
-    '神经肿瘤外科、脑胶质瘤研究',
-    'Neuro-oncology and glioma research',
+    '神经肿瘤外科',
+    'Neurosurgical oncology',
     ['张伟，首都医科大学附属北京天坛医院主任医师', '神经肿瘤外科', '脑胶质瘤'],
     /动脉瘤|脑出血|脑梗|aneurysm|stroke/i,
+  ),
+  btThyroidSurgery: profile(
+    bt,
+    btRoot + 'wkb/pwk/ysjs_pwk/27225.htm',
+    /甲状腺(?:乳头状|滤泡|髓样|未分化)?(?:癌|肿瘤|恶性)|thyroid (?:cancer|carcinoma|tumou?r)|(?:papillary|medullary) thyroid/i,
+    '刘安阳','Liu Anyang','甲状腺肿瘤外科','Thyroid cancer surgery',
+    ['姓名：刘安阳','甲状腺癌开放手术'],
+  ),
+  btBreastSurgery: profile(
+    bt,
+    btRoot + 'wkb/pwk/ysjs_pwk/ee9b2a37fb1f484b9aaacc10771956ec.htm',
+    /乳腺(?:癌|肿瘤|浸润|结节)|乳房肿瘤|保乳|乳癌|breast (?:cancer|mass|surgery|carcinoma|tumou?r)|mastectomy|lumpectomy/i,
+    '李宗翰','Li Zonghan','乳腺外科','Breast surgery',
+    ['姓名：李宗翰','乳腺癌的外科手术及综合治疗'],
+  ),
+  btPancreasSurgery: profile(
+    bt,
+    btRoot + 'wkb/gdywk/ysjs_gdwk/38980.htm',
+    /胰腺(?:癌|肿瘤|导管|肿块)|胰头(?:癌|肿块|肿瘤)|胰十二指肠切除|pancreatic (?:cancer|mass|carcinoma|adenocarcinoma|tumou?r)|pancreaticoduodenectomy|whipple/i,
+    '王学栋','Wang Xuedong','肝胆胰外科','Hepatopancreatobiliary surgery',
+    ['姓名：王学栋','胰腺癌的精准根治性切除术'],
+  ),
+  btRheumatology: profile(
+    bt,
+    btRoot + 'nkb/hxzlk/ysjs_hxzlk/85140.htm',
+    /类风湿性?关节炎|rheumatoid arthritis/i,
+    '张倩茹','Zhang Qianru','风湿免疫科','Rheumatology',
+    ['风湿免疫科','擅长类风湿关节炎'],
+    /置换|replacement|arthroplasty/i,
   ),
   btEndo: profile(
     bt,
@@ -250,11 +281,11 @@ export const departmental = {
   btHeme: profile(
     bt,
     'https://www.btch.edu.cn/jxky/yjxkdtr/xkdtrlb/dtrnkb/76364.htm',
-    /白血病|骨髓瘤|leuk[ae]+mia|myeloma/i,
+    /慢性粒细胞白血病|骨髓瘤|\bCML\b|chronic myeloid leuka?emia|myeloma/i,
     '李利红',
     'Li Lihong',
-    '血液内科，骨髓瘤及慢性粒细胞白血病研究',
-    'Haematology, myeloma and CML research',
+    '血液内科',
+    'Haematology',
     ['姓名：李利红专业：血液内科职称：主任医师', '多发性骨髓瘤基础与临床', '慢性粒细胞白血病'],
   ),
   btGeneral: profile(

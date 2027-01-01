@@ -1,4 +1,18 @@
-import { faqTask, unsupportedFaqNumber } from './patientQuestions.js'
+import { mentionsVisitScore } from './visitScore.js'
+import { sectionFields } from './sectionRecovery.js'
+import { alignPriceAvailability } from './decisionIntegrity.js'
+import { alignGuideQuestions, extraCostAnswer, serviceCards } from './guideReview.js'
+import { surgicalConsultation, operationDecision } from './clinicalIntent.js'
+import { assembleOpening, budgetPriority, distinctEnding } from './briefOpening.js'
+import { nextReview } from './consultationFollowUp.js'
+import { alignContactGuidance } from './providerGuidance.js'
+import { alignExpenseAdvice } from './billingNotes.js'
+import {visitSteps} from './visitCalendar.js'
+import {alignCostCaption,expenseRanking,removeUnfoundedRanking} from './patientCostText.js'
+import {phaseCopy,visitStage} from './patientContext.js'
+import {caseFacts,withoutStatedResult,type CaseFacts} from './caseFacts.js'
+import { recordRepair } from './medicalLlmProvider.js'
+import { extraOverview, faqTask, repeatedEstimateQuestion, unsupportedNarrativeNumber } from './patientQuestions.js'
 import { definiteLargest } from './patientCostText.js'
 import { patientQuestions, upgradeCoversCost } from './patientQuestions.js'
 import { knowledgeUnit, type ReusablePart } from './reportKnowledge.js'
@@ -7,16 +21,15 @@ import { cardTimingEvidence } from './visitPlanning.js'
 import {
   cadenceClauses,
   cardShape,
-  conciseTimingLabel,
   costLabel,
   impliesPrerequisite,
   visitConfirmedByProvider,
+  alignContactStep,
   includesInternalKey,
   inferredDuration,
-  overlappingAdvice,
   readCards,
   studyEndpoints,
-  timingLabelIssue,
+  withoutBilledQuantity,
   unstatedDestination,
 } from './guideCards.js'
 import { auditGuide } from './auditGuide.js'
@@ -30,7 +43,6 @@ import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 
 const line = z.string().trim().min(1).max(450)
 const copy = guide.extend({
-  timingLabels: z.array(z.string().trim().min(1).max(52)).length(3),
   opening: line,
   priority: line,
   next: line,
@@ -52,7 +64,28 @@ export function readInterpretation(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value
   const rows = value as Record<string, unknown>
   if (Object.keys(rows).length !== comparisonKeys.length) return value
-  return comparisonKeys.map((key) => rows[key])
+  return comparisonKeys.map((key) => {
+    const value = rows[key]
+    if (!value || Array.isArray(value) || typeof value !== 'object') return value
+    const parts = value as Record<string,unknown>
+    const fields = Object.keys(parts)
+    // A labelled point and its explanation carry the same information as
+    // one string. Keep their order without treating unrelated fields as copy.
+    const detail = key === 'compare' ? 'difference' : key === 'tradeoff' ? 'condition' : undefined
+    if (detail && fields.length === 2 && typeof parts.point === 'string' &&
+        typeof parts[detail] === 'string' && parts.point.trim() && parts[detail].trim()) {
+      const label = parts.point.trim(), body = parts[detail].trim()
+      return body.startsWith(label) ? body : label + (/\p{Script=Han}/u.test(label + body) ? '，' : ' — ') + body
+    }
+    if (key!=='question' && fields.length===2 && typeof parts.question==='string' &&
+        typeof parts.answer==='string' && parts.question.trim() && parts.answer.trim())
+      return [parts.question.trim(),parts.answer.trim()].join(' ')
+    const allowed = key === 'compare' ? ['compare', 'difference'] :
+      key === 'question' ? ['question', 'answer'] : ['tradeoff']
+    if (!Object.hasOwn(parts,key) || fields.some(k => !allowed.includes(k) ||
+      typeof parts[k] !== 'string' || !String(parts[k]).trim())) return value
+    return allowed.filter(k=>Object.hasOwn(parts,k)).map(k=>String(parts[k]).trim()).join(' ')
+  })
 }
 
 const faqTopics = [
@@ -67,11 +100,33 @@ const faqTopics = [
 const faqShape = Object.fromEntries(
   faqTopics.map((topic) => [topic, { question: '…', answer: '…' }]),
 )
-export function readFaq(value: unknown) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+export function readFaq(value: unknown, extra?:()=>[string,string]|undefined) {
+  if (Array.isArray(value)) {
+    // Labelled rows can be rendered in the authored order just like the
+    // tuple form. Reject incomplete or mixed structures without shifting slots.
+    if ((value.length !== faqTopics.length && value.length !== faqTopics.length + 1) ||
+        !value.every(row =>
+          row && typeof row==='object' && !Array.isArray(row) &&
+          Object.keys(row).length===2 && Object.hasOwn(row,'question') && Object.hasOwn(row,'answer') &&
+          typeof row.question==='string' && typeof row.answer==='string' &&
+          row.question.trim() && row.answer.trim())) return value
+    if (value.length > faqTopics.length) {
+      const names = value.map(row=>row.question)
+      const extra = extraOverview(names)
+      if (extra >= 0) return value.filter((_,i)=>i!==extra).map(row=>[row.question,row.answer])
+      if (!repeatedEstimateQuestion(names)) return value
+    }
+    return value.slice(0,faqTopics.length).map(row=>[row.question,row.answer])
+  }
+  if (!value || typeof value !== 'object') return value
   const rows = value as Record<string, unknown>
-  if (Object.keys(rows).length !== faqTopics.length) return value
+  const present = Object.keys(rows)
+  const missingExtra = present.length === faqTopics.length-1 &&
+    !Object.hasOwn(rows,'extras') && present.every(k=>faqTopics.includes(k))
+  const restored = missingExtra && extra?.()
+  if (!restored && present.length !== faqTopics.length) return value
   return faqTopics.map((topic) => {
+    if (topic==='extras' && restored) return restored
     const row = rows[topic]
     // Some providers compact the two explicitly labelled fields into one line.
     // Unlabelled or ambiguous answers still go through schema rejection.
@@ -128,7 +183,6 @@ export function repeatsBrief(value: unknown, brief: string) {
 }
 export function reviewCopy(
   draft: Record<string, unknown>,
-  score: number | null,
   locale: string,
   complaint: string,
   terms: string[] = [],
@@ -136,6 +190,7 @@ export function reviewCopy(
   plan?: Schedule,
   mismatch = false,
   intervalQuotes: string[] = [],
+  billedItems: string[] = [],
 ) {
   const split =
     plan &&
@@ -183,12 +238,6 @@ export function reviewCopy(
         invalid.add(key)
     }
     if (
-      key === 'timingLabels' &&
-      Array.isArray(parsed.data) &&
-      parsed.data.some((x, i) => timingLabelIssue(i, String(x), locale, !!plan?.reference))
-    )
-      invalid.add(key)
-    if (
       key === 'next' &&
       !urgent &&
       !mismatch &&
@@ -229,9 +278,8 @@ export function reviewCopy(
         )
           invalid.add(key)
         // Digits in a confirmed procedure identifier aren't new clinical figures.
-        const withoutTerms = v.replace(/[a-z][a-z-]*-?\d+[a-z]*/gi, (word) =>
-          terms.some((term) => term.toLowerCase().includes(word.toLowerCase())) ? '' : word,
-        )
+        const timingText = ['priority','interpretation','captions','faq'].includes(key)
+          ? withoutBilledQuantity(v,billedItems) : v
         if (
           split &&
           /一次(?:性|连续|来华|入境|在华|完成|做完)|全程在华|一次就|one (?:continuous )?(?:trip|visit|stay)|single (?:trip|visit|stay)|uma (?:única )?(?:viagem|visita)|satu (?:perjalanan|kunjungan|lawatan)/i.test(
@@ -239,7 +287,7 @@ export function reviewCopy(
           )
         )
           invalid.add(key)
-        const digits = withoutTerms.match(/\d+/g) ?? []
+        const numericClaim=withoutStatedResult(v,complaint)
         if (
           (key === 'opening' && /(?:可以|就能|可)按一次.{0,12}完成/.test(v)) ||
           /(?:通常|一般|肯定|只需|就能|无需|不必|可以直接).{0,6}(?:分次来|一次来华|一次完成|订机票)|通常不必分次|only one trip is needed|book your flight now/i.test(
@@ -260,10 +308,8 @@ export function reviewCopy(
                 /你(?:现在)?最关心|条件成熟|按门诊流程推进|来得及|不着急治疗|不急着治疗|不会耽误/.test(
                   v,
                 )) ||
-              (key === 'priority' && (v.split('、').length > 3 || v.length > 124)) ||
               (key === 'next' && !/医院|医生|专家|专科/.test(v)) ||
               (!urgent && key === 'next' && !upgradeCoversCost(v)) ||
-              (key === 'uncertainty' && v.length > 108) ||
               (key === 'courseTitle' &&
                 plan?.reference?.staged &&
                 plan.reference.study &&
@@ -282,38 +328,26 @@ export function reviewCopy(
           ) ||
           (!mismatch &&
             /先(?:做完|完成|备齐|补齐).{0,26}(?:才能|再来华|方可|再考虑来华)/.test(v)) ||
-          (key === 'opening'
-            ? score == null
-              ? digits.length > 0 ||
-                /null|NaN|undefined|[零一二三四五六七八九十百]+(?:颗?星|分)|[★☆⭐]|评分|星级|打分|\b(?:stars?|feasibility score|rating)\b/i.test(
-                  v,
-                )
-              : ![String(score), score + ',100'].includes(digits.join(','))
-            : key==='faq' ? unsupportedFaqNumber(v,[complaint,...terms].join(' ')) : digits.length > 0) ||
+          (key === 'opening' && (/null|NaN|undefined/i.test(v) || mentionsVisitScore(v))) ||
+          unsupportedNarrativeNumber(timingText,[complaint,...terms].join(' '),complaint) ||
           /(?:技术|疗效|生存率|治愈率).{0,12}(?:领先|标杆|第一|最高|最好|优于|高于)|(?:best|superior|highest|leading).{0,15}(?:outcomes?|efficacy|technology)|https?:|[%％]|保证治愈|包治|(?<!不|能|法)保证疗效|guaranteed cure|mandatoryRows|^报告看完之后|^唯一还不确定/i.test(
-            v,
+            numericClaim,
           ) ||
           (locale !== 'zh' && /\p{Script=Han}/u.test(v)) ||
           (locale === 'zh' && protectNarrative(v, complaint) !== v) ||
-          (inferredDuration(v) &&
+          (inferredDuration(timingText) &&
             [
               'timeline',
               'duration',
               'faq',
               'captions',
-              'timingLabels',
               'priority',
               'next',
               'opening',
               'uncertainty',
             ].includes(key)) ||
           (locale === 'zh' &&
-            ((key === 'opening' &&
-              score != null &&
-              (!v.includes('可行性') ||
-                !new RegExp(score + '\\s*(?:分|/\\s*100)').test(v) ||
-                v.length > 75)) ||
-              (key === 'next' && (v.length > 110 || v.split('、').length > 4)) ||
+            ((key === 'next' && (v.length > 110 || v.split('、').length > 4)) ||
               (key === 'courseTitle' && !v.endsWith('周期')))) ||
           (key === 'captions' && v.length > (locale === 'zh' ? 33 : 97)) ||
           (key === 'courseTitle' &&
@@ -332,8 +366,6 @@ export function reviewCopy(
     }
     strings(parsed.data)
   }
-  // Short repeated clauses can make two distinct paragraphs read like the same advice.
-  if (overlappingAdvice(draft, locale)) invalid.add('uncertainty')
   return [...invalid]
 }
 export async function writePatientGuide(
@@ -342,6 +374,7 @@ export async function writePatientGuide(
   context: {
     urgent: boolean
     mismatch: boolean
+    history?:CaseFacts
     stageTitle?: string
     medicalEvidence?: string[]
     uploadStatus?: string
@@ -356,6 +389,7 @@ export async function writePatientGuide(
   // cards already carry their validated ranges. Only reveal which facts exist.
   const topic=context.mismatch || context.urgent ? undefined : knowledgeScope(input)
   const facts = {
+    caseFacts:context.history ?? caseFacts([complaint,input.basicInfo.careNeedOther].filter(Boolean).join(' ')),
     generalQuestion:topic ? generalQuestionRule : undefined,
     firstVisitChannels:report.aning.pricing?.consultationPair ?
       '同一医院同一科室的两种预约方式，二选一。清单只按专科门诊的一次问诊，国际医疗门诊单独比较。任何段落不得声称已含新增检查、切片复阅、会诊、治疗、翻译、后续复诊、住院或手术。只说它们在什么条件下另行安排。按患者病情解释初诊能帮助他做什么决定。' : undefined,
@@ -369,9 +403,8 @@ export async function writePatientGuide(
     uploadStatus: context.uploadStatus,
     urgent: context.urgent,
     mismatch: context.mismatch,
-    score: b.score,
     resources:
-      b.scoreBasis?.version === 4
+      b.scoreBasis?.version === 5
         ? {
             status: b.scoreBasis.status,
             checks: b.scoreBasis.checks,
@@ -383,7 +416,7 @@ export async function writePatientGuide(
     standard: b.standard,
     firstVisit: b.firstVisit,
     timingEvidence:
-      b.scoreBasis?.version === 4
+      b.scoreBasis?.version === 5
         ? b.scoreBasis.spans?.map(({ kind, quote }) => ({ kind, quote }))
         : [],
     desiredCare: [input.basicInfo.careNeed === 'other' ? '' : input.basicInfo.careNeed, input.basicInfo.careNeedOther].filter(Boolean).join(' '),
@@ -427,7 +460,6 @@ export async function writePatientGuide(
     'next',
     'uncertainty',
     'courseTitle',
-    'timingLabels',
     'captions',
     'duration',
     'timeline',
@@ -436,7 +468,7 @@ export async function writePatientGuide(
   const safety = context.mismatch
   const reference = b.schedule?.reference
   const intervalQuotes = cardTimingEvidence(
-    b.scoreBasis?.version === 4 ? (b.scoreBasis.spans ?? []) : [],
+    b.scoreBasis?.version === 5 ? (b.scoreBasis.spans ?? []) : [],
     b.disease,
     b.standard,
     reference,
@@ -444,17 +476,81 @@ export async function writePatientGuide(
   const endpoints =
     reference?.staged && reference.study ? studyEndpoints(intervalQuotes) : undefined
   const cadence = reference?.series ? cadenceClauses(intervalQuotes) : []
+  const zh=input.locale==='zh'
+  const direct=!!b.schedule?.dailyLiving && !context.mismatch && (zh||input.locale==='en')
+  // A consultation package describes a platform service. It has no
+  // patient-specific indication or staging and is shared with saved reports.
+  if (zh || input.locale === 'en') draft.serviceIntro = serviceCards(zh ? 'zh' : 'en')
+  // The evidence has already been matched to this service and period.
+  // Its heading describes the measured interval, not intent or prognosis.
+  if (direct && reference?.series && !reference.staged && !reference.healing &&
+      !context.stageTitle && intervalQuotes.length) {
+    const radiation = /(?:外照射|放射治疗|放疗|radiotherapy|radiation therapy|external beam)/i
+    if (radiation.test(intervalQuotes.join(' ')) && (radiation.test(b.standard) || /\bIMRT\b|调强照射/i.test(b.standard)))
+      draft.courseTitle = zh ? '放疗周期' : 'Radiotherapy course'
+  }
+  // Calendar labels and fees belong to the same rows as their amounts. An
+  // editor does not need to invent three conditions for already known cards.
+  if(direct){
+    const stage=visitStage(b)
+    if(context.urgent)draft.priority=zh
+      ? '请先及时就医，不要等候报告或回复。病情稳定、医生确认适合出行后，可请国内专科核对诊疗费用和复查安排，再决定需要停留多久。'
+      : 'Seek urgent care now. Once stable and cleared for travel by your doctor, ask a team in China to review likely costs and follow-up needs before deciding how long to stay.'
+    if(!context.urgent) {
+      const lang=zh?'zh':'en'
+      const lead=surgicalConsultation(complaint,facts.caseFacts,lang)
+      if(lead)draft.opening=lead
+      if (stage!=='consultation' && stage!=='planning') {
+        const decision=operationDecision(complaint,b.standard,facts.caseFacts,lang)
+        if(decision)draft.uncertainty=decision
+      }
+      const visit = budgetPriority(b,lang,[complaint,input.basicInfo.careNeedOther].filter(Boolean).join(' '))
+      if (visit) draft.priority = visit
+      draft.next=nextReview(b,lang)
+    }
+    const selfPay=report.aning.pricing?.budgetBasis
+    if(!context.urgent && selfPay?.kind==='self-pay' && /^(?:ordinary-pancreaticoduodenectomy|initial-npc-workup-imrt|npc-pathology-mri-ebv)-v1$/.test(selfPay.source||'') &&
+        typeof b.next==='string' && /付费专业评估|optional paid review/i.test(b.next))draft.next=b.next
+    if(!reference?.healing && !reference?.staged)
+      draft.duration=stage==='consultation' || stage==='planning'
+        ? zh?'初诊日期和取结果的时间会影响行程。':'Allow for the appointment and the time needed for results.'
+        : zh?'在华时间取决于初诊、治疗安排和返程前复查。':'Allow for assessment, planned care and review before travel home.'
+    if(!reference && !context.stageTitle)draft.courseTitle=zh?'专科就诊周期':'Specialist visit schedule'
+    const labels=visitSteps(zh?'zh':'en',context.urgent,zh?'初诊时':'At the first consultation')
+    const path=t.timeline.map((r,i)=>({...r,time:labels[i]}))
+    // The care-path section already supplies a patient-specific timeline.
+    // Ask the writer only when that section cannot answer on its own.
+    if(copy.shape.timeline.safeParse(path).success &&
+       path.every(r=>r.title!==r.description && r.description.trim().length>=(zh?10:24)) &&
+       new Set(path.map(r=>r.description)).size===4 &&
+       !reviewCopy({timeline:path},input.locale,complaint,[b.standard,b.disease,...facts.medical],context.urgent,b.schedule).includes('timeline')){
+      draft.timeline=path
+    }
+    if(!reference?.staged && !reference?.healing && (!reference?.series || !cadence.length ||
+       cadence.every(s=>/工作日|周一[到至]周五|weekday|monday (?:through|to) friday/i.test(s)))){
+      const price=b.medical.some(r=>!r.cny)
+        ? zh?'小计只含已列金额的项目':'Subtotal for the priced services only'
+        : largest && shortLabel && b.medical.length>1 && shortLabel.length<=12
+          ? zh?'主要开支是'+shortLabel:'The largest expense is '+shortLabel
+          : zh?'医疗费用，食宿交通另计':'Medical care only. Travel and lodging are separate.'
+      const pace=reference?.series ? cadence.length
+        ? zh?'按工作日安排治疗':'Sessions are scheduled on weekdays'
+        : zh?'治疗频率由医生确认':'Confirm session frequency with your doctor'
+        : reference ? zh?'治疗之外还需留出初诊时间':'Allow extra time for assessment'
+          : zh?'根据初诊结果安排后续就诊':'Plan follow-up after the first visit'
+      const captions=[price,zh?'初诊与治疗分开安排':'Plan the visit and treatment separately',
+        zh?'出发前向门诊确认预约':'Confirm the appointment with the clinic',pace]
+      if(!reviewCopy({captions},input.locale,complaint,[b.standard,b.disease,...facts.medical],context.urgent,b.schedule).includes('captions'))
+        draft.captions=captions
+    }
+  }
   const hasOtherCountry = new Set(facts.comparison.map(r => r.country)).size > 1
   const instructions: Record<Key, string> = {
     opening:
       (safety
         ? '说明为什么要先匹配合适专科，告诉患者现在就可咨询。'
-        : '用你和我们对话。请读原问题里真正想做的决定。费用表的试算方案不等于病人已选择该疗法，不能反过来决定首段主题。首句先答来中国能先弄清具体哪件事及原因，不评价医院优劣或声称更顺利，说明什么条件会影响这个判断。避免将来华可行性等同于某项手术是否适合你。不要复述问题、列材料或用‘你关心’开头。不要在开场谈上传、旧片或有无资料。') +
-      (b.score == null
-        ? '无评分。不要谈打分、评级、星级、可行性等级或数字。'
-        : input.locale === 'zh'
-          ? '保留“来华就医可行性评分' + b.score + '分”，全段五十字内。'
-          : 'Include the feasibility score ' + b.score + ' exactly once.'),
+        : '用你和我们对话。请读原问题里真正想做的决定。费用表的试算方案不等于病人已选择该疗法，不能反过来决定首段主题。首句先答来中国能先弄清具体哪件事及原因，不评价医院优劣或声称更顺利，只说明和这个判断直接相关的条件。涉及多种治疗时，分开说明各自的决定依据。避免将来华可行性等同于某项手术是否适合你。不要复述问题、列材料或用‘你关心’开头。不要在开场谈上传、旧片或有无资料。') +
+      '用一两句简短的话回答就医问题，不写评分或星级。只有会影响当前决定时才提患者已有的检测结果，不复述病史清单。',
     priority: safety
       ? '根据分诊给出优先的安全行动。'
       : [
@@ -474,8 +570,6 @@ export async function writePatientGuide(
             ? '用timingEvidence中有时长依据的项目。标题不增加治疗目的、适应证或其他阶段。'
             : '按本次服务概括就诊或治疗阶段。仅询问评估时不指定治疗。') +
       '以周期结尾，全长四至十字。不写病名、缩写或数字。',
-    timingLabels:
-      '三条依次回答何时或根据什么确定停留、怎样约初诊、什么决定后续节奏。每项不超过七字，不猜时间、入境或就诊次数。',
     captions: [
       facts.unpriced.length
         ? '写明小计涵盖什么，或点出影响预算的具体条件。不得把小计当全程费用'
@@ -503,10 +597,10 @@ export async function writePatientGuide(
     interpretation: (hasOtherCountry
       ? 'compare点名表中中国与另一个可比较地点，在同一服务下说明对你有用的实际差别。若没有同范围价格，只讲有依据的就诊差别。'
       : 'compare说明国内两种服务分别能解决什么。只用表内选择，不添加国家。') +
-      'tradeoff解释在中国选哪种服务取决于什么条件。question给出一个可直接问医生的问题。每键一句，不复述金额，不猜排名或排期。',
-    faq: '每项按question和answer返回，一到两句直接答复。' + faqTask(input.locale),
+      'tradeoff只比较表内实际方案，只有一个方案就说明何时适用。未列为方案的治疗、单项和加项不能写成备选。question给出一个可直接问医生的问题。每个值只用一句纯文本，不拆成子项，不复述金额，不猜排名或排期。',
+    faq: '每项按question和answer返回，一到两句直接答复。不要引入患者没问且预算中没有的疗法。' + faqTask(input.locale),
     family:
-      '按atVisit、daily、rest三个键，每项含title和advice，直接对陪伴者说。分别是陪同问诊时可记下的具体问题、日常如何帮忙、家属如何轮换休息。不预设已手术、伤口、器具或用药。',
+      '按atVisit、daily、rest三个键，每项含title和advice，直接对陪伴者说。分别是陪同问诊时可记下的具体问题、日常如何帮忙、家属如何轮换休息。不预设已手术、伤口、器具或用药。如涉及手术用药，给家属一个可做的动作，例如带上日常用药清单，请手术和麻醉团队逐项确认安排。',
     serviceIntro:
       '三个键分别一句话，告诉这个患者何时适合书面评估、视频沟通、复杂问题多科讨论。不猜服务内容和价格。',
   }
@@ -515,15 +609,14 @@ export async function writePatientGuide(
     timeline: Array(4).fill({ time: '…', title: '…', description: '…' }),
     family: cardShape('family'),
     captions: cardShape('captions'),
-    timingLabels: cardShape('timingLabels'),
     serviceIntro: cardShape('serviceIntro'),
     interpretation: comparisonShape,
   }
   function checkDraft() {
+    distinctEnding(draft)
     const invalid = new Set(
       reviewCopy(
         draft,
-        b.score,
         input.locale,
         complaint,
         [b.standard, b.disease, ...facts.medical],
@@ -531,6 +624,7 @@ export async function writePatientGuide(
         b.schedule,
         context.mismatch,
         intervalQuotes,
+        b.medical.filter(m=>m.cny).map(m=>m.item),
       ),
     )
     for (const k of keys) {
@@ -543,7 +637,6 @@ export async function writePatientGuide(
     const timing = needs(
       'priority',
       'captions',
-      'timingLabels',
       'courseTitle',
       'duration',
       'timeline',
@@ -558,38 +651,38 @@ export async function writePatientGuide(
       briefSafety(input.locale, context.urgent),
       outputLanguage(input.locale),
       ...(zh ? [
-        '只按requiredJSON给定的键、结构和条数返回一个完整对象。将省略号替换成短句。数字仅保留给定的医学名称和opening的指定评分，不自行添加数值、价格、日期、时长、百分比或链接，不给出行或返程许可。',
+        'caseFacts 仅为患者自述，区分分期与病理分级、已做与拟做、否认和家族史。遇到矛盾不新增结论。',
+        '只按requiredJSON给定的键、结构和条数返回一个完整对象。将省略号替换成短句。只保留医学名称中的数字，不自行添加数值、价格、日期、时长、百分比或链接，不给出行或返程许可。',
         safety
           ? '匹配合适的专科，说明如何咨询，不推销。'
-          : '没有现成检查也可先咨询，已有资料可自愿携带。复核已有结果不代表重做检查。医疗翻译和联系预约属于可咨询的协助，不保证由院方提供。',
+          : '可以直接咨询。病历、影像和既往检查仅在已有时提供，不能暗示收齐、带齐或上传后才能联系。复核已有结果不代表重做检查。医疗翻译和联系预约属于可咨询的协助，不保证由院方提供。',
         timing && '区分初诊、治疗、阶段间隔与在华停留。只用给定的时间依据。规律治疗不能假定可中断或离境，阶段间隔不等于连续停留，研究不能当作个人日程。',
         ...fields.map(k => k + ' ' + instructions[k]),
         round && '只修复本次请求的字段，不返回其他段落。',
       ] : [
-        'Return one JSON object following requiredJSON exactly. Use each requested key and array size. Write a short string for each scalar. Keep clinical identifiers exactly as supplied and the supplied score in opening. Do not add figures, durations, dates, percentages or links. Do not give travel clearance.',
+        'Respect the reported stage, prior and proposed care, comorbidities and explicit negatives in caseFacts. Explain each clinical decision using its own criteria. Do not resolve contradictions by guessing.',
+        'Return one JSON object following requiredJSON exactly. Use each requested key and array size. Write a short string for each scalar. Keep clinical identifiers exactly as supplied. Do not add figures, durations, dates, percentages or links. Do not give travel clearance.',
         safety
           ? 'Explain how to find the appropriate specialty for the complaint. No promotion.'
           : 'An initial enquiry does not require records or tests. An assessment of existing records excludes repeat tests unless listed. Describe interpreter and booking support as help to request, never a hospital guarantee.',
-        needs('opening') && ('Answer what the visit could clarify and why. ' + (b.score == null
-          ? 'Omit scores, ratings and grades.' : 'Include the supplied feasibility score exactly once.')),
+        needs('opening') && 'In one or two sentences, explain what the visit could clarify and why. Mention a reported finding only if it affects that decision. Omit ratings and scores.',
         needs('priority') && 'Address the particular concern. Give one practical next step and why it matters.',
         needs('next') && instructions.next,
         needs('uncertainty') && 'Explain one unresolved condition and how it changes the visit or costs.',
         timing && 'Separate the first appointment, actual stay, active care and time between stages. Use timingEvidence only. Never infer dates, flights or permission to interrupt treatment.',
         needs('courseTitle') && 'Name the assessment or care period in at most 40 characters. Preserve any timeEndpoints.',
-        needs('timingLabels') && 'Give three short answers under 24 characters each. Say when the stay is determined, how to schedule a visit and what sets the pace of care. Avoid headings or repeated captions.',
         needs('captions') && 'Give a reason for each value in under 48 characters. ' +
           (shortLabel && b.medical.length > 1 ? 'Name the confirmed main expense. ' : 'Describe the service covered or what can change the cost, without ranking charges. ') +
           'Cover what sets the stay, who confirms the first visit and the schedule. Preserve weekdays where specified.',
         needs('duration') && 'Explain which stages require attendance.',
         needs('timeline') && 'Use four stages for preparation, first visit, deciding on care and follow-up. Give a stage for time, an action for title and how it informs the next decision for description. No step numbers or dates.',
         needs('faq') && faqTask(input.locale),
-        needs('family') && 'Address the companion. Give practical tips at the visit, day to day and for their own rest without assuming a procedure, wound, device or medication.',
+        needs('family') && 'Address the companion. Give practical tips at the visit, day to day and for their own rest without assuming a procedure, wound, device or medication. When relevant, the companion can bring a medication list and ask the surgical team to confirm instructions for each medicine.',
         needs('serviceIntro') && 'Give a use case for each consultation option in under 80 characters.',
         needs('interpretation') && (hasOtherCountry
           ? 'In compare, contrast China with a listed destination for the same service based on actual differences in care or access. '
           : 'In compare, distinguish the two services in China only. ') +
-          'In tradeoff explain what makes an option in China useful for this reader. In question ask the clinician one specific question. One sentence per key. No amounts, rankings or unsupported comparisons.',
+          'In tradeoff explain what makes an option in China useful for this reader. In question ask the clinician one specific question. Use one plain string per key with no nested fields. No amounts, rankings or unsupported comparisons.',
         round && 'Return the requested corrections only.',
       ]),
     ].filter(Boolean).join('\n')
@@ -601,6 +694,7 @@ export async function writePatientGuide(
           generalQuestion: facts.generalQuestion,
           firstVisitChannels: facts.firstVisitChannels,
           complaint,
+          caseFacts:facts.caseFacts,
           desiredCare: facts.desiredCare,
           questions: input.locale === 'zh' ? facts.questions : facts.questions.map((x) => x.name),
           urgent: context.urgent,
@@ -618,7 +712,6 @@ export async function writePatientGuide(
             standard:b.standardDescription,alternative:b.alternativeDescription,
             instructions:'Independent screening packages. Distinguish included tests from add-ons. Use the stated goal to explain when the extra tests would be relevant. Do not imply that they are necessary or that a diagnosis has been made.',
           }:undefined,
-          score: needs('opening') ? b.score : undefined,
           resources: needs('opening', 'faq', 'serviceIntro') ? facts.resources : undefined,
           ...(timing
             ? {
@@ -673,23 +766,32 @@ export async function writePatientGuide(
   // regenerating the same group of paragraphs. Only missing structure needs
   // another writing pass before there are text slots to review.
   if (context.stageTitle) draft.courseTitle = context.stageTitle
-  const pieces:{fields:Key[];unit:ReusablePart}[]=[]
-  async function writeGroup(fields: Key[], round: number) {
-    if (!fields.length) return
-    const { system, payload } = writingRequest(fields, round)
-    if(round===0){
-      const unit=await knowledgeUnit('guide',{system,payload})
-      if(unit){
-        pieces.push({fields,unit})
-        if(unit.prior && typeof unit.prior==='object'){
-          for(const key of fields){
-            const checked=copy.shape[key].safeParse((unit.prior as Record<string,unknown>)[key])
-            if(checked.success)draft[key]=checked.data
-          }
-          return
-        }
-      }
+  // The provider batches prose for efficiency. That batch is not the unit
+  // of reuse. A new itinerary should not also invalidate a supported opening.
+  // Derive each key from the same prompt and facts used to write that field.
+  const pieces = new Map<Key, ReusablePart>()
+  async function writeGroup(requested: Key[], round: number) {
+    if (!requested.length) return
+    if (round > 0) recordRepair('guide')
+    let fields = requested
+    if (round === 0) {
+      const hits = new Set<Key>()
+      await Promise.all(requested.map(async key => {
+        const { system, payload } = writingRequest([key], 0)
+        const unit = await knowledgeUnit('guide', { system, payload })
+        if (!unit) return
+        pieces.set(key, unit)
+        const saved = unit.prior
+        if (!saved || typeof saved !== 'object' || !Object.hasOwn(saved, key)) return
+        const checked = copy.shape[key].safeParse((saved as Record<string, unknown>)[key])
+        if (!checked.success) return
+        draft[key] = checked.data
+        hits.add(key)
+      }))
+      fields = requested.filter(key => !hits.has(key))
+      if (!fields.length) return
     }
+    const { system, payload } = writingRequest(fields, round)
     const result = await chat({
       // Switch writers only for a final, isolated structural repair.
       purpose: safety || round === 2 ? undefined : 'patient-copy',
@@ -718,19 +820,18 @@ export async function writePatientGuide(
     } catch {
       return
     }
+    patch = sectionFields(patch, payload.requiredJSON, ['requiredJSON','guide','data','result'])
     for (const key of fields) {
       let value = patch?.[key]
-      if (key === 'faq') value = readFaq(value)
+      if (key === 'faq') value = readFaq(value,direct && !context.urgent
+        ? ()=>extraCostAnswer(report.aning,zh?'zh':'en') : undefined)
       if (key === 'interpretation') value = readInterpretation(value)
       if (
         key === 'family' ||
-        key === 'timingLabels' ||
         key === 'captions' ||
         key === 'serviceIntro'
       )
         value = readCards(key, value)
-      if (key === 'timingLabels' && Array.isArray(value) && input.locale === 'zh')
-        value = value.map((v, i) => (typeof v === 'string' ? conciseTimingLabel(i, v) : v))
       if (key === 'courseTitle' && typeof value === 'string' && input.locale === 'zh')
         value = formatPeriodTitle(
           value,
@@ -744,11 +845,17 @@ export async function writePatientGuide(
   const missing = () => keys.filter((k) => !copy.shape[k].safeParse(draft[k]).success)
   await Promise.all([
     writeGroup(
-      intro.filter((k) => !(k === 'courseTitle' && context.stageTitle)),
+      intro.filter((k) => !Object.hasOwn(draft,k)),
       0,
     ),
-    writeGroup(body, 0),
+    writeGroup(body.filter(k => !Object.hasOwn(draft,k)), 0),
   ])
+  if(direct && !context.urgent) {
+    const lang=zh?'zh':'en'
+    if((!largest || b.medical.length===1) && typeof draft.priority==='string')
+      draft.priority=removeUnfoundedRanking(draft.priority,lang)
+    assembleOpening(draft,b,lang,[complaint,input.basicInfo.careNeedOther].filter(Boolean).join(' '))
+  }
   const incomplete = missing()
   if (incomplete.length) {
     await writeGroup(incomplete, 1)
@@ -759,6 +866,45 @@ export async function writePatientGuide(
       await writeGroup(unresolved, 2)
     }
     if (missing().length) throw Error('REPORT_COPY_STRUCTURE: ' + unresolved.join(','))
+  }
+  if(direct){
+    const lang=zh?'zh':'en'
+    for(const site of t.hospitals)alignContactGuidance(site,lang)
+    if (b.medical.some(row=>row.cny))alignPriceAvailability(t,lang)
+    if(zh)for(const item of t.preparation){
+      if(item.description.length>20)item.description=item.description
+        .replace(/^(如有|若有)[，,](?:请|可)?(?:提供|带上|带好|携带)(?=[^，。]{2,18}[，,](?:有助于|便于|方便|可供))/,'$1')
+    }
+    if(largest)alignExpenseAdvice(b,lang)
+    // The itinerary projection supplies all dates. Review narrative steps
+    // separately and never copy a raw date out of an archived draft.
+    const timeline=copy.shape.timeline.parse(draft.timeline)
+    if(!context.urgent && timeline[0])alignContactStep(timeline[0],lang)
+    const labels=visitSteps(lang,context.urgent,zh?'初诊时':'At the first consultation')
+    draft.timeline=timeline.map((r,i)=>({...r,time:labels[i]}))
+    const reviewedCards=guide.parse(draft)
+    if (!context.urgent) {
+      alignGuideQuestions(report.aning,reviewedCards.faq,lang)
+      draft.faq=reviewedCards.faq
+    }
+    alignCostCaption({...b,guide:reviewedCards},lang)
+    if(!largest || b.medical.length===1){
+      for(const pair of reviewedCards.faq) pair[1]=removeUnfoundedRanking(pair[1],lang)
+      draft.faq=reviewedCards.faq
+    }
+    draft.captions=reviewedCards.captions
+    const visitAnswer=reviewedCards.faq[6]
+    if(visitAnswer && (inferredDuration(visitAnswer[1]) || /\d\s*(?:天|日|周|个月|days?|weeks?|months?)/i.test(visitAnswer[1]))){
+      visitAnswer[1]=phaseCopy(visitStage(b),lang).decision
+      draft.faq=reviewedCards.faq
+    }
+    if(!largest && expenseRanking.test(b.costAdvice)){
+      const extra=b.extras?.find(line=>line.item.length<=(zh?30:75) && line.billing==='conditional')
+      b.costAdvice=extra ? (zh?'如果医生建议'+extra.item+'，可以先请门诊单列这笔费用。':
+        'If the team recommends '+extra.item+', ask for a separate estimate before deciding.') :
+        (zh?'可先请门诊确认已有检查能否沿用，再询问需要补做哪些项目及各项费用。':
+          'Ask which test results can be reused and what any additional tests would cost.')
+    }
   }
   // Concurrent groups can finish in either order. Number reviewed lines
   // from the schema, not the network's arrival order. A repair to one
@@ -796,10 +942,16 @@ export async function writePatientGuide(
   )
   const routes = w.routes.map((r) => pick(r, ['tech', 'experience', 'outcome', 'wait']))
   const worldCopy = pick(w, ['waitSummary'])
+  const draftIssues = checkDraft()
+  const fixedServices = (zh || input.locale === 'en') && !draftIssues.includes('serviceIntro')
+  const fixedNext = direct && !context.urgent && !draftIssues.includes('next') &&
+    draft.next === nextReview(b, zh ? 'zh' : 'en') ? draft.next : undefined
   await auditGuide(
     { draft, budgetCopy, teamCopy, hospitals, routes, worldCopy },
     {
       ...facts,
+      fixedNext,
+      fixedServices,
       // The same records are already present in items, routes, hospitals and reviewLines.
       comparison: undefined,
       medical: undefined,
@@ -826,12 +978,11 @@ export async function writePatientGuide(
     input.locale,
     checkDraft,
     chat,
-    checkDraft(),
+    draftIssues,
   )
   // Retain the approved wording only. If review changed a line, its new
   // text must have its own exact verdict before any future review can be skipped.
-  for(const {fields,unit} of pieces)
-    unit.accept(Object.fromEntries(fields.map(k=>[k,draft[k]])))
+  for (const [key, unit] of pieces) unit.accept({ [key]: draft[key] })
   if (context.stageTitle) draft.courseTitle = context.stageTitle
   Object.assign(b, budgetCopy)
   Object.assign(w, worldCopy)

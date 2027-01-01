@@ -1,6 +1,9 @@
 import { budgetScope, intakeScope, requestedOpinion } from './comparisonScope.js'
 import { archiveVisit, clinicTopic } from './archiveStage.js'
-import { consultationTopic } from './consultationTopics.js'
+import { meaningfulBudgetText } from './feeLabels.js'
+import { shortVisitAllowance, relevantLiving } from './pricing/living.js'
+import { localizedTopic, consultationTopic } from './consultationTopics.js'
+import { consultationNames } from './knowledgeScope.js'
 import { procedureExcludingCare, separateVisitAndTreatment, stageMismatch, treatmentBudgetRequested } from './serviceScope.js'
 import { hasOtherSite } from './pricing/providerSheet.js'
 import { internationalVisits } from './pricing/internationalVisits.js'
@@ -21,13 +24,41 @@ const specificallyReview=/来华(?:初步)?评估|仅(?:咨询|评估|门诊)|�
 // to evaluation and an old estimate chose a treatment without the patient's
 // instruction. Do not reinterpret a named procedure, facility, second opinion,
 // package, diagnosis-specific work-up, separate treatment budget or triage.
+// Old example rows have no usable fee scope. A public, one-visit reference
+// may replace the whole example only for a bare directory enquiry. A clinical
+// narrative, named institution, package or previously supported price wins.
+function emptyDirectoryVisit(r?:GeneratedReport,input?:ArchiveIntake) {
+  const a=r?.aning,b=a?.budget
+  if(!r || !b?.standard || !b.medical?.length || b.medical.length!==1 || a?.pricing?.budgetBasis ||
+     input?.hasRecords || input?.careNeed || input?.careNeedOther?.trim() || a?.alert || triageOnly(b) ||
+     budgetScope(b)!=='consultation' || b.alternativeCny || b.extras?.length)return
+  const row=b.medical[0]
+  if(!/初诊|first visit|initial (?:specialist )?consultation/i.test(row.item) ||
+     meaningfulBudgetText(row.note||'') || meaningfulBudgetText(b.costAdvice||'') ||
+     (b.patientReminders??b.reminders)?.some(line=>meaningfulBudgetText(line)))return
+  const question=(input?.chiefComplaint?.trim() || r.need || '').trim()
+  if(!question && b.disease && !hasOtherSite(b.disease))return b.disease
+  const topic=consultationTopic(question)
+  if(consultationNames.some(labels=>labels[0]===topic))return topic
+  // Some older forms stored the department and service as separate labels.
+  const [dept,...words]=question.split(/\s+/)
+  if(/^[\p{Script=Han}]{2,8}科$/u.test(dept)){
+    const label=words.join(' ')
+    if(consultationNames.some(labels=>labels[0]===dept+label))return dept+label
+  }
+}
+
 export function assessmentRequest(raw:unknown,input?:ArchiveIntake) {
   const r=raw as GeneratedReport|undefined
   const b=r?.aning?.budget
+  const placeholder=emptyDirectoryVisit(r,input)
+  if(placeholder)return {listing:clinicTopic(placeholder),placeholder}
   if(b?.standard && r?.aning.pricing?.flags?.includes(archiveVisit) && !triageOnly(b))
     return {listing:clinicTopic(b.disease)}
+  // Structured treatment plans already identify the visit they price. Never
+  // reclassify one as a consultation from a shortened archive question.
   if(!b?.standard || !b.medical?.length || triageOnly(b) ||
-     budgetScope(b)!=='treatment' || b.scoreBasis?.version===4)return
+     budgetScope(b)!=='treatment' || (b.scoreBasis?.version??0)>=4)return
   const q=[input?.chiefComplaint||r?.need,input?.careNeedOther].filter(Boolean).join(' ').trim()
   if(!q || requestedOpinion(q,input?.careNeed) || namedService.test(q) || hasOtherSite(q) || separateVisitAndTreatment(q) ||
      treatmentBudgetRequested(q) || input?.visitPurpose==='premium_checkup')return
@@ -45,6 +76,16 @@ export function restoreAssessment(report:GeneratedReport,lang:PatientLanguage,ex
   if(!intent)return
   const tx=patientCopy(lang)
   const a=report.aning,b=a.budget
+  if('placeholder' in intent && typeof intent.placeholder==='string'){
+    const title=localizedTopic(intent.placeholder,lang)
+    b.disease=report.disease=title
+    b.enquiryOnly=true
+    if(!b.living?.length || !relevantLiving(b.living) ||
+       b.living.some(r=>!meaningfulBudgetText(r.item)||!meaningfulBudgetText(r.note||''))){
+      b.living=shortVisitAllowance(lang)
+      if(b.schedule)b.schedule.dailyLiving=true
+    }
+  }
   const page=intent.listing && namedClinicExample(intent.listing,extra,lang)
   const ordinary=routineVisitCopy(lang)
   const source=visitAmount(a.pricing)

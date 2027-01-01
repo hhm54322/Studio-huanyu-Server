@@ -54,9 +54,11 @@ test('the same public directory may show different departments, campuses, online
   assert.deepEqual(pairedRates(listing,[ref])?.regular,[80,100])
   assert.deepEqual(pairedRates(listing,[ref])?.international,[900,1200])
 })
-test('changing, stale, contradictory and withdrawn rate pairs cannot share the previous price',async()=>{
+test('changing, contradictory and withdrawn rate pairs cannot share the previous price',async()=>{
   const ref=await receipt()
-  assert.equal(pairedRates(listing,[ref],Date.now()+21600010),undefined)
+  const checked = Date.parse(ref.checkedAt)
+  assert.deepEqual(pairedRates(listing,[ref],checked+21600010)?.international,[900,1200])
+  assert.equal(pairedRates(listing,[ref],checked+9*86400000),undefined)
   assert.equal(pairedRates(listing,[ref,ref]),undefined)
   assert.equal(pairedRates(listing,[ref],Date.now(),'骨科'),undefined)
   for(const patch of [

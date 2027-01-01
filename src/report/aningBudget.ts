@@ -1,3 +1,9 @@
+import { conflictingClaim } from './caseConsistency.js'
+import type { CaseFacts } from './caseFacts.js'
+import { procedureAndVisit } from './serviceScope.js'
+import { alignDrugEstimate } from './treatmentCharges.js'
+import { orderLiving, relevantLiving } from './pricing/living.js'
+import { meaningfulBudgetText } from './feeLabels.js'
 import { alignIncludedCharges } from './patientCostText.js'
 import { reconcileScenarios } from './priceScenarios.js'
 import { isAlternative, overlapsBase } from './chargeScope.js'
@@ -9,18 +15,140 @@ type Budget = z.infer<typeof budget>
 type Range = Budget['alternativeCny']
 export function total(items: Budget['medical']): Range {
   if (!items.length || items.some((i) => !i.cny)) return null
-  return items.reduce<[number, number]>((a, b) => [a[0] + b.cny![0], a[1] + b.cny![1]], [0, 0])
+  // Published self-pay totals may include fen. Add the amounts as charged,
+  // before converting the total to dollars.
+  const [low,high] = items.reduce<[number, number]>(
+    (a, b) => [a[0] + Math.round(b.cny![0] * 100), a[1] + Math.round(b.cny![1] * 100)],
+    [0, 0],
+  )
+  return [low / 100,high / 100]
 }
+// A provider may serialize a complete range twice. Decode only two complete
+// JSON numbers with an explicit array boundary. Never infer currency, scale,
+// a missing bound or a price from prose. The ledger still validates every pair.
+const encodedRange = /^\[\s*(?:0|[1-9]\d{0,10})(?:\.\d{1,2})?\s*,\s*(?:0|[1-9]\d{0,10})(?:\.\d{1,2})?\s*\]$/
+function draftAmount(value:unknown) {
+  if (typeof value !== 'string' || value.length > 72) return value
+  const s = value.trim()
+  return s === 'null' || encodedRange.test(s) ? JSON.parse(s) : value
+}
+
+type DraftRow = Record<string,unknown>
+function rowObject(row:unknown):row is DraftRow {
+  return !!row && typeof row === 'object' && !Array.isArray(row)
+}
+
+// Occasionally the three price reminders arrive as a single paragraph.
+// Reuse the exact clauses only when each role is unambiguous. No prices,
+// assumptions or clinical choices are synthesized during this conversion.
+function structuredReminders(value: unknown) {
+  if (Array.isArray(value)) return value
+  if (typeof value !== 'string' || value.length > 1000) return
+  const parts = value.trim().split(/[。；;]\s*|[，,]\s*(?=不含|不包括|未含|另计|excludes?\b|not including\b)|\.\s+(?=[A-Z])/u)
+    .map(s => s.trim()).filter(Boolean)
+  if (parts.length !== 3 || parts.some(s => s.length < 5 || !meaningfulBudgetText(s))) return
+  const groups = [
+    /^(?!不含|不包括|未含).*(?:只含|包含|涵盖|包括|covers?\b|includes?\b)/i,
+    /(?:变化|变动|波动|上升|取决于|影响|var(?:y|ies)|depends? on|changes? with)/i,
+    /^(?:不含|不包括|未含|另计|excludes?\b|not including\b)/i,
+  ].map(pattern=>parts.filter(s=>pattern.test(s)))
+  if (groups.some(group=>group.length!==1) || new Set(groups.flat()).size!==3) return
+  return groups.map(([s])=>/[.!?。！？]$/.test(s)?s:s+(/\p{Script=Han}/u.test(s)?'。':'.'))
+}
+
+// A focused rewrite cannot add to a different field. Some replies echo
+// explicitly unpriced conditions inside medical. Keep each condition once
+// in extras, preserving the original wording and both independent row caps.
+export function normalizeBudgetDraft(draft:DraftRow, fields?:string[]) {
+  const mayEdit = (key:string) => !fields || fields.includes(key)
+  if (mayEdit('reminders') && !Array.isArray(draft.reminders)) {
+    const combined = Object.hasOwn(draft, 'reminders') ? draft.reminders : draft.remarks
+    const recovered = structuredReminders(combined)
+    if (recovered) draft.reminders = recovered
+  }
+  if (mayEdit('alternativeCny') && Object.hasOwn(draft,'alternativeCny'))
+    draft.alternativeCny = draftAmount(draft.alternativeCny)
+  for (const key of ['medical','living','extras']) {
+    const rows=draft[key]
+    if (!mayEdit(key) || !Array.isArray(rows)) continue
+    draft[key]=rows.map(row => rowObject(row) && Object.hasOwn(row,'cny')
+      ? {...row,cny:draftAmount(row.cny)} : row)
+  }
+  const {medical,extras}=draft
+  if (!mayEdit('medical') || !Array.isArray(medical) || medical.length>25 ||
+      !Array.isArray(extras) || extras.length>16) return
+  const fixed:unknown[]=[]
+  const options=[...extras]
+  for (const row of medical) {
+    if (!rowObject(row) || row.billing!=='conditional' || row.cny!==null ||
+        typeof row.item!=='string' || typeof row.note!=='string') {
+      fixed.push(row)
+      continue
+    }
+    if (options.some(o=>rowObject(o) && o.billing==='conditional' && o.cny===null &&
+        o.item===row.item && o.note===row.note && o.chartLabel===row.chartLabel)) continue
+    if (!mayEdit('extras') || options.length>=16) return
+    options.push(row)
+  }
+  if (fixed.length && fixed.length<medical.length) {
+    draft.medical=fixed
+    if (mayEdit('extras')) draft.extras=options
+  }
+}
+
+// These are explanations of existing services. An invalid paraphrase must
+// not displace its own source or trigger a new price request. Rebuild only
+// the affected prose. Scope, currency, items and charges still go through
+// the full evidence and clinical checks.
+export function restoreBudgetCopy(draft: DraftRow, history: CaseFacts, locale: string) {
+  const read = (value: unknown) => {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const pairs = Object.entries(value)
+      if (pairs.length === 1 && /^(?:text|description|answer|summary)$/i.test(pairs[0][0]))
+        value = pairs[0][1]
+    }
+    if (typeof value !== 'string' || !value.trim() || value.length > 1200 ||
+        !meaningfulBudgetText(value) || conflictingClaim(value, history)) return
+    return value.trim()
+  }
+  const main = read(draft.standard), alt = read(draft.alternative)
+  for (const [description, note] of [
+    ['standardDescription', 'standardNote'], ['alternativeDescription', 'alternativeNote'],
+  ] as const) {
+    if (!Object.hasOwn(draft, description)) continue
+    const body = read(draft[description]) || read(draft[note])
+    if (body) draft[description] = body
+    else delete draft[description]
+  }
+  if (!Object.hasOwn(draft,'planComparison')) return
+  const summary = read(draft.planComparison)
+  if (summary) {
+    draft.planComparison = summary
+    return
+  }
+  delete draft.planComparison
+  if (!main || !alt || main === alt || draft.singlePlan === true) return
+  const paired = procedureAndVisit(main, alt, locale)
+  if (paired) draft.planComparison = paired
+  else {
+    const a = read(draft.standardDescription) || read(draft.standardNote)
+    const b = read(draft.alternativeDescription) || read(draft.alternativeNote)
+    if (!a || !b || a === b) return
+    const copy = [a,b].map(s => /[。.!?！？]$/u.test(s) ? s : s + (locale === 'zh' ? '。' : '.')).join(locale === 'zh' ? '' : ' ')
+    if (copy.length <= 1200) draft.planComparison = copy
+  }
+}
+
 // Reject example labels in new drafts before storing or learning from them.
 // Individual fields are repairable, so a bad reminder cannot reset a good fee.
-function meaningfulBudgetText(value:string) {
-  const s=value.trim().replace(/[。！？.!?]+$/u,'').trim()
-  return !!s && !/^(?:[一二三四五六七八九十A-Z\d]|(?:生活|明细|项目|示例|样例|提醒|说明|备注|费用|生活费|item|example|placeholder|note|reminder|living(?: expenses?)?)\s*[-#]?\s*\d*|估算范围|波动因素|不含项目|独立收费项目|当次收费项目|本次哪项服务在什么条件下会改变费用|先询价|核实|待核实|询价|待询价|TBD|N\/?A|verify|ask for (?:a )?quote|price on request)$/iu.test(s)
-}
-export const estimate = budget.omit({ guide:true, score: true, scoreBasis:true }).extend({
-  medical: budget.shape.medical.max(9).refine(rows=>rows.every(row=>meaningfulBudgetText(row.item) && meaningfulBudgetText(row.note)), '写出本次实际收费项目及其服务内容。'),
+export const estimate = budget.omit({ followingStage:true, firstMonthIncluded:true, guide:true, score: true, scoreBasis:true }).extend({
+  medical: budget.shape.medical.max(9)
+    .refine(rows=>rows.every(row=>!row.cny || row.cny[0]>0),'不能将可能不发生的加收项以零起价列入本次小计。明确包含项，未确定的服务单独列明。')
+    .refine(rows=>rows.every(row=>meaningfulBudgetText(row.item) && meaningfulBudgetText(row.note)), '写出本次实际收费项目及其服务内容。'),
   stayDays: z.number().int().positive().max(730).optional(),
-  living: budget.shape.living.length(4).refine(rows=>rows.every(row=>meaningfulBudgetText(row.item)), '生活费必须写明服务名称。'),
+  living: z.preprocess(orderLiving,budget.shape.living.length(4)
+    .refine(rows=>rows.every(row=>(!row.cny || row.cny[0]>0) && meaningfulBudgetText(row.item) && meaningfulBudgetText(row.note)) && relevantLiving(rows),
+      '按一人住宿一晚、市内交通一天、餐饮一天、一次签证保险列生活费。每行只说明该项，不得混入医疗项目或多日合计。')),
   extras: budget.shape.extras.unwrap().max(16),
   costAdvice: budget.shape.costAdvice.refine(meaningfulBudgetText, '说明哪项费用会变化。'),
   reminders: budget.shape.reminders.length(3).refine(lines=>lines.every(meaningfulBudgetText) && new Set(lines.map(s=>s.trim())).size===3,'三条提醒分别说明本次服务、可能的变化和未含项目。'),
@@ -44,6 +172,7 @@ export function review(x: Estimate) {
 export function finalizeEstimate(x: Estimate, locale: string, evidence?: Pick<Evidence,'records'|'scenarios'|'optionalPrices'|'budgetBasis'|'references'>, need=''): Budget {
   x = structuredClone(x)
   reconcileScenarios(x,locale,evidence,need)
+  alignDrugEstimate(x,locale)
   const { factors: _ignored, stayDays: _unbooked, ...base } = x
   // Inputs are rates, never an authorised calendar. Keep the one-off charge
   // separate from the three daily amounts for every language and stage.
@@ -56,28 +185,35 @@ export function finalizeEstimate(x: Estimate, locale: string, evidence?: Pick<Ev
 // The scene is shared by the estimate and the comparison. An actual
 // hospital quote and an unnamed self-pay estimate have different evidence.
 export const scope =
-  '按本次就医阶段估算国际患者自费费用。未指定机构时以国际门诊或同等自费渠道的一种具体服务为例，有合理依据就给预算范围。指定医院、院区、渠道或套餐时只用该处同项同范围且现行的收费依据。地点用于比较，不据此猜测住址或保险。上下限对应同一服务量、部位、规格和次数。以患者全额自费为准。公开服务价只用于对应的就诊渠道和项目，普通部不能套给国际部。不得跨院拼价、按比例猜测、用单项代替整项或套用医保支付标准、报销后个人自付额、采购价、押金、限价、起价和历史价。无法合理估算的数字用null，保留实际服务和影响费用的条件。'
+  '按本次就医阶段估算国际患者自费费用。未指定机构时，选一种与服务匹配的自费情景。门诊按一次问诊，住院按自费住院，注明服务范围。有合理依据就给预算范围。不得把门诊渠道写成住院计价依据。指定医院、院区、渠道或套餐时只用该处同项同范围且现行的收费依据。地点用于比较，不据此猜测住址或保险。上下限对应同一服务量、部位、规格和次数。以患者全额自费为准。公开服务价只用于对应的就诊渠道和项目，普通部不能套给国际部。不得跨院拼价、按比例猜测、用单项代替整项或套用医保支付标准、报销后个人自付额、采购价、押金、限价、起价和历史价。无法合理估算的数字用null，保留实际服务和影响费用的条件。'
 
 // A repair sees the same evidence and accounting rules as the draft. Only
 // describe fields the caller can return, so a prose edit cannot reprice a plan.
-export function budgetTask(fields?: string[]) {
+export function budgetTask(fields?: string[], treatment=false, knownLiving=false) {
   const need = (...keys:string[]) => !fields || keys.some(k=>fields.includes(k))
   const plan = need('standard','standardNote','standardDescription','medical','course')
   const alternative = need('alternative','alternativeNote','alternativeDescription','alternativeBasis','alternativeCny')
   return [
     fields ? '只修复requiredShape指定的顶层键。其他服务、数量和金额保持不变。correctionContext中有误的草稿仅供参考。'
       : '只返回requiredShape给出的顶层键。示例说明字段含义，禁止照抄。',
-    '名称写本次就诊的具体服务。分清初诊、复阅原片、会诊、新检查和完整治疗。初诊讨论已有报告时只计该次诊查。计费单位不能决定临床方案。',
-    '每项估算只用一种就诊渠道，普通部与国际门诊分开。未指定机构的自费估算不能称为院方报价，指定机构必须有同院同渠道同范围依据。只在金额字段写价格，不输出合计、推测的行程或评分。缺少必需项价格时保留该项，不称为全程总价。',
-    need('medical','living','alternativeCny') && '金额用人民币元[低,高]或null，不能用零代表未知。',
-    plan && '整包已含的服务不得再列。材料、药品、操作只在独立计费时分列，核心药品或制剂须单列或明确已含，不用技术费替代。按次、侧、周期或疗程标明数量和适用前提。',
-    need('medical') && 'medical只列standard实际计费的1至9项，整包可单列一行。可选项目只在按需项目中说明条件。项目名、图表简称和备注须指向相同的收费服务，不把另收费的项目写进包含项。',
+    treatment
+      ? '按医生确认适用的治疗情景估算，不给出实施建议。standard、standardNote、course和medical必须指向同一治疗阶段。只报问诊或检查会遗漏患者询问的主要支出。'
+      : '名称写本次就诊的具体服务。分清初诊、复阅原片、会诊、新检查和完整治疗。初诊讨论已有报告时只计该次诊查。计费单位不能决定临床方案。',
+    '全份估算只用一个自费渠道。普通、国际、特需只能选一种，不用斜线合写，不把不同渠道作为区间两端。评估能否手术要依据术前信息，术后病理只指导后续治疗。未指定机构的自费估算不能称为院方报价，指定机构必须有同院同渠道同范围依据。只在金额字段写价格，不输出合计、推测的行程或评分。缺少必需项价格时保留该项，不称为全程总价。',
+    need('medical','living','alternativeCny') && 'cny和alternativeCny只允许包含两个数字的JSON数组或null。数组依次填人民币元下限和上限，最多两位小数。数组、数字和null都不能加引号。requiredShape里的上下限是类型提示，不能原样输出或写成区间文字。金额相同也写两个数，不能用零代表未知。',
+    plan && '术后另定的用药只写在extras和未含项。药费列入medical时，在项目名写出药物或类别及本次实际估算的月数、周期数或给药次数。“起始用药”“按每周期”“医生再定用量”不是数量。只在有明确计价数量时计入总额，不从常见疗程推算。',
+    plan && '已纳入medical的独立收费项目写成已列入本次预算，不能在合计或问答中又说另计。整包已含的服务不得再列。材料、药品、操作只在独立计费时分列，核心药品或制剂须单列或明确已含，不用技术费替代。按次、侧、周期或疗程标明数量和适用前提。',
+    treatment && need('medical') && '先列核心治疗或明确含核心治疗的整项，再列单独收费的必要环节。主治疗缺价时仍在medical保留该行并填null，不能移到extras。独立的初诊或会诊若已在alternative单独报价，不能再加入medical。不同阶段药物写清实际用量和时长。',
+    need('medical') && 'medical只列standard实际计费的1至9项，整包可单列一行。备选方案只在alternativeCny填一次整项金额，备选的操作、住院、配套项目都不得写进medical。不同术式、技术或路径不能合并计算。联合治疗须明确先后关系及适用前提。不得将extras或标为conditional的行复制到medical。可选项目只在按需项目中说明条件。项目名、图表简称和备注须指向相同的收费服务，不把另收费的项目写进包含项。',
     need('extras') && 'extras最多16项，只写符合原提问的按需服务及何时需要，金额固定null。保留院区、渠道、项目组合、范围、单位和数量，不拆成单项凑价，不假设套餐除外项。',
     (need('extras') || alternative) && '升级差价须基于同一方案，只允许一个upgrade。替换项目和独立方案各有范围。',
-    need('planComparison','standard','alternative') && 'planComparison只比较上面两项实际服务。结合患者的问题说明哪项检查结果、费用包含项或就诊安排会影响选择。两项都是治疗时直接比较治疗，不能虚构一个仅做评估的方案。只有一种可选服务时写明下一步依据，不把以后再定费用当作第二方案。',
-    need('alternativeCny') && '只在明确独立完整范围时估算alternativeCny，单纯升级差价或未确定检查组合用null。',
-    need('living') && 'living按顺序写住宿每晚、市内交通每天、餐饮每天、签证保险一次，前三项给单价，最后一项给一次费用。不列机票或预备金。',
+    need('planComparison','standard','alternative') && 'planComparison只比较上面两项实际服务。备选为初诊就说明面诊解决什么、何时才按治疗费估算，不要改为比较两种术式。两项都是治疗时，只解释影响选择的一个实际区别，如治疗部位、操作方式或后续安排。收费范围只写在各自Note和明细，比较句不承诺包含项目。用通俗的完整名称，术前选择和术后决定分开说。每种治疗的适用条件只写在各自的Description里，不合并成共同前提，不虚构一个仅做评估的方案。只有一种可选服务时写明下一步依据，不把以后再定费用当作第二方案。',
+    need('alternativeNote','standardNote') && '有金额就说明包含与排除的服务。标题只能列金额已覆盖的项目，涉及药物需明确药名或类别及本次药量、月数或周期数。需另决定的术后治疗只在说明中提及。未计价就说影响费用的服务和数量。直接对患者说，不复述字段说明、推算方式或写作要求。',
+    need('alternativeCny') && '只在明确独立完整范围时估算alternativeCny，单纯升级差价或未确定检查组合用null。含用药的备选必须在本项写明按多少周期或几个月计价，不能借用主项或复查的时长。',
+    alternative && '按患者已知病种、部位、侧别和治疗史选择，不得假设肿瘤在别的部位或另一个分期来凑备选。可比较一次专科初诊时，标题只写专科与初诊。区分讨论已有报告和病理会诊、原片重读、MDT、新检查、制订治疗计划，另计项目不能写成已包含。标题、说明和金额必须对应同一范围。',
+    alternative && '备选没有整项金额时，保留适用条件，说清哪一步会决定费用、可提前询问哪些具体项目。不可声称已经估算、已经包含某项或比较两笔价格。只评估适用性时，名称也只写评估。',
+    !knownLiving && need('living') && 'living按顺序写住宿每晚、市内交通每天、餐饮每天、签证和旅行保险一次，旅行保险只作出行开支预留，不承诺承保本次治疗。前三项给一位患者的单价，最后一项给一人一次费用。除非患者明确说明陪同人数，否则不加陪护或家属的开支。不列机票或预备金。',
     '备注依据明细，用一句话说明费用包括什么、在哪种情况下会变化。标题和收费项目须属同一次就医阶段。用实际服务差异解释费用变化。不能仅凭患者带了资料就断言可省去检查或减免费用。不写记账提示，不给开支排序。',
-    need('reminders') && 'reminders为三句不同的完整短句。结合本次收费项目，依次写涵盖哪些服务、什么情况会影响费用、哪些另计。直接回答，不要只填标题、序号或报价声明。',
+    need('reminders') && '字段名为reminders，返回由三个字符串组成的数组，每条为不同的完整短句，不写金额或单价。结合本次收费项目，依次写涵盖哪些服务、什么情况会影响费用、哪些另计。直接回答，不要只填标题、序号或报价声明。',
   ].filter(Boolean).join('\n')
 }

@@ -42,7 +42,31 @@ test('Read present symptoms together and retain new positive findings after a ne
   assert.equal(currentSymptoms('toothache, swollen face'),'oralInfection')
 })
 
-import {withoutVisitScore} from './visitScore.js'
+import {mentionsVisitScore, withoutVisitScore} from './visitScore.js'
+import {auditGuide} from './auditGuide.js'
+
+test('feasibility assessments and medical scales survive narrative review without a second request', async () => {
+  for(const [locale,items] of [
+    ['zh',['先约专科初诊和可行性评估。','医生结合影像评估手术可行性，给出就诊建议。','KPS 评分帮助医生了解体力状况。','先评估放疗可行性再考虑分期。']],
+    ['en',['Ask for a surgical feasibility assessment.','Discuss your performance rating with your specialist.']],
+  ] as const) {
+    const draft={interpretation:[...items]}
+    let requests=0
+    await auditGuide({draft},{},locale,()=>[],async ({messages})=>{
+      requests++
+      assert.deepEqual(JSON.parse(messages[1].content).errors,[])
+      return '{"edits":[]}'
+    })
+    assert.equal(requests,1)
+    assert.deepEqual(draft.interpretation,items)
+  }
+  for(const s of ['可行性评估约需30分钟。','来华就医可行性评估','KPS 评分80分。','ECOG 评分0分。','五星级酒店','一星期']) {
+    assert.equal(mentionsVisitScore(s),false,s)
+    assert.equal(withoutVisitScore(s),s,s)
+  }
+  for(const s of ['我们给四星。','来华就医可行性评级','可行性评估为85分。','评分55分','Your feasibility score is 77/100','Four stars.'])
+    assert.equal(mentionsVisitScore(s),true,s)
+})
 
 test('the safety banner replaces the visit score only, including inline multilingual ratings',()=>{
   for(const [source,keep]of [

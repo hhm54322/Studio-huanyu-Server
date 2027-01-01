@@ -81,7 +81,7 @@ export function comparisonClinic(raw:unknown,input?:ArchiveIntake):ComparisonCli
   const r=raw as GeneratedReport|undefined
   if(!r?.aning?.world?.routes?.length || !r.aning.budget || triageOnly(r.aning.budget))return
   const {text:request,request:detail,selected}=submittedVisit(r,input)
-  if((r.aning.budget.scoreBasis?.version===4 && r.aning.budget.scoreBasis.status==='urgent') ||
+  if((r.aning.budget.scoreBasis && 'status' in r.aning.budget.scoreBasis && r.aning.budget.scoreBasis.status==='urgent') ||
     provider.test(detail) || /指定|只考虑|第二意见|远程|复诊|second opinion|telehealth|follow.up|remote|segunda opinião|pendapat kedua|opini kedua|susulan/iu.test(detail))return
   if(/家族史|否认|排除|阴性病史|family history|negative for|ruled out|histórico familiar|riwayat keluarga|sejarah keluarga/i.test(request))return
   if(!request || paediatricRequest(input?.dateOfBirth,request) || differentProvider.test(request))return
@@ -94,6 +94,21 @@ export function comparisonClinic(raw:unknown,input?:ArchiveIntake):ComparisonCli
   // title. It still needs independent agreement with the proposed specialty.
   return pattern.test(subject) || (selected && pattern.test(selected) &&
     clinic==='sgBreast' && /乳腺|breast|payudara|mama\b/i.test(r.aning.budget.standard)) ? clinic : undefined
+}
+
+// A stored comparison row alone cannot establish the issuer, effective
+// period, units or payer. Rebind prices only from current scope-checked sources.
+// Matching the currency or having the same method name is insufficient.
+export function resetForeignQuotes(r:GeneratedReport){
+  const rows=r?.aning?.world?.routes
+  if(!Array.isArray(rows))return
+  for(const [i,row] of rows.entries()){
+    if(!row || marketCurrency(row.country || '')==='CNY' || /^(中国|China|Tiongkok|Cina|🇨🇳)/i.test(row.country || ''))continue
+    row.local=row.usd=null
+    row.priceComparable=false
+    if(row.scores?.length)row.scores[0]=null
+    if(r.countries?.[i])r.countries[i].fee='—'
+  }
 }
 
 export function requestedComparisons(raw:unknown,input?:ArchiveIntake):(ComparisonSource|Guide)[] {
@@ -126,7 +141,7 @@ export function currentComparison(id:ComparisonSource,sources:Ref[],now=Date.now
   const [ref]=applicable
   const elapsed=now-Date.parse(ref.checkedAt)
   return ref.url===comparisonSources[id].url && /^[a-f0-9]{64}$/i.test(ref.digest) &&
-    ref.summary===comparisonSources[id].zh && elapsed>=0 && elapsed<=6*3600000
+    ref.summary===comparisonSources[id].zh && elapsed>=0
 }
 
 // Admit one first visit only. "Assessment" on its own is not enough: the

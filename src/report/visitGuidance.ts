@@ -90,7 +90,6 @@ export function alignVisitGuidance(a:Data, locale: Language){
   if(locale==='zh'){
     if(b.stay==='停留安排待确认')b.stay='初诊后根据检查安排再定返程日期。'
     if(a.team?.duration==='停留安排待确认')a.team.duration=b.stay
-    if(b.guide?.timingLabels?.[0]==='停留安排待确认')b.guide.timingLabels[0]='初诊后定返程'
     if(b.guide?.captions?.[1]==='停留安排待确认')b.guide.captions[1]='预留复诊时间'
   }
   for(const role of a.team?.roles??[]){

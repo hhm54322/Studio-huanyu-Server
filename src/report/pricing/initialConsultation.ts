@@ -1,3 +1,5 @@
+import { consultationBeforeSurgery, operation, separateReviewOption } from '../clinicalIntent.js'
+import { insuredAmount } from './selfPay.js'
 import type { Evidence } from './catalog.js'
 import type { GeneratedReport } from '../types.js'
 import type { Episode, Language } from './episode.js'
@@ -51,6 +53,34 @@ const language = {
   },
 }
 
+// A separately billed consultation inside the same surgical estimate can
+// answer "what if I start with just the visit?". Never split a package,
+// infer a fee from a subtotal or assign a test price to a consultation.
+export function priceConsultationBeforeSurgery(b:Episode, lang:Language, request:string) {
+  if((lang!=='zh' && lang!=='en') || !operation.test(b.standard))return false
+  const copy=consultationBeforeSurgery[lang]
+  const included=copy.note+(lang==='zh'?'':' ')+copy.included
+  const derived=b.alternative===copy.title && [copy.note,included].includes(b.alternativeNote)
+  const candidates=b.medical.filter(r=>initial.test(r.item))
+  const row=candidates.length===1?candidates[0]:undefined
+  const service=[row?.item,row?.note].join(' ').replace(excluded,'')
+  const records=/已有|现有|带来|既往|既有|\b(?:existing|prior|previous|available|bring)\b/i
+  const read=/查看|了解|复核|阅读|查阅|看过|核对|审阅|read|discuss|review/i
+  const once=/(?<![十百千万0-9])(?:一|1)次|按次|每次|\b(?:one|single|per) (?:outpatient |specialist )?(?:consultation|visit|appointment)\b/i
+  const compound=/套餐|另加|多次|[两二三四五六七八九十百]\s*次|(?:[2-9]|[1-9]\d+)\s*次|新开|新做|重做|含.{0,8}(?:检查|检验)|\b(?:two|three|several|package|bundled|repeat|further tests|new tests)\b/i
+  const eligible=row?.billing==='separate' && b.medical.length>1 && b.medical.every(r=>r.cny) &&
+    row.cny && row.cny[0]>0 && row.cny[1]>=row.cny[0] && row.cny.every(Number.isFinite) &&
+    records.test(service) && read.test(service) && once.test(service) && !compound.test(service) &&
+    !otherCare.test(service) && !includedTests.test(service) && !mixed.test(service) &&
+    !insuredAmount(service,b.standardNote) && !hasOtherSite(service.replace(/outpatient clinic|specialist clinic/gi,''))
+  if(!derived && (!eligible || !separateReviewOption(b,request,lang)))return false
+  const before=String(b.alternativeCny)
+  b.alternativeBasis='independent'
+  b.alternativeCny=eligible && row?.cny ? [...row.cny] : null
+  b.alternativeNote=b.alternativeCny?included:copy.note
+  return !derived || before!==String(b.alternativeCny)
+}
+
 function firstOnly(b:Episode) {
   const option = [b.alternative,b.alternativeNote,b.alternativeDescription].join(' ').replace(excluded,'')
   return b.alternativeBasis==='independent' && recordsVisit(b) &&
@@ -75,7 +105,7 @@ export function consultationFee(id:Listing, refs:References, department?:string,
   const matches=refs.filter(r=>r.id===id)
   if(matches.length!==1)return
   const ref=matches[0], today=chinaDay(Date.now())
-  if(!currentReference(ref,internationalVisits[id].url) || Date.now()-Date.parse(ref.checkedAt)>6*3600000)return
+  if(!currentReference(ref,internationalVisits[id].url))return
   const rates=ref.visitRates
   if(!rates?.length || rates.some(r=>r.date<chinaDay(Date.parse(ref.checkedAt)) || r.date>chinaDay(Date.parse(ref.checkedAt)+7*86400000) ||
       !Number.isFinite(Date.parse(r.date)) || chinaDay(Date.parse(r.date))!==r.date ||

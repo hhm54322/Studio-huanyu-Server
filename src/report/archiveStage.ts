@@ -2,6 +2,7 @@ import type { GeneratedReport } from './types.js'
 import type { ArchiveIntake } from './archiveReadiness.js'
 import type { Budget, PatientLanguage } from './patientContext.js'
 import { patientCopy } from './patientContext.js'
+import { oralCancer } from './pricing/serviceTopics.js'
 import { internationalVisits } from './pricing/internationalVisits.js'
 import { consultationTopic } from './consultationTopics.js'
 import { hasOtherSite } from './pricing/providerSheet.js'
@@ -15,7 +16,11 @@ export const archiveVisit = 'archive:initial-visit'
 // Leave names, cities, campuses, branded packages and explicit preferences
 // intact. Never use a generic service for an explicitly named institution.
 export function withoutGenericRequest(request:string) {
-  return request.replace(/推荐(?:哪些|哪家|合适的|的)?医院|医院(?:推荐|选择|建议|对比|安排|比较|排名|情况)|(?:哪家|哪些|什么|合适的|国内的?|中国的?)医院|(?:^|[、，,；;：:。和与及\s])(?:想?了解|咨询|推荐|想知道|看看)?医院(?:(?:和|及|与)?(?:专家|医生))?(?=[、，,；;和与及。！？\s]|$)|\bhospital (?:recommendations?|options?|selection)\b|\b(?:suitable|recommended|possible|which|what|recommend) hospitals?\b/gi,' ')
+  // A standalone list item is a request for options. Do not strip named hospitals.
+  return request
+    .replace(/\b(?:recommend|advise on|suggest|which|what|list|find|suitable|recommended) (?:the |a )?hospitals?\b(?!\s+(?:called|named|of)\b)/gi,' ')
+    .replace(/(^|[,;:]\s*|\b(?:my|the|a|one|an|and|or|expected|estimated|total|about|for|of|during|long|typical)\s+)hospital (?:stay|days?|admission|time|length of stay|fees?|costs?|expenses?)\b/gi,'$1')
+    .replace(/(^|[,;:]\s*|\band\s+|\bor\s+)hospitals\b(?=\s*(?:[,;.!?]|$|and\b|or\b))/gi,'$1').replace(/推荐(?:哪些|哪家|合适的|的)?医院|医院(?:推荐|选择|建议|对比|安排|比较|排名|情况)|(?:哪家|哪些|什么|合适的|国内的?|中国的?)医院|(?:^|[、，,；;：:。和与及\s])(?:想?了解|咨询|推荐|想知道|看看)?医院(?:(?:和|及|与)?(?:专家|医生))?(?=[、，,；;和与及。！？\s]|$)|\bhospital (?:recommendations?|options?|selection)\b|\b(?:suitable|recommended|possible|which|what|recommend) hospitals?\b/gi,' ')
 }
 
 export function specifiesSite(request:string) {
@@ -24,6 +29,7 @@ export function specifiesSite(request:string) {
 }
 
 export function clinicTopic(disease:string):Listing|undefined {
+  if(oralCancer.test(disease))return
   const topic=consultationTopic(disease)
   const options=(Object.keys(internationalVisits) as Listing[]).filter(k=>internationalVisits[k].match(topic))
   if(options.length===1)return options[0]
@@ -92,6 +98,12 @@ export function archiveStage(r:GeneratedReport,lines:Line[],lang:PatientLanguage
   const core=r.plan.costBreakdown?.coreMedical
   const bound=specifiesSite(request) || /远程问诊|远程会诊|仅限国际|只看国际|保险直付|国际部|国际门诊|私立|VIP|international clinic|teleconsult|remote opinion/i.test(request)
   const repeat=input?.careNeed==='second_opinion' || /术后|二诊|第二(?:诊疗)?意见|second opinion|after surgery/i.test([request,input?.visitPurpose].join(' '))
+  if(!bound && !repeat && /^症状评估（[^）]+咨询）$/.test(disease) &&
+    !/术前|已决定手术|准备手术|手术评估|手术费用|治疗费用|化疗|放疗|病理复核|专科会诊|仅体检/.test(request)){
+    const name='专科初诊'
+    const note='先把症状和变化告诉医生，由医生判断是否需要进一步检查。新检查和治疗另计。'
+    return {name,scope:note,clinic:true,lines:[{item:name,note,cny:null,billing:'separate'}]}
+  }
   if(!bound && /乳腺癌|breast cancer/i.test(disease) && repeat &&
      !/排除|家族史|仅(?:初诊|问诊)|只(?:需|想)?(?:挂号|初诊)|无需|不要|不需|不做|不考虑|只问|专门|仅需|仅咨询|only|do not|no need|family history/i.test(request)){
     const review=breastReview(lang)
@@ -106,7 +118,7 @@ export function archiveStage(r:GeneratedReport,lines:Line[],lang:PatientLanguage
     const first=lines.find(x=>x.cny && /^影像分期与鼻咽镜\/病理复核$/.test(x.item) && !/乳腺|肺癌/.test(x.note))
     if(first)return {name:'鼻咽癌分期评估',scope:'按本次分期评估自费估算，治疗费用另计。',lines:[{...first,note:first.note.split('；')[0]}]}
   }
-  if(core && lang==='zh' && /牙|口腔|正畸/.test(disease)){
+  if(core && lang==='zh' && !oralCancer.test(disease) && /牙|口腔|正畸/.test(disease)){
     const single=dentalImplantPriceItems[0]
     const standard=lines.find(x=>/半口即刻负重/.test(x.item) && !complexImplant.test(x.item) && /all[ -]?on[ -]?6/i.test(x.item))
     if(standard && /半口/.test(disease) && !/穿颧|穿翼|复杂种植|全口|双颌/.test(request) &&
@@ -146,8 +158,13 @@ export function archiveStage(r:GeneratedReport,lines:Line[],lang:PatientLanguage
     return {name:lines[0].item,lines,scope:''}
   // A separate general visit is useful only when no institution or channel
   // was specified. Preserve a named request instead of pricing it elsewhere.
-  if(bound)
-    return {name:disease,lines:lines.map(x=>({...x,cny:null})),scope:''}
+  if(bound){
+    const safe=lines.filter(x=>lang==='zh'||!/[一-龥]/.test(x.item+x.note)).map(x=>({...x,cny:null}))
+    if(safe.length)return {name:disease,lines:safe,scope:''}
+    const name=tx('指定机构的专科评估','Specialist review at the requested centre','Avaliação no centro indicado','Evaluasi di pusat yang diminta','Penilaian di pusat pilihan')
+    const note=tx('请提供院区和接诊渠道，以便核对初诊与检查收费。','The campus and clinic determine which consultation and test charges apply.','O custo depende da unidade e do serviço.','Biaya tergantung lokasi dan poliklinik.','Caj bergantung pada lokasi dan klinik.')
+    return {name,lines:[{item:name,cny:null,note}],scope:note}
+  }
   const name=tx('专科初诊','First specialist visit','Primeira consulta','Konsultasi awal','Konsultasi pertama')
   return {name,scope,clinic:true,lines:[{item:name,note:scope,cny:null,billing:'separate'}]}
 }

@@ -2,7 +2,8 @@ import {bindUpgrade} from '../partners/orders.js'
 import { publicReport } from '../partners/freeView.js'
 import type { FastifyInstance } from 'fastify'
 import { ZodError } from 'zod'
-import { createReportSubmission, getReportSubmission, updateReportSubmissionResult } from '../db/reportSubmissions.js'
+import { jobStep } from '../report/assessmentProgress.js'
+import { createReportSubmission, getReportSubmission, noteReportProgress, updateReportSubmissionResult } from '../db/reportSubmissions.js'
 import { type ReportGenerationEvent, writeReportGenerationEvent } from '../report/generationEventLog.js'
 import { createMedicalLlmUsageMetrics, medicalLlmUsageByModel, medicalLlmUsageTotals, runWithMedicalLlmUsageMetrics } from '../report/medicalLlmProvider.js'
 import { generateReport } from '../report/generator.js'
@@ -11,7 +12,7 @@ import { allowedOrigin, appendSetCookie, canReadReport, completePortalReport, ne
 import { ChannelError } from '../channel/db.js'
 
 const getErrorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
-type GenerationLogMeta = Pick<ReportGenerationEvent, 'locale' | 'visitPurpose' | 'selectedRegionCount' | 'hasUploads' | 'uploadedFileCount' | 'parsedFileCount' | 'phaseDurationsMs' | 'llmUsage' | 'llmUsageByModel'>
+type GenerationLogMeta = Pick<ReportGenerationEvent, 'sectionRetries' | 'locale' | 'visitPurpose' | 'selectedRegionCount' | 'hasUploads' | 'uploadedFileCount' | 'parsedFileCount' | 'phaseDurationsMs' | 'llmUsage' | 'llmUsageByModel'>
 
 export const registerReportSubmissionRoutes = async (app: FastifyInstance, generate = generateReport) => {
   const active = new Set<Promise<void>>()
@@ -19,7 +20,15 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
   const failure = {
     success: false,
     error: 'REPORT_GENERATION_FAILED',
-    message: '本次报告生成时间较长或内容未通过质量检查，请稍后再试。我们没有使用通用模板替代，以避免生成不准确的报告。',
+    message: '本次报告未完成，请保留编号，联系顾问继续处理。',
+  }
+  function failureKind(error: unknown) {
+    const reason = getErrorMessage(error)
+    if (/SESSION_EXPIRED|EMAIL_MISMATCH/.test(reason)) return 'account'
+    if (/timeout|timed out|aborted/i.test(reason)) return 'timeout'
+    if (/budget|fees|pricing/i.test(reason)) return 'budget'
+    if (/hospitals/i.test(reason)) return 'providers'
+    return 'review'
   }
   app.post('/api/report-submissions', async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store')
@@ -43,7 +52,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
         }).catch((logError) => request.log.error(logError))
         await updateReportSubmissionResult(createdSubmissionNo, 'failed', {
           error: 'REPORT_GENERATION_FAILED',
-          message: 'Medical LLM did not return a complete qualified report.',
+          category: failureKind(error),
         }).catch((dbError) => request.log.error(dbError))
       }
     }
@@ -101,6 +110,9 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
         try {
           report = await runWithMedicalLlmUsageMetrics(usage, () =>
             generate(input, created.submission_no, {
+              onProgress:background ? async step=>{
+                await noteReportProgress(created.submission_no,step).catch(()=>request.log.warn('Assessment progress unavailable'))
+              } : undefined,
               onPhaseDuration: (phase, durationMs) => {
                 phaseDurationsMs[phase] = durationMs
               },
@@ -110,11 +122,12 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
           // Aggregate counts only. Never copy provider bodies or prompts into telemetry.
           logMeta.llmUsage = medicalLlmUsageTotals(usage)
           logMeta.llmUsageByModel = medicalLlmUsageByModel(usage)
+          logMeta.sectionRetries = Object.values(usage.repairs ?? {}).reduce((sum,n)=>sum+n,0)
           phaseDurationsMs.reportGeneration = Date.now() - generationStartedAt
         }
         const dbUpdateStartedAt = Date.now()
         await completePortalReport(request, background ? undefined : reply, 'free', created.submission_no,
-          report, input.basicInfo, input.channelRef, pendingSession)
+          report, input.basicInfo, input.channelRef, pendingSession, signedIn)
         phaseDurationsMs.dbUpdate = Date.now() - dbUpdateStartedAt
         await writeReportGenerationEvent({
           event: 'generation_completed',
@@ -167,7 +180,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
       }
 
       await markFailed(error)
-      return reply.code(500).send(failure)
+      return reply.code(500).send({ ...failure, category: failureKind(error), submissionNo: createdSubmissionNo })
     }
   })
 
@@ -177,9 +190,16 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
     const row = await getReportSubmission(submissionNo)
 
     // A job id can reveal progress only. Completed reports still require the portal session.
-    if (row && request.headers['x-report-job'] === row.id) {
-      if (row.report_status === 'generating') return reply.code(202).send({ status: 'generating' })
-      if (row.report_status === 'failed') return reply.code(500).send(failure)
+    const job = request.headers['x-report-job']
+    if (job !== undefined && (!row || job !== row.id)) {
+      return reply.code(404).send({ error: 'NOT_FOUND', success: false })
+    }
+    if (row && job === row.id) {
+      if (row.report_status === 'generating') return reply.code(202).send({ status: 'generating', step:jobStep(row.report_result) })
+      if (row.report_status === 'failed') {
+        const kind = (row.report_result as { category?: string } | null)?.category
+        return reply.code(500).send({ ...failure, submissionNo, category: kind || 'review' })
+      }
     }
     if (!row || !await canReadReport(request, row)) {
       return reply.code(404).send({
@@ -222,6 +242,7 @@ export const registerReportSubmissionRoutes = async (app: FastifyInstance, gener
         gender: row.gender,
         dateOfBirth: row.date_of_birth,
         visitPurpose: row.visit_purpose,
+        expectedTreatmentTime: row.expected_treatment_time,
         chiefComplaint: row.chief_complaint,
         careNeed: row.care_need,
         careNeedOther: row.care_need_other,

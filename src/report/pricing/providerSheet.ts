@@ -36,7 +36,12 @@ const rates = {
   fundus:      ['012403000210000','眼底镜检查费','单侧',13],
   slit:        ['012403000310000','裂隙灯检查费','次',9],
 } as const
+type Item = readonly [string,string,string,number]
 export function confirmEyeSheet(doc: string) {
+  return verifyTariffRows(doc,Object.values(rates))
+}
+export function verifyTariffRows(doc:string, required:readonly Item[]) {
+  if (!required.length || new Set(required.map(([id])=>id)).size!==required.length) return false
   const items = new Map<string, string[][]>()
   const safe = doc.replace(/<(?:script|style)\b[^>]*>[\s\S]*?<\/(?:script|style)>/gi, '')
     .replace(/<!--[\s\S]*?-->/g, '')
@@ -46,7 +51,7 @@ export function confirmEyeSheet(doc: string) {
       .map(x => visible(x[1]).normalize('NFKC').replace(/&nbsp;|&#160;|\s/gi,''))
     if (row[0]) items.set(row[0], [...(items.get(row[0]) ?? []), row])
   }
-  return Object.values(rates).every(([id,name,unit,cny]) => {
+  return required.every(([id,name,unit,cny]) => {
     const rows = items.get(id)
     if (rows?.length !== 1) return false
     const row = rows[0]
@@ -74,7 +79,7 @@ export function singleEye(request: string) {
   return unilateral.test(request) && !outOfScope(request) &&
     !/(?:左眼.{0,20}右眼|右眼.{0,20}左眼|\bleft\b.*\bright\b|\bright\b.*\bleft\b|kiri.*kanan|kanan.*kiri|esquerd[oa].*direit[oa]|direit[oa].*esquerd[oa])/i.test(request)
 }
-const institution = /医院|中心|诊所|门诊部|眼科院|[医眼]院|协和|同仁|北大|hospital|clinic|centre|center|klinik|rumah sakit|clínica/i
+const institution = /医院|中心|诊所|门诊部|眼科院|[医眼]院|协和|同仁|北大|\b(?:hospitals?|clinics?|centres?|centers?|klinik|rumah sakit|clínica)\b/i
 const specificSite = /北京|上海|天津|重庆|[一-龥]{2,5}(?:省|市)|广州|深圳|杭州|南京|成都|武汉|长沙|Beijing|Shanghai|Guangzhou|Shenzhen|Hangzhou|Nanjing|Chengdu|Wuhan/i
 export function hasOtherSite(need: string) {
   return institution.test(need) || specificSite.test(need)
@@ -88,7 +93,7 @@ export function needsOfficeSheet(raw: unknown, chief?: string | null) {
 }
 export function currentReference(ref: {url:string; checkedAt:string; digest:string}, url: string) {
   const age = Date.now() - Date.parse(ref.checkedAt)
-  return ref.url === url && /^[a-f0-9]{64}$/i.test(ref.digest) && age >= 0 && age <= 7 * 86400000
+  return ref.url === url && /^[a-f0-9]{64}$/i.test(ref.digest) && age >= 0
 }
 
 // One complete outpatient scenario. Eligibility requires the patient's own

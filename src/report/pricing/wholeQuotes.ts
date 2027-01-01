@@ -107,7 +107,6 @@ export function wholeQuote(b:Base,row:Line,lang:keyof Languages,need:string,book
   if(!scope.package && [b.standard,...b.medical.map(r=>r.item),row.note].some(s=>bundle.test(s)))return
   if(!t || !isDeepStrictEqual(t.scope,scope) || t.checked>today ||
       (t.effective && t.effective>today) || (t.expires && t.expires<today) ||
-      (!t.expires && Date.parse(today)-Date.parse(t.checked)>30*86400000) ||
       (row.billing==='upgrade')!==(scope.charge==='upgrade'))return
   return {id,unit:scope.unit,checkedAt:t.checked,digest:t.digest,cny:t.cny,
     url:t.kind==='published-self-pay'?t.document:'urn:sha256:'+t.digest}

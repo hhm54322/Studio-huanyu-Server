@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import type { AssessmentStep } from '../report/assessmentProgress.js'
 import { pool } from './pool.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 
@@ -96,6 +97,14 @@ export const createReportSubmission = async (
   return result.rows[0]
 }
 
+// A delayed progress event must never reopen or replace a completed result.
+export async function noteReportProgress(submissionNo:string,step:AssessmentStep){
+  await pool.query(
+    `UPDATE report_submissions SET report_result=jsonb_build_object('step',$2::text)
+     WHERE submission_no=$1 AND report_status='generating'`,[submissionNo,step],
+  )
+}
+
 export const updateReportSubmissionResult = async (
   submissionNo: string,
   status: 'generating' | 'generated' | 'failed',
@@ -106,7 +115,7 @@ export const updateReportSubmissionResult = async (
     UPDATE report_submissions
     SET report_status = $2,
         report_result = $3::jsonb
-    WHERE submission_no = $1
+    WHERE submission_no = $1 AND report_status <> 'generated'
     RETURNING id, submission_no, report_status, report_result, updated_at
     `,
     [submissionNo, status, JSON.stringify(reportResult)],

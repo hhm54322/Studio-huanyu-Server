@@ -1,8 +1,9 @@
+import { reflectPaymentChoice } from '../report/paymentGuidance.js'
 import { lookupArchive } from '../report/archiveInput.js'
 import { assessmentRequest } from '../report/archiveAssessment.js'
 import { pairSource } from '../report/pricing/consultationPair.js'
 import {courseLookups} from '../report/pricing/courseBudget.js'
-import {retrieve} from '../report/pricing/retrieve.js'
+import {retrieve,selectSources} from '../report/pricing/retrieve.js'
 import type {Evidence} from '../report/pricing/catalog.js'
 import { needsOfficeSheet } from '../report/pricing/providerSheet.js'
 import { primaryVisitListing } from '../report/pricing/visitExample.js'
@@ -20,7 +21,7 @@ import { needsCentreVolumes } from '../report/centreVolumes.js'
 import { safetyStatus } from '../report/triageAdvice.js'
 import { lookupVolumes } from '../report/pricing/centres.js'
 import { screeningMenu } from '../report/pricing/screeningMenu.js'
-import { requestedComparisons } from '../report/pricing/comparisonVisit.js'
+import { requestedComparisons, resetForeignQuotes } from '../report/pricing/comparisonVisit.js'
 import { clinicGuides, describeAccess } from '../report/pricing/clinicAccess.js'
 import { syncSiteSummary } from '../report/billingNotes.js'
 import { prepareSiteLookup } from '../report/providerGuidance.js'
@@ -32,7 +33,8 @@ import { dentalDirectory } from '../report/pricing/departmentProfiles.js'
 import { isConsultationDepartment, isVisitListing } from '../report/pricing/internationalVisits.js'
 import { normalizeSavedReport, needsVisitReferences } from '../report/savedReport.js'
 import type { GeneratedReport } from '../report/types.js'
-import { archivedVisitReferences, isProfile } from '../report/pricing/references.js'
+import { beamQuestion, isPlanningForBeam, showBeamExample } from '../report/pricing/radiationExample.js'
+import { archivedVisitReferences, beamReferences, isProfile } from '../report/pricing/references.js'
 import { profileNames } from '../report/pricing/teamEvidence.js'
 import { pool } from '../db/pool.js'
 import { readFile } from 'node:fs/promises'
@@ -102,16 +104,23 @@ export function freeView(
   input?: ArchiveIntake,
   tariffs: Evidence['records'] = [],
   volumes?: Evidence['volumes'],
+  scoreRates?:Evidence,
 ) {
   if (!raw || typeof raw !== 'object') return raw
   // Resolve exact legacy translations before cleaning individual words.
   const archived = structuredClone(raw) as GeneratedReport
-  const normalized = normalizeSavedReport(archived, locale, visits, input, tariffs, volumes)
+  const normalized = normalizeSavedReport(archived, locale, visits, input, tariffs, volumes,scoreRates)
   const result = (normalized ?? cleanReportCopy(archived, locale)) as Record<string, any>
   const [specialist, upgrade, confirm] = locked[locale] ?? locked.en
+  // Some archives know the month only. Preserve that precision without
+  // leaking the source language into a localized issue date.
+  if(locale!=='zh' && typeof result.date==='string'){
+    const date=result.date.trim().match(/^(\d{4})年(0?[1-9]|1[0-2])月(?:(0?[1-9]|[12]\d|3[01])日?)?$/u)
+    if(date)result.date=[date[1],date[2].padStart(2,'0'),date[3]?.padStart(2,'0')].filter(Boolean).join('-')
+  }
   const data = result.aning
-  patientScope(data, locale)
-  if(data?.budget?.scoreBasis?.version===4){delete data.budget.scoreBasis.audit;delete data.budget.scoreBasis.spans}
+  patientScope(data, locale, input?.chiefComplaint || normalized?.need || '')
+  if(data?.budget?.scoreBasis){delete data.budget.scoreBasis.audit;delete data.budget.scoreBasis.spans}
   const refs: Ref[] = data?.pricing?.references ?? []
   const privateLinks = refs
     .filter((r) => protectedRef(r.id))
@@ -221,6 +230,7 @@ export function freeView(
     describeAccess(patient,locale,visits,input)
     syncSiteSummary(patient)
   }
+  reflectPaymentChoice(patient,locale,input)
   return patient
 }
 type PreviewSite={name:string, city:string}
@@ -243,7 +253,8 @@ export function previewLinks(raw: unknown, visible: PreviewSite[]) {
 }
 
 export async function publicReport(raw: unknown, locale: string, input?: ArchiveIntake) {
-  raw=lookupArchive(raw,locale,input)
+  raw=lookupArchive(structuredClone(raw),locale,input)
+  resetForeignQuotes(raw as GeneratedReport)
   if(safetyStatus(raw,input)==='mismatch'){
     const roster=await pool.query("SELECT data->>'name' AS name,data->>'english' AS english FROM partner_people")
     return freeView(raw,locale,roster.rows.flatMap(r=>[r.name,r.english]),[],input)
@@ -262,11 +273,14 @@ export async function publicReport(raw: unknown, locale: string, input?: Archive
   const tariffs: ('bj'|'bjVisit')[] = []
   if(courses.beijing)tariffs.push('bj')
   if(intake||needsRoutineRate(raw))tariffs.push('bjVisit')
+  // This local source snapshot is for evidence scoring only. Do not
+  // replace a historic self-pay bill with a tariff from a different clinic.
+  const activeSources=query?selectSources(query.intent+' '+query.standard,false,[]):[]
   const [roster,details,rates,volumes] = await Promise.all([
     pool.query("SELECT data->>'name' AS name,data->>'english' AS english FROM partner_people"),
     planning || query || office || courses.refs.length || consultation || screening || notices.length || comparisons.length || access.length
       ? archivedVisitReferences(query,planning,office,courses.refs,consultation,screening,notices,comparisons,access) : [],
-    retrieve(tariffs),
+    retrieve([...new Set([...tariffs,...activeSources])]),
     needsCentreVolumes(raw) ? lookupVolumes() : [],
   ])
   const view = freeView(
@@ -275,8 +289,9 @@ export async function publicReport(raw: unknown, locale: string, input?: Archive
     roster.rows.flatMap((r) => [r.name, r.english]),
     details,
     input,
-    rates.records,
+    rates.records.filter(r=>tariffs.some(id=>r.id===id)),
     volumes,
+    query?rates:undefined,
   )
   if (view?.aning?.team?.hospitals) {
     const ids = previewLinks(raw,view.aning.team.hospitals)
@@ -300,6 +315,12 @@ export async function publicReport(raw: unknown, locale: string, input?: Archive
       ),
     )
   }
+  const bill=view?.aning?.budget
+  // A published alternative must be rechecked on reopen. It is never
+  // merged with the international consultation or used to raise a score.
+  if(bill?.medical?.length && !view.aning?.alert && isPlanningForBeam(bill) &&
+      beamQuestion(submitted,input?.dateOfBirth))
+    showBeamExample(bill,locale,submitted,await beamReferences(),input?.dateOfBirth)
   return view
 }
 // Only private, operator-provisioned portraits. No public original URL, EXIF, or identity in preview.

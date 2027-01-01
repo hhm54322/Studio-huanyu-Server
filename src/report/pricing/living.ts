@@ -25,15 +25,39 @@ function recover(row:Rate){
   return {days,cny,note:m?m[4]:row.note.replace(direct,'').replace(/^[，；。]/,'')}
 }
 const accommodation=/住宿|房费|酒店|accommodation|housing|lodging|hotel|penginapan|akomodasi|hospedagem|alojamento|acomodaç(?:ão|ões)/i
-const transport=/市内交通|交通|往返医院|travel|transport|pengangkutan/i
-const meals=/餐饮|日常开销|food|meals|makan|alimentação|refeições/i
+const transport=/市内交通|交通|往返医院|出行|车费|travel|transport|transit|taxi|pengangkutan/i
+const meals=/餐饮|餐费|膳食|伙食|用餐|日常开销|饮食|food|meals?|dining|makan|alimentação|refeições/i
 const once=/签证|保险|visa|insur|visto|seguro|asuransi/i
+
+function rateType(name:string){
+  const label=name.replace(/travel insurance/gi,'insurance')
+  const matches=[accommodation,transport,meals,once].map(re=>re.test(label))
+  return matches.filter(Boolean).length===1 ? matches.indexOf(true) : -1
+}
+
+// Preserve amount, note and service as one unit. A new model response in a
+// different order is fine. Unknown, duplicated or combined items are not.
+export function orderLiving(rows:unknown){
+  if(!Array.isArray(rows) || rows.length!==4 || !rows.every(r=>typeof r?.item==='string'))return rows
+  const positions=rows.map(r=>rateType(r.item))
+  return [0,1,2,3].every(n=>positions.includes(n)) ? positions.map((_,i)=>rows[positions.indexOf(i)]) : rows
+}
+
+export function relevantLiving(rows:Pick<Rate,'item'|'note'>[]){
+  return rows.length===4 && rows.every((row,i)=>{
+    if(rateType(row.item)!==i)return false
+    const text=(row.note||'').replace(/(?:不含|未含|另计|不包括|不包含|excluding|excludes?|not including|does not include|without)[^。.;；]*/gi,'')
+    if(/(?:含|包括|涵盖|收取|按).{0,14}(?:初诊|资料解读|治疗费|手术费|问诊|检验|药品费用|住院费)|(?:includes?|covers?|for) (?:one |a |the )?(?:initial |specialist |medical )?(?:consultation|surgery|treatment|hospital bill|tests?)(?:\b|$)/i.test(text))return false
+    if(i!==3 && /(?:按|共|合计)\s*(?:[2-9]|[1-9]\d+|[二两三四五六七八九十]+)\s*[天晚]|(?:total for|covers?) (?:[2-9]|[1-9]\d+) (?:days|nights)/i.test(text))return false
+    return true
+  })
+}
 
 // The intake contains no booked travel calendar. A historic stay length is
 // never the multiplier for a new visit. This basket is a complete single-
 // traveller self-pay example from a reviewed, itemised travel estimate.
-// Only apply it to old unbound, nonspecific full-stay projections lacking
-// rates. Never treat an invoice, a specified city or a companion as one adult.
+// Use only when a patient has not specified a city, lodging, party size
+// or an existing invoice. A requested local budget needs its own rates.
 const dailyBasket: [number,number][]=[[300,800],[50,150],[100,250]]
 
 // One traveller's allowance, separate from both the daily basket and any
@@ -54,6 +78,49 @@ export function shortVisitAllowance(lang:Language):Rate[]{
   rows.push({item:words[0],cny:[400,1200],note:words[1]+words[3]})
   return rows
 }
+// The single-trip travel reserve is separate from the daily estimate.
+// A travel policy is not a quote for planned medical treatment.
+function travelReserve(lang:'zh'|'en'):Rate {
+  return {
+    item:reserve[lang][0],cny:[400,1200],
+    note:lang==='zh'
+      ? '按一人单次出行预留，按实际入境要求和所选旅行保险调整。'
+      : 'Allowance for one trip for one person. Adjust for entry requirements and your choice of travel insurance.',
+  }
+}
+
+export function standardLiving(lang:string, request:string) {
+  if ((lang !== 'zh' && lang !== 'en') || !request.trim() || hasOtherSite(request) ||
+      /陪同|陪护|同行|家人|家属|双人|两人|多人|多次|签证|保险|免签|报销|住宿|酒店|宾馆|已订|发票|账单|机票|companion|caregiver|carer|family|accompany|travell?ing with|multiple (?:entries|trips)|visa|insur|hotel|lodg|accommodation|booked|invoice|luxury|airfare/i.test(request)) return
+  const rows=shortVisitAllowance(lang)
+  rows[3]=travelReserve(lang)
+  return rows
+}
+
+// Do not relabel a two-person price as the cost for one person. Unless
+// the intake specifies companions, substitute only the affected planning
+// unit from the same one-traveller daily basket used for short visits.
+export function alignTravelParty(b: Pick<Budget,'living'>,lang:Language,request:string) {
+  if ((lang!=='zh' && lang!=='en') || b.living?.length!==4) return
+  const trip=b.living[3]
+  if (trip && once.test(trip.item) &&
+      /(?:覆盖|保障|承担|赔付|报销|涵盖|包含)(?:本次|此次|计划的|在华)?(?:手术|住院|治疗|医疗)|(?:covers?|pays for|reimburses?) (?:the |your |this )?(?:planned |scheduled )?(?:treatment|operation|surgery|hospitali[sz]ation|hospital (?:stay|care|bill))/i.test(trip.item+' '+trip.note) &&
+      !/不(?:含|覆盖|保障|涵盖|报销|承担)|does not cover|will not cover|excludes?/i.test(trip.note))
+    b.living[3]=travelReserve(lang)
+  if (!request ||
+    /家人同行|陪同|陪护|家属|同行|两人|双人|多人|发票|账单|已订|豪华|companion|caregiver|carer|two (?:people|travell?ers)|family travelling|booked|invoice|luxury/i.test(request)) return
+  const multiple = /(?:患者|病人|本人)(?:和|及|与|加|\+|＋)(?:一名|一位|一人|一|1名|1位)?(?:陪护|陪同|家人|家属)|(?:按|供|含|两位|共)(?:两|二|2)人|双人份|(?:patient|travell?er) (?:plus|with|and) (?:a |one )?(?:companion|caregiver|carer)|for two (?:people|persons|travell?ers)/iu
+  const units=[accommodation,transport,meals]
+  for (const [i,pattern] of units.entries()) {
+    const row=b.living[i]
+    if (!row?.cny || !pattern.test(row.item) || !multiple.test(row.item+' '+row.note) ||
+        /发票|已订|实际支付|酒店账单|paid invoice|already booked|actual receipt/i.test(row.note)) continue
+    const one=shortVisitAllowance(lang)[i]
+    b.living[i]={...one,note: i===2
+      ? (lang==='zh'?'按一位患者每天三餐估算。':'Estimated daily meals for one patient.') : one.note}
+  }
+}
+
 export function tripAllowance(b:Budget,lang:Language,request:string){
   const r=b.living?.[3],s=b.schedule
   if(!request || !s?.dailyLiving || !Array.isArray(s.trips) || s.trips.length>1 || !r || r.cny ||

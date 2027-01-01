@@ -202,8 +202,14 @@ export const consultationAliases = {
 }
 for (const [topic, terms] of Object.entries(consultationAliases)) for (const term of terms) names.set(key(term),topic)
 
+// Strip the form's topic prefix only for an exact catalogue entry.
+// Additional lines contain patient facts and must not be discarded.
+export function formOnlyTopic(text:string) {
+  const label=/^(?:咨询方向为|Consultation topic\s*[–-]\s*)([^\n\r]+)$/iu.exec(text.trim())?.[1]
+  return label ? names.get(key(label)) : undefined
+}
 export function consultationTopic(text: string) {
-  return names.get(key(text)) ?? text
+  return formOnlyTopic(text) ?? names.get(key(text)) ?? text
 }
 
 const byTopic = new Map(consultationTopics.map(labels => [labels[0], labels]))

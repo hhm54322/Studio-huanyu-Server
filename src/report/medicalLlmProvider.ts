@@ -119,6 +119,7 @@ export const medicalLlmUsageTotals = (metrics: MedicalLlmUsageMetrics) => {
   return {
     ...totals,
     ...(metrics.knowledge?{knowledge:metrics.knowledge}:{}),
+    ...(metrics.repairs ? {repairs:metrics.repairs} : {}),
     logicalRequests: metrics.logicalRequests,
     httpRequests: metrics.httpRequests,
     missingUsage: metrics.httpRequests - totals.reportedResponses,
@@ -148,6 +149,7 @@ export type MedicalLlmRequestUsage = UsageCounts & {
 }
 
 export type MedicalLlmUsageMetrics = {
+  repairs?: Record<string, number>
   knowledge?:KnowledgeStats
   logicalRequests: number
   successfulLogicalRequests: number
@@ -197,6 +199,14 @@ export const createMedicalLlmUsageMetrics = (): MedicalLlmUsageMetrics => ({
   httpRequests: 0,
   requests: [],
 })
+
+export function recordRepair(section:'budget'|'hospitals'|'pathway'|'review'|'guide'|'localization') {
+  const metrics=medicalLlmUsageStorage.getStore()
+  if(metrics){
+    const counts=metrics.repairs??={}
+    counts[section]=(counts[section]??0)+1
+  }
+}
 
 export function countKnowledge(stats:KnowledgeStats){
   const metrics=medicalLlmUsageStorage.getStore()

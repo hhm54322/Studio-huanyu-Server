@@ -88,11 +88,16 @@ export function gradeResources(f: Facts) {
     timing,
     support: { interpretation: 2, appointmentAssistance: 2, accompaniment: 1 },
   }
+  // Report readiness to arrange the next visit. If arranging travel is
+  // currently on hold, no component can imply a positive travel signal.
+  const hold=!!(f.urgent || f.mismatch || f.contradicted)
+  if(hold)for(const group of Object.values(detail))for(const k of Object.keys(group))
+    (group as Record<string,number>)[k]=0
   const factors = {
     access: total(detail.access),
     technology: total(detail.technology),
     pathway: total(detail.pathway),
-    cost: price,
+    cost: total(detail.cost),
     timing: total(detail.timing),
     support: total(detail.support),
   }
@@ -107,13 +112,12 @@ export function gradeResources(f: Facts) {
     : f.mismatch
       ? ('mismatch' as const)
       : !f.site || !f.procedure || f.contradicted
-        ? ('insufficient' as const)
+        ? ('limited' as const)
         : ('scored' as const)
-  // Missing consultation fees or itinerary data are unknown, not evidence
-  // against travel. Keep the original six weights and all raw points auditable.
-  const excluded = (['cost', 'timing'] as const).filter((k) => f.consultation && states[k] === 'unknown')
-  const available = total(weights) - excluded.reduce((sum, k) => sum + weights[k], 0)
+  // Unknowns cannot raise the score. New, positive evidence must never
+  // lower it by moving the denominator. All displayed scores use 100.
+  const available = total(weights)
   const earned = total(factors)
-  const score = status === 'scored' ? Math.round((100 * earned) / available) : null
-  return { detail, factors, states, status, score, earned, available, excluded }
+  const score = earned
+  return { detail, factors, states, status, score, earned, available }
 }

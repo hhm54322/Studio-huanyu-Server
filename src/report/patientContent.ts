@@ -1,4 +1,8 @@
+import {alignBillNarrative,alignTreatmentCharges,alignMedicationWindow} from './treatmentCharges.js'
+import {showStudyPhase,showStudyOutcome} from './studyPhase.js'
+import { reconcileDecision } from './decisionIntegrity.js'
 import { clarifySelfPayChannel } from './serviceScope.js'
+import { consultationFocus } from './knowledgeScope.js'
 import { alignTopicEnquiry } from './selectionOnly.js'
 import type { ArchiveIntake } from './archiveReadiness.js'
 import { safetyAdvice } from './clinicalPurpose.js'
@@ -11,7 +15,8 @@ import { completeGuide } from './guideReview.js'
 import { syncBillingSummary } from './billingNotes.js'
 import { showVisitAtClinic } from './pricing/visitExample.js'
 import { explainPair } from './pricing/consultationPair.js'
-import { patientLanguage, triageOnly } from './patientContext.js'
+import { alignTravelParty } from './pricing/living.js'
+import { patientLanguage, triageOnly, visitStage } from './patientContext.js'
 import type { Evidence } from './pricing/catalog.js'
 import type { GeneratedReport } from './types.js'
 
@@ -23,17 +28,32 @@ export function applyPatientContent(report: GeneratedReport, locale: string, vol
     const b=report.aning.budget
     const safety=safetyAdvice(b.message,locale)
     const enquiry=alignTopicEnquiry(report,locale,input)
+    // A broad label from an initial assessment must not erase the requested
+    // specialty. An exact intake title can supply the subject, never a diagnosis.
+    if (!enquiry && !report.aning.alert && !input?.hasRecords && visitStage(b)==='consultation') {
+      const title=consultationFocus(request || '',b.disease,locale)
+      if (title && title!==b.disease) report.disease=b.disease=title
+    }
     const executive=report.aning.pricing?.screeningExample
     if(!executive)applyScreeningMenu(report,locale,request,input?.dateOfBirth)
     alignIncludedCharges(b.medical,locale)
     if (clarifySelfPayChannel(b,locale))
       for (const row of report.aning.world.routes.slice(0,2)) if (row.scores) row.scores[0]=null
+    alignTreatmentCharges(report,locale)
     alignComparison(report, locale)
-    alignProviders(report, locale, volumes)
+    alignProviders(report, locale, volumes, input?.dateOfBirth)
     completeGuide(report.aning, locale)
     alignCarePlan(report, locale, request, enquiry)
     explainPair(report.aning,locale)
     showVisitAtClinic(report,locale,references)
+    reconcileDecision(report,locale,request)
+    if(locale==='zh'||locale==='en'){
+      alignTravelParty(b,locale,request)
+      alignBillNarrative(b,locale)
+      alignMedicationWindow(b,locale)
+    }
+    showStudyPhase(report,locale,references,request,input?.dateOfBirth,input?.gender)
+    showStudyOutcome(report,locale,references,request,input?.dateOfBirth)
     if(executive)applyScreeningMenu(report,locale,request,input?.dateOfBirth,input)
     if(safety&&!b.message?.toLowerCase().includes(safety.toLowerCase().slice(0,-1)))b.message+='\n'+safety
   }

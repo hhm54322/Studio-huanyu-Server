@@ -44,7 +44,7 @@ export function treatmentStage(label:string) {
   if (/CAR[\s‐‑–—-]*T\b|CAR[\s‐‑–—-]*T细胞/iu.test(label)) return 'cell'
   if (/放疗|调强放射|放射治疗|粒子治疗|质子|重离子|碳离子|IMRT|VMAT|SBRT|radi[oó]therap|radioterap|terapi (?:proton|radiasi)|pr[oó]ton|carbon ion/i.test(label)) return 'radiation'
   if (/种植牙|植体|种植修复|种植义齿|全口种植|半口种植|单颌种植|穿颧|All[\s‐‑–—-]*on[\s‐‑–—-]*[46]|(?:dental|gigi|dent[aá]ri[oa]) .{0,20}im?plant|(?:implant|implan|implante).{0,35}(?:dental|teeth|arch|jaw|gigi|rahang|dent[aá]ri|arcad)|(?:fixed|full)[\s‐‑–—-]*arch/i.test(label)) return 'implant'
-  if (/手术|切除|置换|内镜下|融合术|减压|白内障.*术|成形术|搭桥|矫正术|移植术|resection|arthroplast|replacement|surgery|surgical|decompression|fusion|discectomy|cir[uú]rg|artroplast|substituição|resse[cç]|descompress|fusão|operasi|pembedahan|pengganti|dekompres|penyahmampatan|pembuangan|reseksi|\blobe[ck]tomi[a]?\b|\bmaste[ck]tomi[a]?\b/i.test(label)) return 'surgery'
+  if (/手术|切除|置换|内镜下|融合术|减压|白内障.*术|成形术|搭桥|矫正术|移植术|resection|arthroplast|replacement|surgery|surgical|lobectomy|lumpectomy|mastectomy|segmentectomy|pancreat(?:ic)?oduodenectomy|\bwhipple\b|decompression|fusion|discectomy|cir[uú]rg|artroplast|substituição|resse[cç]|descompress|fusão|operasi|pembedahan|pengganti|dekompres|penyahmampatan|pembuangan|reseksi|\blobe[ck]tomi[a]?\b|\bmaste[ck]tomi[a]?\b/i.test(label)) return 'surgery'
   return 'treatment'
 }
 export type Stage = ReturnType<typeof visitStage>
@@ -80,7 +80,7 @@ export function phaseCopy(stage: Stage, lang: PatientLanguage) {
     case 'surgery': return {
       rhythm: tx('术前评估至术后复查', 'Assessment to post-op review', 'Da avaliação à revisão pós-operatória', 'Evaluasi hingga kontrol pascaoperasi', 'Penilaian hingga susulan selepas pembedahan'),
       decision: tx('问清入院、出院和首次复查的时间，再请手术团队评估何时适合乘机。', 'Ask about admission, discharge and the first check-up. Have the surgical team assess when you can fly.', 'Pergunte sobre internação, alta e primeira revisão. Peça à equipe cirúrgica que avalie quando pode viajar de avião.', 'Tanyakan jadwal masuk, pulang, dan kontrol pertama. Minta tim bedah menilai kapan Anda boleh terbang.', 'Tanya jadual kemasukan, keluar hospital dan susulan pertama. Minta pasukan bedah menilai bila anda boleh terbang.'),
-      outcome: tx('比较预期改善、主要风险和恢复期需要的帮助。', 'Compare expected improvement, key risks and support during recovery.', 'Comparar a melhora esperada, os principais riscos e o apoio na recuperação.', 'Bandingkan perbaikan yang diharapkan, risiko utama, dan bantuan saat pemulihan.', 'Bandingkan manfaat yang dijangka, risiko utama dan bantuan semasa pemulihan.'),
+      outcome: tx('术后哪些活动会受限，何时适合回家继续康复？', 'Which activities may be limited after surgery, and when can recovery continue at home?', 'Comparar a melhora esperada, os principais riscos e o apoio na recuperação.', 'Bandingkan perbaikan yang diharapkan, risiko utama, dan bantuan saat pemulihan.', 'Bandingkan manfaat yang dijangka, risiko utama dan bantuan semasa pemulihan.'),
     }
     default: return {
       rhythm: tx('开始治疗至首次复查', 'Treatment to first review', 'Do tratamento à primeira revisão', 'Pengobatan hingga kontrol pertama', 'Rawatan hingga susulan pertama'),

@@ -1,6 +1,9 @@
+import { declaredPlan } from './paymentGuidance.js'
+import type { ProgressCallback } from './assessmentProgress.js'
 import { currentSymptoms } from './currentSymptoms.js'
 import { withReportKnowledge } from './reportKnowledge.js'
 import { countKnowledge } from './medicalLlmProvider.js'
+import { oralCancer } from './pricing/serviceTopics.js'
 import { dentalVisit } from './dentalVisit.js'
 import { applyTriageAdvice } from './triageAdvice.js'
 import { patientLanguage } from './patientContext.js'
@@ -9,13 +12,15 @@ import { generateAning } from './aning.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
 import { withExpertKnowledge } from '../expert/knowledge.js'
 import { matchProfile } from '../expert/profile.js'
-import { defaultDisease, diseases, type KnowledgeDisease } from './knowledgeBase.js'
+import { briefSpecialty, requestedSpecialty, specialtyConflict } from './briefCatalogue.js'
+import { caseFacts, referralSubject, type CaseFacts } from './caseFacts.js'
 import { collectMedicalFactBundle, summarizeMedicalFactBundle, type MedicalDocumentFact, type MedicalFactBundle } from './medicalFactExtractor.js'
 import { getCareNeedLabel, getExpectedTreatmentTimeLabel, getPatientIntentSummary } from './patientIntent.js'
 import { sanitizeReportText } from './textSanitizer.js'
 import { type GeneratedReport } from './types.js'
 
 type FreeGenerationOptions = {
+  onProgress?:ProgressCallback
   onPhaseDuration?: (phase: string, durationMs: number) => void
 }
 
@@ -34,9 +39,7 @@ const trackGenerationPhase = async <T>(
 
 type DiseaseMatch = {
   key: string
-  disease: KnowledgeDisease
-  requestedKey: string
-  requestedDisease: KnowledgeDisease
+  disease: {label:string}
   mismatch: boolean
   secondaryDirections?: string[]
 }
@@ -292,7 +295,7 @@ const getMatchedSignals = (text: string) => {
       hits: getPositiveKeywordHits(text, group.keywords),
       diseaseKey: group.diseaseKey,
     }))
-    .filter((item) => item.hits.length > 0)
+    .filter((item) => item.hits.length > 0 && !(item.key === 'dental' && oralCancer.test(text)))
     .sort((left, right) => right.hits.length - left.hits.length)
 }
 
@@ -359,38 +362,15 @@ const getOtherSignalMatches = (selectedKey: string, selectedSignalKeys: string[]
   })
 }
 
-const getDiseaseMatch = (input: ReportSubmissionInput): DiseaseMatch => {
-  const direct = diseases[input.basicInfo.visitPurpose]
-  const requestedKey = direct ? input.basicInfo.visitPurpose : 'other'
-  const requestedDisease = direct || defaultDisease
+const getDiseaseMatch = (input:ReportSubmissionInput, facts:CaseFacts):DiseaseMatch => {
   const complaintText = getSubmittedComplaint(input)
-  const matchedSignals = getMatchedSignals(complaintText)
-
-  if (direct) {
-    const selectedSignalKeys = getSelectedSignalKeys(input.basicInfo.visitPurpose)
-    const otherSignalMatches = getOtherSignalMatches(input.basicInfo.visitPurpose, selectedSignalKeys, complaintText, matchedSignals)
-    const otherSignals = unique([
-      ...getMatchedSignalLabels(otherSignalMatches),
-    ])
-
-    return {
-      key: input.basicInfo.visitPurpose,
-      disease: direct,
-      requestedKey,
-      requestedDisease,
-      mismatch: false,
-      secondaryDirections: otherSignals,
-    }
-  }
-
-  return {
-    key: 'other',
-    disease: defaultDisease,
-    requestedKey,
-    requestedDisease,
-    mismatch: false,
-    secondaryDirections: getMatchedSignalLabels(matchedSignals),
-  }
+  const requestedKey = input.basicInfo.visitPurpose || 'other'
+  const mismatch=specialtyConflict(requestedKey,complaintText,facts)
+  const key=requestedSpecialty(mismatch?'other':requestedKey,complaintText,facts)
+  const disease=briefSpecialty(key)!
+  const subject=referralSubject(complaintText)
+  const others=getOtherSignalMatches(key,getSelectedSignalKeys(key),subject,getMatchedSignals(subject))
+  return {key,disease,mismatch,secondaryDirections:getMatchedSignalLabels(others)}
 }
 
 const getSpecialtyRules = (diseaseKey: string) => {
@@ -400,6 +380,8 @@ const getSpecialtyRules = (diseaseKey: string) => {
   ]
 
   const rules: Record<string, string[]> = {
+    head_neck: ['按主诉区分原发部位与组织学类型，口腔癌由头颈肿瘤或口腔颌面肿瘤团队评估。结合部位说明治疗选择可能怎样影响言语、吞咽和功能恢复，常规种植牙或正畸服务不能代替肿瘤诊疗。'],
+    pancreatic_cancer: ['肝胆胰外科结合影像与病理评估可切除性。术前评估、手术住院、术后恢复及后续辅助治疗分别说明。未确认可手术前保留条件，不把后续化疗当作替代手术。'],
     dental: [
       '根据患牙和就诊目的解释可选路径。只为本次就诊的实际项目估价，区分每颗、每颌和完整方案，按实际收费范围选择计价单位。',
       '只有已缺牙或确认无法保留后才讨论替代修复，不能把种植当作牙疼的常规选择。现有牙片可帮助评估，不要求先拍片。',
@@ -448,7 +430,7 @@ const getSpecialtyRules = (diseaseKey: string) => {
 }
 
 const buildPersonalization = (input: ReportSubmissionInput, match: DiseaseMatch): CasePersonalization => {
-  const complaint = getComplaintForReport(input, match.requestedDisease.label)
+  const complaint = getComplaintForReport(input, match.disease.label)
   const text = complaint.toLowerCase()
   const hasUrgentSignal = !!currentSymptoms(
     [input.basicInfo.chiefComplaint,input.basicInfo.careNeedOther].filter(Boolean).join('\n'),match.key,
@@ -464,6 +446,7 @@ const buildPersonalization = (input: ReportSubmissionInput, match: DiseaseMatch)
   const specialtyRules = getSpecialtyRules(match.key)
 
   const materialsByDisease: Record<string, string[]> = {
+    pancreatic_cancer:['腹部增强 CT 或 MRI 原始影像','病理报告（如已有）','最近化验和既往治疗记录'],
     dental: ['口腔全景片或CBCT', '根尖片/牙周检查记录', '明确疼痛牙位、冷热刺激痛和夜间痛情况', '既往补牙/根管/拔牙/种植记录', '药物过敏史和正在使用药物'],
     breast_cancer: ['病理报告和免疫组化', '乳腺超声/钼靶/MRI', '分期检查资料', '既往手术、化疗、放疗和内分泌治疗记录'],
     lung_cancer: ['胸部CT原始影像', '病理报告', '基因检测/PD-L1结果', '分期检查资料', '既往治疗和用药记录'],
@@ -520,7 +503,7 @@ const hasDentalTemplateLeak = (reportText: string, hasDentalFacts: boolean) => {
   const dentalTemplateTerms = ['口腔CBCT', '深龋', '根管治疗', '保牙', '种植牙']
   if (includesAny(reportText, dentalTemplateTerms)) return true
 
-  const mentionsDental = includesAny(reportText, ['牙科', '口腔'])
+  const mentionsDental = includesAny(reportText, ['牙科', '口腔种植', '口腔正畸', '口腔全科', '口腔修复科'])
   if (!mentionsDental) return false
 
   const legitimateOncologyDentalSafety = includesAny(reportText, [
@@ -559,7 +542,8 @@ const isLlmReportAlignedWithStructuredFacts = (report: GeneratedReport, context:
     ]),
   ].join(' ')
   const hasBreastFacts = context.medicalFacts.diseaseSignals.includes('breast_cancer') || includesAny(factText, ['乳腺', 'breast', 'Luminal', 'carcinoma mamma', 'mammae'])
-  const hasDentalFacts = context.medicalFacts.diseaseSignals.includes('dental') || includesAny(factText, ['牙', '口腔', 'CBCT', '龋', '根管'])
+  const hasDentalFacts = !oralCancer.test(factText) &&
+    (context.medicalFacts.diseaseSignals.includes('dental') || includesAny(factText, ['牙', '口腔', 'CBCT', '龋', '根管']))
   const hasLungFacts = context.medicalFacts.diseaseSignals.includes('lung_cancer') || includesAny(factText, ['肺癌', '肺腺癌', 'lung', 'EGFR', 'ALK', 'PD-L1'])
   const hasLiverFacts = context.medicalFacts.diseaseSignals.includes('liver_cancer') || includesAny(factText, ['肝癌', 'HCC', 'AFP', '肝细胞癌'])
   const hasNeuroFacts = context.medicalFacts.diseaseSignals.includes('neurosurgery') || includesAny(factText, ['胶质', '脑肿瘤', 'WHO', 'IDH', 'MGMT'])
@@ -599,7 +583,8 @@ export const generateReport = async (
   submissionNo: string,
   options?: FreeGenerationOptions,
 ): Promise<GeneratedReport> => {
-  const match = getDiseaseMatch(input)
+  const history=caseFacts([input.basicInfo.chiefComplaint,input.basicInfo.careNeedOther].filter(Boolean).join('\n'))
+  const match = getDiseaseMatch(input,history)
   const medicalFacts = collectMedicalFactBundle(input.parsedFiles)
   const context: ReportContext = {
     input,
@@ -613,7 +598,7 @@ export const generateReport = async (
   const generate=()=>withExpertKnowledge('free', submissionNo, match.key, profile, async () => {
     const result = await trackGenerationPhase('aning', options, () =>
       generateAning(input, submissionNo, match.disease.label, {
-        specialty: match.key,
+        specialty: match.key, history, onProgress:options?.onProgress,
         medicalEvidence: summarizeMedicalFactBundle(medicalFacts),
         uploadStatus: medicalFacts.hasActionableFacts ? 'parsed' : input.uploadedFiles.length || input.parsedFiles.length ? 'unreadable' : 'none',
         guidance: patient.specialtyRules,
@@ -622,6 +607,7 @@ export const generateReport = async (
         urgent: patient.urgentRisk,
         mismatch: patient.mismatch,
       }))
+    await options?.onProgress?.('checking')
     if (!isLlmReportAlignedWithStructuredFacts(result, context))
       throw new Error('REPORT_FACT_MISMATCH')
     const {previewPeople,...content}=result
@@ -635,5 +621,7 @@ export const generateReport = async (
     entirelyFromKnowledge=!provider && stats.found>0
   })
   if(entirelyFromKnowledge)result.generatedBy='knowledge'
+  // Persist only the intent to check coverage, after shared pieces are saved.
+  if(declaredPlan(input.basicInfo))result.checkInsurance=true
   return result
 }

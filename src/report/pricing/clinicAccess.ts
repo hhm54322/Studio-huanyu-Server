@@ -1,3 +1,4 @@
+import { lungSurgicalVisit } from '../clinicalIntent.js'
 import { preservationVisit } from '../dentalVisit.js'
 import { shanghaiCentre } from './centreIdentity.js'
 import { cart } from './projects.js'
@@ -6,7 +7,6 @@ import { paediatricRequest } from './serviceTopics.js'
 import type { ArchiveIntake } from '../archiveReadiness.js'
 import type { Evidence } from './catalog.js'
 import { accessSources, isDentalGuide, type GuideKey } from './clinicGuideSources.js'
-import { isPublishedGuide } from './clinicPublication.js'
 export { accessSources, verifyAccess, type AccessId } from './clinicGuideSources.js'
 const clean=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/\s/g,'')
 import { sameCentre } from '../centreVolumes.js'
@@ -18,7 +18,7 @@ type Ref = NonNullable<Evidence['references']>[number]
 const key=(s:string)=>clean(s||'').replace(/[\p{P}]+/gu,'')
 const inList=(name:string,options:string[])=>options.some(v=>key(v)===key(name))
 const breastCare=/乳腺(?:外科|专科|肿瘤|疾病|癌)|乳癌|breast (?:surgery|specialist|tumou?r|cancer|lump|clinic|carcinoma)|mastologia|(?:câncer|cirurgia|nódulo) (?:de|da) mama|payudara/iu
-function resources(h:Site,topic:string):GuideKey[]{
+function resources(h:Site,topic:string,budget:GeneratedReport['aning']['budget']):GuideKey[]{
   if(!h?.name || !h.city)return []
   if(inList(h.city,['天津','天津市','Tianjin'])){
     if(inList(h.name,['天津市天津医院','天津医院','Tianjin Hospital','Tianjin Hospital, Tianjin','Tianjin Hospital of Tianjin',
@@ -46,7 +46,10 @@ function resources(h:Site,topic:string):GuideKey[]{
   if(sameCentre(h,'cicams'))return ['cicamsReview','idcicams']
   if(inList(h.city,['北京','北京市','Beijing','Pequim'])){
     if(inList(h.name,['北京大学肿瘤医院','Peking University Cancer Hospital','Hospital de Câncer da Universidade de Pequim',
-      'Rumah Sakit Kanker Universitas Peking','Hospital Kanser Universiti Peking']))return breastCare.test(topic) ? ['pkucApp','idbjcancer','pkuBreastCentre'] : ['pkucApp','idbjcancer']
+      'Rumah Sakit Kanker Universitas Peking','Hospital Kanser Universiti Peking'])){
+      if(lungSurgicalVisit(budget.disease,budget.standard))return ['pkucApp','idbjcancer','pkuThoracicSurgery']
+      return breastCare.test(topic) ? ['pkucApp','idbjcancer','pkuBreastCentre'] : ['pkucApp','idbjcancer']
+    }
     if(inList(h.name,['北京清华长庚医院','Beijing Tsinghua Changgung Hospital','Hospital Beijing Tsinghua Changgung',
        'Hospital Changgeng Tsinghua Beijing','Rumah Sakit Tsinghua Changgung Beijing','Rumah Sakit Umum Beijing Tsinghua Changgung',
        'Rumah Sakit Beijing Tsinghua Changgung','Rumah Sakit Changgeng Tsinghua Universitas Beijing']))return ['btIntl']
@@ -85,7 +88,7 @@ const subject=(b:GeneratedReport['aning']['budget'],need?:string)=>[b.standard,b
 export function clinicGuides(raw:unknown) {
   const a=(raw as GeneratedReport|undefined)?.aning
   if(!a?.budget?.standard || !Array.isArray(a.team?.hospitals) || triageOnly(a.budget))return []
-  return [...new Set(a.team.hospitals.flatMap(h=>resources(h,subject(a.budget,(raw as GeneratedReport).need))))]
+  return [...new Set(a.team.hospitals.flatMap(h=>resources(h,subject(a.budget,(raw as GeneratedReport).need),a.budget)))]
 }
 
 export function describeAccess(report:GeneratedReport,lang:PatientLanguage,refs:Ref[],input?:ArchiveIntake) {
@@ -102,10 +105,10 @@ export function describeAccess(report:GeneratedReport,lang:PatientLanguage,refs:
     if(items.length!==1)return false
     const [r]=items,meta=isDentalGuide(id)?departmental[id]:accessSources[id],age=Date.now()-Date.parse(r.checkedAt)
     return r.url===meta.url && /^[\da-f]{64}$/i.test(r.digest) && r.summary===meta.zh &&
-      r.summaryEn===meta.en && age>=0 && (age<=6*3600000 || (!isDentalGuide(id) && isPublishedGuide(id,r)))
+      r.summaryEn===meta.en && age>=0
   }
   for(const h of team.hospitals){
-    for(const id of resources(h,subject(budget,report.need)).filter(valid)){
+    for(const id of resources(h,subject(budget,report.need),budget).filter(valid)){
       switch(id){
         case 'idshca': case 'idcicams': case 'idbjcancer':
           h.levelLabel=institution
@@ -149,6 +152,27 @@ export function describeAccess(report:GeneratedReport,lang:PatientLanguage,refs:
             'Pusat layanan internasional membantu pendaftaran ke klinik spesialis eksekutif dan menyediakan panduan perawat. Tanyakan apakah bidang yang Anda butuhkan tersedia dan berapa biaya tambahannya.',
             'Pusat antarabangsa membantu menempah temu janji pakar melalui perkhidmatan khas dan menyediakan bimbingan jururawat. Tanya sama ada kepakaran yang diperlukan tersedia dan berapa caj tambahannya.')
           break
+        case 'pkuThoracicSurgery': {
+          if(lang!=='zh' && lang!=='en')break
+          const zh=lang==='zh'
+          const department=zh?'胸外一科':'Thoracic Surgery I'
+          h.highlight=zh?'肺部手术评估':'Lung surgery assessment'
+          h.profile=zh?'胸外一科开展肺癌手术，包括复杂肺癌手术和机器人辅助手术。':
+            'The thoracic surgery team performs lung cancer surgery, including complex and robot-assisted operations.'
+          // Update the department and its remit as a unit. An earlier
+          // medical oncology description may refer to the very same hospital.
+          h.tech=zh?'胸外科会结合影像和肺功能评估切除范围，并讨论如何评估淋巴结。':
+            'The thoracic surgery team can review imaging and lung function, discuss the extent of resection and explain lymph node assessment.'
+          h.fit=zh?'你想了解能否手术、手术对呼吸功能的影响，以及术后是否需要其他专科参与。':
+            'You want to understand whether surgery is feasible, how it may affect breathing and which other specialists might be needed afterwards.'
+          h.reason=zh?'可请胸外科结合影像、淋巴结情况和肺功能评估能否手术、切除范围，以及是否需要肿瘤内科参与讨论。':
+            'Ask the thoracic surgeon how the scans, lymph node findings and lung function affect whether surgery is possible, how much lung to remove and whether to involve medical oncology.'
+          h.choiceSummary=[h.name,h.reason].join(' · ')
+          h.contacts=[department]
+          // The public view has already removed personal identities.
+          if(h.doctors?.[0])h.doctors[0].department=department
+          break
+        }
         case 'pkuBreastCentre':
           h.highlight=tx('保乳与乳房重建评估','Breast conservation and reconstruction','Conservação e reconstrução da mama',
             'Konservasi dan rekonstruksi payudara','Pemuliharaan dan pembinaan semula payudara')
@@ -215,7 +239,7 @@ export function describeAccess(report:GeneratedReport,lang:PatientLanguage,refs:
         case 'dzLuohu': case 'dzFumin': case 'dzOrtho': {
           h.levelLabel=institution
           h.level=tx('口腔门诊','Dental clinic','Clínica odontológica','Klinik gigi','Klinik pergigian')
-          const both=id!=='dzOrtho' && valid('dzFumin') && valid('dzLuohu') && resources(h,subject(budget,report.need)).includes('dzLuohu')
+          const both=id!=='dzOrtho' && valid('dzFumin') && valid('dzLuohu') && resources(h,subject(budget,report.need),budget).includes('dzLuohu')
           h.profile=both?tx('罗湖店有种植修复方向，福民店有种植和牙周手术方向。先说明还需处理哪些牙，再选门店。',
             'Luohu offers implant restoration. Fumin covers implants and periodontal surgery. Describe which teeth need care before choosing a branch.',
             'Luohu oferece reabilitação com implantes. Fumin atende casos de implantes e cirurgia periodontal. Informe quais dentes precisam de cuidados antes de escolher a unidade.',

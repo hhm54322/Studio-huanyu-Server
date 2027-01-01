@@ -1,6 +1,10 @@
+import { splitVisitTreatment } from './pricing/visitTreatment.js'
+import { separatePathCharges, separateDeclaredAlternative } from './pricing/exclusivePaths.js'
+import { priceConsultationBeforeSurgery } from './pricing/initialConsultation.js'
+import { reconcileInclusions } from './includedServices.js'
 import { splitCellConditions } from './pricing/conditionalServices.js'
 import {reconcileStages} from './pricing/stageBudget.js'
-import { alignOptionalCopy, deferredVisitItem, dependentVisit } from './pricing/visitItems.js'
+import { alignOptionalCopy, deferredVisitItem, dependentVisit, markDeferredTherapy } from './pricing/visitItems.js'
 import {reconcileCourse, separateParticleOptions} from './pricing/courseBudget.js'
 import { removeImportedAmounts, reconcileJointEpisode } from './pricing/episode.js'
 import { applyVisitSheet } from './pricing/providerSheet.js'
@@ -111,6 +115,7 @@ function reconcileExtras(b: Quote, labels: typeof billing[keyof typeof billing])
 
 // The initial model draft and previously saved budgets share this partition.
 export function separateVisitOptions(b:Quote,locale:string) {
+  markDeferredTherapy(b,locale)
   const separated=splitCellConditions(b,locale as keyof typeof copy)
   const reserve = /^(?:conditional reserve|optional reserve|仅作备用|仅为预备金|reserva condicional|dana cadangan bersyarat|rizab bersyarat)/i
   const options = b.medical.filter(row => row.billing === 'conditional' ||
@@ -133,8 +138,36 @@ export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evi
   const terms = billing[locale as keyof typeof billing]
   const records = evidence?.records ?? []
   const notices = chargeCopy[locale as keyof typeof chargeCopy]
-  alignBundleScope(b, locale as keyof typeof billing)
+  const duplicateChoice = separateDeclaredAlternative(b)
+  const phasesSeparated = !evidence?.budgetBasis?.source && splitVisitTreatment(b,locale,need)
+  const separatedPaths = separatePathCharges(b,locale)
   const before = b.medical.length
+  // "Zero if not needed" and "included elsewhere or billed separately"
+  // mix different scenarios. Never add a conditional upper endpoint to a
+  // routine service. Preserve uncertain mandatory charges in the subtotal.
+  let zeroBased=false
+  for(const row of [...b.medical]) {
+    if(row.cny?.[0]!==0)continue
+    row.cny=null
+    zeroBased=true
+    if(!b.extras || b.extras.length>=16 || !b.medical.some(x=>x.cny && x.cny[0]>0))continue
+    const optional=/^(?:zero if|no charge if|若[^。；]{1,18}(?:为零|不产生|不收费))/i.test(row.note)
+    const excluded=/不含|不包括|另计|excludes?|excluding|does not include/i
+    const scope=(b.standardNote||'').split(excluded).slice(1).map(x=>x.split(/[。.;；]/)[0]).join(' ')
+    const coveredByExclusion=scope.includes(row.item) ||
+      (/^(?:implants?|植入物|假体)(?: and |及|与|$)/i.test(row.item) && /implants?|植入物|假体/i.test(scope))
+    if(!optional || !coveredByExclusion)continue
+    const detail=row.note.replace(/^(?:zero if|no charge if)[^.;]+[.;]\s*/i,'')
+    b.medical=b.medical.filter(r=>r!==row)
+    if(!b.extras.some(r=>r.item===row.item))
+      b.extras.push({...row,note:detail.replace(/^[a-z]/,c=>c.toUpperCase()),billing:'conditional'})
+  }
+  if(b.alternativeCny?.[0]===0){
+    b.alternativeCny=null
+    zeroBased=true
+  }
+  const inclusionsChanged=reconcileInclusions(b.medical,locale)
+  alignBundleScope(b, locale as keyof typeof billing)
   if (b.extras) {
     const draft = {medical:b.medical,extras:b.extras,standardNote:b.standardNote || ''}
     separateConditionalFees(draft)
@@ -217,7 +250,8 @@ export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evi
   const office = beijing && priceOfficeVisit(b,lang,evidence,need)
   const particles=separateParticleOptions(b,lang,evidence,need)
   const stages=reconcileStages(b,lang,evidence,need)
-  return !!(office || particles || stages || retired || course || joint || posted || repriced || before !== b.medical.length || changed || revised)
+  const consultation=priceConsultationBeforeSurgery(b,lang,need)
+  return !!(duplicateChoice || phasesSeparated || separatedPaths || zeroBased || consultation || inclusionsChanged || office || particles || stages || retired || course || joint || posted || repriced || before !== b.medical.length || changed || revised)
 }
 
 export function describeDual(b: Quote, locale: string) {

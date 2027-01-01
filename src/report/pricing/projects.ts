@@ -5,6 +5,7 @@ import {
   serviceGroups,
   type Group,
 } from './departmentFees.js'
+import { oralCancer } from './serviceTopics.js'
 import type { Tariff } from './catalog.js'
 
 export const hip =
@@ -15,8 +16,13 @@ export const spine =
   /腰椎|椎间孔镜|椎间盘镜|脊柱|椎管减压|椎间融合|lombar|lumbal|lumbar|spinal|discectomy|\b(?:PLIF|TLIF|OL[L]?IF|PELD|UBE)\b/i
 export const cart =
   /CAR[\s‐‑–-]?T(?:细胞|\b)|嵌合抗原受体|阿基仑赛|瑞基奥仑赛|axicabtagene|relmacabtagene/i
-export const dental =
-  /牙科|口腔|牙弓|种植牙|种植体|单颌|(?:dentes?|dentári[ao]s?).{0,90}\bimplantes?\b|\bimplantes?\b.{0,70}(?:dentes?|dentári[ao]s?)|implantes? (?:dent[áa]rios?|convencionais)|implan gigi|gigi implan|植体固定|种植修复|牙列|全口缺牙|半口缺牙|dental|full[ -]arch|edentulous|all[ -]?on[ -]?[46]/i
+const dentalService =
+  /牙科|口腔|牙弓|种植牙|种植体|单颌|(?:dentes?|dentári[ao]s?).{0,90}\bimplantes?\b|\bimplantes?\b.{0,70}(?:dentes?|dentári[ao]s?)|implantes? (?:dent[áa]rios?|convencionais)|implan gigi|gigi implan|植体固定|种植修复|牙列|全口缺牙|半口缺牙|\bdental\b|full[ -]arch|edentulous|all[ -]?on[ -]?[46]/i
+// An oral tumour, even with a mention of reconstructive implants, is
+// outside the scope of standard dental packages.
+export const dental = {
+  test: (text: string) => dentalService.test(text) && !oralCancer.test(text),
+}
 export const radiation =
   /鼻咽|头颈|前列腺癌|胰腺癌|肺癌|肝癌|乳腺癌|nasopharyngeal|head.{0,8}neck|(?:prostate|pancrea\w*|breast|lung|liver)[ _-](?:cancer|carcinoma)|放疗|放射治疗|质子|重离子|IMRT|radiotherapy|proton (?:beam|therapy)|(?:carbon|heavy)[ -]?ion/i
 const lumbar =
@@ -308,7 +314,9 @@ export type ProjectId = keyof typeof projects
 export function visible(doc: string) {
   return doc
     .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<[^>]*>/g, ' ')
+    // A numeric inequality such as P<0.001 in a trial abstract is text.
+    // It must not swallow the outcome up to the next HTML element.
+    .replace(/<(?:\/?[a-zA-Z]|[!?])[^>]*>/g, ' ')
     .replace(/&nbsp;|&#160;/gi, ' ')
     .replace(/&pound;|&#163;|&#xA3;/gi, '£')
     .replace(/&(?:ndash|#8211);/g, '–')

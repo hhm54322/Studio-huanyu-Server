@@ -24,17 +24,12 @@ test('one structured pipeline for every intake, including package prices, urgenc
   let patchedDuration = false
   let shortPatches = 0
   let incompleteNotes = 0
+  let exerciseSurgicalConflict = false
+  let surgicalBudgets = 0
   let scopeMode: 'off' | 'fix' | 'repeat' = 'off'
   let scopeRepairs = 0
-  let wrongMethod = false
-  let invalid = false
-  let worldCalls = 0
-  let repairWorld = false
-  let repairedWarnings = 0
   let missingGuideLines = 0
   const guideRetries: number[] = []
-  let interruptComparison=false
-  const routeBatches:string[][]=[]
   const prompts: {system:string; facts:Record<string,any>}[]=[]
   t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
     const { messages } = JSON.parse(String(options.body))
@@ -45,9 +40,9 @@ test('one structured pipeline for every intake, including package prices, urgenc
     if(facts.reviewLines) return Response.json({choices:[{message:{content:'{"edits":[]}'}}]})
     if(facts.requiredJSON){
       const rows=(n:number)=>repeat(n,i=>['问题'+'甲乙丙丁戊己庚'[i],'解答'])
-      const guide={courseTitle:'检查周期',timingLabels:['按阶段','按预约','复诊决定'],captions:['检查范围','行程安排','提前预约门诊','分步评估'],
-        opening:facts.facts.score==null?(facts.facts.urgent?'在中国，牙体牙髓科可结合检查和牙片判断牙根是否受累、患牙能否保留。':'先核实专科能否接诊。'):'可行性评分为'+facts.facts.score+'分',priority:facts.facts.urgent?'牙髓是否感染会影响补牙还是根管治疗的选择。':'先咨询',next:facts.facts.urgent ? '现在可咨询国内专科医生，了解保牙的费用和复诊次数。' : '先确认手头材料能否用于付费专业版，核对费用并匹配医院。',uncertainty:'还需面诊',
-        interpretation:repairWorld?['问清检查费是否包括报告解读。','修正二','修正三']:['一','二','三'],timeline:repeat(4,()=>({...task,time:'预约'})),duration:'行程摘要',
+      const guide={courseTitle:'检查周期',captions:['检查范围','行程安排','提前预约门诊','分步评估'],
+        opening:facts.facts.score==null?(facts.facts.urgent?'在中国，牙体牙髓科可结合检查和牙片判断牙根是否受累、患牙能否保留。':'先核实专科能否接诊。'):'可行性评分为'+facts.facts.score+'分',priority:exerciseSurgicalConflict?'本次预算含手术和麻醉，住院天数会影响费用。在华停留需预留术前评估、住院和复查时间，医生评估恢复情况后才能决定返程日期。':facts.facts.urgent?'牙髓是否感染会影响补牙还是根管治疗的选择。':'先咨询',next:facts.facts.urgent ? '现在可咨询国内专科医生，了解保牙的费用和复诊次数。' : '先确认手头材料能否用于付费专业版，核对费用并匹配医院。',uncertainty:'还需面诊',
+        interpretation:['一','二','三'],timeline:repeat(4,()=>({...task,time:'预约'})),duration:'行程摘要',
         faq:[['语言不通怎么办？','预约时可说明翻译需求。'],['需要多少费用？','先分开看医疗费和生活预算。'],['还有额外收费吗？','问清哪些检查另算。'],['怎么选医院？','找能接诊的科室。'],['比较什么方案？','请医生判断是否适合。'],['如何复查？','与当地医生约好复诊。'],['何时出发？','先确认预约。']],family:[...rows(2),['自己','轮换休息']],serviceIntro:['先看材料','当面交流','联合讨论']}
       if (missingGuideLines && facts.requiredJSON.interpretation) {
         assert.deepEqual(Object.keys(facts.requiredJSON.interpretation), ['compare', 'tradeoff', 'question'])
@@ -61,36 +56,26 @@ test('one structured pipeline for every intake, including package prices, urgenc
       return Response.json({choices:[{message:{content:JSON.stringify(guide)}}]})
     }
     let result
-    if (facts.correctionContext?.fields?.includes('warning')) {
-      repairedWarnings++
-      assert.deepEqual(facts.correctionContext.fields,['warning'])
-      assert.deepEqual(facts.outputKeys.root,['warning'])
-      assert.doesNotMatch(sys,/waitSummary|interpretation/)
-      assert.ok(facts.correctionContext.routes.length>=2)
-      result={interpretation:['不可覆盖'],routes:[],warning:'各地均按一次门诊计算。'}
-    } else if (facts.mandatoryRows) {
-      worldCalls++
-      if (interruptComparison) {
-        routeBatches.push(facts.mandatoryRows.map((r:{country:string})=>r.country))
-        if(routeBatches.length===1)return Response.json({choices:[{finish_reason:'abort',message:{content:'{"routes":['}}]})
-      }
-      result = {
-        warning:repairWorld ? undefined : '核实', interpretation:repairWorld ? null : ['一','二','三'],
-        routes:facts.mandatoryRows.slice(invalid ? 1 : 0).map(({ country, method }: {country:string;method:string}) => ({
-          country, method:wrongMethod ? '肺叶切除' : method, currency:'USD', local:null,usd:null,tech:'核对',wait:'预约',days:null,
-          outcome:'依据不足',experience:'翻译',scores:[null,5,null,null,4],
-        })),
-      }
-    } else if (facts.requiredShape) {
+    if (facts.requiredShape) {
       result = {
         disease:facts.disease, message:'先评估',next:'核实资料',uncertainty:'需面诊',
         schedule:{trips:[[3,3]],arrival:null,treatmentDays:[1,1],continuous:true},stay:'三天',stayDays:3,firstVisit:'按预约',course:'门诊',standard:'检查',standardNote:'含检查',standardDescription:'说明检查目的',
         alternative:'复查',alternativeNote:'按需',alternativeCny:null,medical:[line],extras:[],
         factors:{access:25,pathway:16,logistics:12,readiness:9},
-        living:repeat(4,i=>({...line,item:['住宿','交通','餐饮','签证保险'][i],cny:[50,80]})), costAdvice:'追加检查时可能另收费。',reminders:['涵盖初诊时的评估。','补充检查可能增加费用。','交通费另算。'],
+        living:repeat(4,i=>({item:['住宿','交通','餐饮','签证保险'][i],cny:[50,80],note:['按一晚估算','市内公交','一日三餐','单次预留'][i]})), costAdvice:'追加检查时可能另收费。',reminders:['涵盖初诊时的评估。','补充检查可能增加费用。','交通费另算。'],
+      }
+      if(exerciseSurgicalConflict){
+        surgicalBudgets++
+        Object.assign(result,{
+          disease:'肺腺癌',standard:'胸腔镜肺叶切除术',standardNote:'自费估算，含手术费和麻醉费。其他项目另计。',
+          medical:[{item:'胸腔镜肺叶切除术',note:'按次计费，含麻醉。',cny:[82000,121000]}],
+          alternative:'立体定向体部放疗加术后辅助靶向治疗',alternativeCny:[42200,99600],
+          alternativeNote:'全疗程照射，不含手术。',alternativeDescription:'不手术时选择放疗。',
+          reminders:['手术和麻醉。','术中情况影响费用。','术后用药另计。'],course:'手术住院',
+        })
       }
     } else if (facts.outputKeys?.root?.some((key:string) => ['hospitals','selection'].includes(key))) {
-      const candidates = facts.reviewedCentres ?? repeat(3,i=>({name:'医院'+i,city:'上海'}))
+      const candidates = facts.reviewedCentres ?? [{name:'复旦大学附属中山医院',city:'上海'}]
       result = {selection:'按需', hospitals:candidates.map(({name,city}: {name:string;city:string})=>({
         name,city,level:'专科',volume:'专科',wait:'预约',fee:'询价',profile:'机构',tech:'技术',mdt:'会诊',
         international:'翻译',fit:'复查',choiceSummary:'复查可咨询该院',contacts:['门诊'],reason:'专科',doctors:[doctor],
@@ -162,12 +147,21 @@ test('one structured pipeline for every intake, including package prices, urgenc
     assert.equal(result.generatedBy,'llm')
     assert.deepEqual(data.world.routes[0].local,[1000,1500])
     assert.deepEqual(data.world.routes.map(r=>r.method), [data.budget.standard,data.budget.alternative,data.budget.standard,data.budget.alternative])
-    assert.equal(data.budget.score,null)
-    assert.equal(data.budget.scoreBasis?.version,4)
+    assert.ok(Number.isInteger(data.budget.score))
+    assert.equal(data.budget.scoreBasis?.version,5)
+    assert.doesNotMatch(data.budget.message,/可行性评分/)
+    if(purpose==='dental')assert.equal(data.budget.score,0)
     assert.equal(result.score,data.budget.score)
     assert.equal(data.budget.standardDescription,'说明检查目的')
-    assert.equal(data.team.hospitals[0].choiceSummary,'复查可咨询该院')
-    assert.deepEqual(data.team.hospitals[0].contacts,['门诊'])
+    if (purpose==='nasopharyngeal_cancer') {
+      assert.deepEqual(data.team.hospitals.map(site=>site.name),
+        ['中山大学肿瘤防治中心','复旦大学附属肿瘤医院','中国医学科学院肿瘤医院'])
+      assert.match(data.team.hospitals[0].choiceSummary!,/鼻咽/)
+      assert.ok(data.team.hospitals.every(site=>site.doctors.length>0&&site.doctors[0].department))
+    } else {
+      assert.equal(data.team.hospitals[0].choiceSummary,'复查可咨询该院')
+      assert.deepEqual(data.team.hospitals[0].contacts,['门诊'])
+    }
     assert.equal(data.team.coordination,'分工协作')
     assert.equal(data.team.requiredRecords,'已有病历')
     assert.equal(data.team.requiredTests,undefined)
@@ -183,6 +177,22 @@ test('one structured pipeline for every intake, including package prices, urgenc
       assert.doesNotMatch(data.budget.message,/先在当地|安排跨境/)
     }
   }
+  const {freeView}=await import('../partners/freeView.js')
+  const insured=input('breast_cancer')
+  insured.basicInfo.insurance='AIA (亚太)'
+  const withPlan=await generateReport(insured,'QA')
+  assert.equal(withPlan.checkInsurance,true)
+  const opened=freeView(withPlan,'zh') as typeof withPlan
+  assert.match(opened.aning.budget.patientReminders!.join(' '),/按自费估算.*保单/)
+  assert.equal(opened.checkInsurance,undefined)
+  assert.doesNotMatch(JSON.stringify(opened),/AIA|保险报销.{0,5}\d+%|直付网络|Coverage results|Direct Pay/)
+  const selfPay=input('breast_cancer')
+  selfPay.basicInfo.insurance='无保险/自费'
+  const paidByPatient=await generateReport(selfPay,'QA')
+  assert.equal(paidByPatient.checkInsurance,undefined)
+  const reopened=freeView(paidByPatient,'zh') as typeof paidByPatient
+  assert.doesNotMatch(JSON.stringify(reopened),/具体保单|语言障碍|不会中文|中文沟通有障碍|直付网络|Coverage results|Direct Pay/)
+  assert.deepEqual(reopened.aning.budget.medical,opened.aning.budget.medical)
   scopeMode='fix'
   const corrected = aningSchema.parse((await generateReport(input('dental'),'QA')).aning)
   assert.equal(scopeRepairs,1)
@@ -221,13 +231,6 @@ test('one structured pipeline for every intake, including package prices, urgenc
   uploaded.parsedFiles.push({originalName:'QA',mimeType:'text/plain',parser:'test',status:'failed',text:'',summary:'',metadata:{}})
   assert.ok((await generateReport(uploaded, 'QA')).aning)
   assert.equal(uploadStatus, 'unreadable')
-  repairWorld = true
-  const patchedWorld = (await generateReport(input('dental'),'QA')).aning!
-  assert.equal(repairedWarnings,1)
-  assert.equal(patchedWorld.world.interpretation[0],'问清检查费是否包括报告解读。')
-  assert.ok(patchedWorld.world.routes.length >= 2)
-  assert.ok(!patchedWorld.world.warning.includes('不可覆盖'))
-  repairWorld = false
   missingGuideLines = 3
   const repairedGuide = await generateReport(input('dental'), 'QA')
   assert.deepEqual(guideRetries, [0, 1, 2])
@@ -237,31 +240,28 @@ test('one structured pipeline for every intake, including package prices, urgenc
   await assert.rejects(generateReport(input('dental'), 'QA'), /REPORT_COPY_STRUCTURE: interpretation/)
   assert.equal(missingGuideLines, 1)
   missingGuideLines = 0
-  interruptComparison=true
   const multiple=input('dental')
   multiple.selectedRegions=['north_america','japan_korea']
   const rebuilt=(await generateReport(multiple,'QA')).aning!.world
-  assert.equal(routeBatches.length,3)
-  assert.deepEqual([...routeBatches[1],...routeBatches[2]],routeBatches[0])
-  assert.equal(routeBatches[1].length%2,0)
-  assert.deepEqual(rebuilt.routes.map(r=>r.country),routeBatches[0])
   assert(rebuilt.routes.every(r=>r.days===null && r.scores.every(score=>score===null)))
-  interruptComparison=false
-  wrongMethod = true
-  await assert.rejects(generateReport(input('lung_cancer'),'QA'), /Invalid report section world/)
-  wrongMethod = false
-  invalid = true
-  worldCalls = 0
-  await assert.rejects(generateReport(input('dental'),'QA'), /Invalid report section world/)
-  assert.equal(worldCalls,2)
-
-  // Inspect what actually reaches the chat adapter, including retries and
-  // second batches. Match by the payload contract, never a word in the prose.
+  assert.deepEqual(rebuilt.routes.map(r=>r.country),['中国','中国','美国','美国','日本','日本'])
+  assert.ok(rebuilt.routes.slice(2).every(r=>r.local===null && r.usd===null))
+  assert.ok(prompts.every(p=>!p.facts.mandatoryRows))
+  exerciseSurgicalConflict = true
+  const surgery=input('lung_cancer')
+  surgery.basicInfo.chiefComplaint='肺腺癌IIB期 T2bN1M0，未做手术，拟评估手术住院预算、科室及停留时间。'
+  const operated=aningSchema.parse((await generateReport(surgery,'QA-SURGERY')).aning)
+  assert.equal(surgicalBudgets,1)
+  assert.equal(operated.budget.standard,'胸腔镜肺叶切除术')
+  assert.deepEqual(operated.budget.medical[0].cny,[82000,121000])
+  assert.equal(operated.budget.alternativeCny,null)
+  assert.doesNotMatch(JSON.stringify(operated),/立体定向体部放疗加术后辅助靶向治疗|42200|99600/)
+  exerciseSurgicalConflict = false
   const passes = new Set<string>()
   for (const {system,facts} of prompts) {
     if(facts.context?.specialty){
       assert.deepEqual(Object.keys(facts.context).sort(),
-        ['guidance','materials','medicalEvidence','mismatch','priorities','specialty','uploadStatus','urgent'])
+        ['caseFacts','guidance','materials','medicalEvidence','mismatch','priorities','specialty','uploadStatus','urgent'])
       assert.doesNotMatch(JSON.stringify(facts.context),/可参考的数值线索|按当前病种、治疗强度和资料完整度生成区间/)
     }
     const policy = [system,facts.comparisonScope,facts.context?.guidance,facts.context?.priorities,
@@ -278,14 +278,6 @@ test('one structured pipeline for every intake, including package prices, urgenc
         passes.add('budget repair')
         assert.deepEqual(Object.keys(facts.requiredShape).sort(), [...facts.correctionContext.fields].sort())
         assert.doesNotMatch(system,/以下键全部必填|请完整重写/)
-      }
-    } else if (facts.mandatoryRows) {
-      passes.add('world')
-      assert.doesNotMatch(system,/selection|reviewedCentres|三条结论|补写解读/)
-      if (!facts.outputKeys.root.includes('warning')) {
-        passes.add('split')
-        assert.deepEqual(facts.outputKeys.root,['routes'])
-        assert.doesNotMatch(system,/waitSummary/)
       }
     } else if (facts.requiredPathway) {
       passes.add('pathway')
@@ -310,6 +302,6 @@ test('one structured pipeline for every intake, including package prices, urgenc
       assert.match(system,/edits/)
     }
   }
-  for (const name of ['budget','budget repair','world','split','hospitals','pathway',
+  for (const name of ['budget','budget repair','hospitals','pathway',
     'pathway repair','guide','guide repair','review']) assert.ok(passes.has(name),name)
 })

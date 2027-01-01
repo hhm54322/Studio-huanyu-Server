@@ -102,19 +102,19 @@ test('the duration card uses the exact source of the period and cannot change tr
     reference: period,
   }
   const invalid = (title: string, quotes = evidence) =>
-    reviewCopy({ courseTitle: title }, 86, 'zh', '', [], false, plan, false, quotes).includes(
+    reviewCopy({ courseTitle: title }, 'zh', '', [], false, plan, false, quotes).includes(
       'courseTitle',
     )
   assert.ok(invalid('植入至最终修复周期'))
   assert.ok(invalid('术后复诊周期'))
   assert.ok(!invalid(formatPeriodTitle('从临时桥到最终修复的间隔周期', true)))
   assert.ok(
-    reviewCopy({ courseTitle: '同步放化疗周期' }, 86, 'zh', '', [], false, undefined, false, [
+    reviewCopy({ courseTitle: '同步放化疗周期' }, 'zh', '', [], false, undefined, false, [
       '调强放疗需5至7周',
     ]).includes('courseTitle'),
   )
   assert.ok(
-    !reviewCopy({ courseTitle: '调强放疗周期' }, 86, 'zh', '', [], false, undefined, false, [
+    !reviewCopy({ courseTitle: '调强放疗周期' }, 'zh', '', [], false, undefined, false, [
       '调强放疗需5至7周',
     ]).includes('courseTitle'),
   )
@@ -138,7 +138,7 @@ test('FAQ topics stay in display order and a missing answer cannot silently shif
     topics.map((q) => [q, '内容']),
   )
   delete answer.itinerary
-  assert.ok(reviewCopy({ faq: readFaq(answer) }, 90, 'zh', '').includes('faq'))
+  assert.ok(reviewCopy({ faq: readFaq(answer) }, 'zh', '').includes('faq'))
 })
 
 const options = {
@@ -262,9 +262,9 @@ test('a missing upload or supported treatment cadence cannot be changed into an 
 
 test('reject drafting directions that leaked into a patient caption or service recommendation', () => {
   const captions = ['费用', '行程', '预约时开头请告知可到院日期', '节奏']
-  assert(reviewCopy({ captions }, 88, 'zh', '').includes('captions'))
+  assert(reviewCopy({ captions }, 'zh', '').includes('captions'))
   captions[2] = '预约时请告知可到院日期'
-  assert(!reviewCopy({ captions }, 88, 'zh', '').includes('captions'))
+  assert(!reviewCopy({ captions }, 'zh', '').includes('captions'))
 })
 
 test('a late section cannot start another paid request after the report has failed', async (t) => {
@@ -380,6 +380,38 @@ test('a tariff window cannot trigger a paid timing review or be quoted as a cour
   )
 })
 
+test('a review may echo its own positions without turning indexes into medical figures', async () => {
+  for (const locale of ['zh', 'en'] as const) {
+    const zh = locale === 'zh'
+    const rows = Array.from({length: 72}, () => ({note: zh ? '核对费用。' : 'Check the fees.'}))
+    const next = zh ? '请问清楚初诊费包含哪些服务。' : 'Ask what the first visit includes.'
+    let calls = 0
+    await auditGuide({ rows }, {}, locale, () => [], async ({messages}) => {
+      calls++
+      const {reviewLines} = JSON.parse(messages[1].content)
+      return JSON.stringify({edits: reviewLines.map(([id, position, original]: [number,string,string]) =>
+        ({id, text: position + (zh ? '：' : ': ') + (id === 3 ? next : original)}))})
+    })
+    assert.equal(calls, 1)
+    assert.equal(rows[3].note, next)
+    assert.ok(rows.every(({note}) => !note.includes('rows.')))
+  }
+})
+
+test('position recovery cannot authorize an amount, move a correction or expose a field name', async () => {
+  for (const bad of ['rows.1：费用为1元。', 'rows.0：错误归属。', 'rows.1：']) {
+    const rows = ['先核对病史。', '请询问费用。', '先确认日期。']
+    const seen: number[][] = []
+    await auditGuide({rows}, {}, 'zh', () => [], async ({messages}) => {
+      const {reviewLines} = JSON.parse(messages[1].content)
+      seen.push(reviewLines.map(([id]: [number]) => id))
+      return JSON.stringify({edits: [{id: 1, text: seen.length === 1 ? bad : 'rows.1：请问初诊多少钱？'}]})
+    })
+    assert.deepEqual(seen, [[0,1,2], [1]])
+    assert.deepEqual(rows, ['先核对病史。','请问初诊多少钱？','先确认日期。'])
+  }
+})
+
 test('the final text review cannot reintroduce excluded, priced items', async () => {
   const copy = { budgetCopy: { patientReminders: ['已含复查。', '费用为估算。', '交通另计。'] } }
   const facts = {
@@ -432,7 +464,8 @@ test('malformed full review rechecks every slot and commits both groups together
     const {reviewLines}=JSON.parse(messages[1].content)
     counts.push(reviewLines.length)
     assert.equal(sections.lines[0],'Original line 0')
-    if(counts.length===1) return '{"edits":[{"id":1,"text":"bad","reason":"unexpected"}]}'
+    // Conflicting replacements are ambiguous. A separate explanatory reason is harmless.
+    if(counts.length===1) return '{"edits":[{"id":1,"text":"bad","replacement":"different"}]}'
     return JSON.stringify({edits:[{id:reviewLines[0][0],text:'Reviewed'}]})
   })
   assert.deepEqual(counts,[80,40,40])
@@ -455,4 +488,52 @@ test('review booking questions without erasing negation or mistaking care durati
   assert.equal(routes[0].tech,'Pathology processing takes 2 days.')
   assert.equal(routes[1].wait,'No guaranteed appointments.')
   assert.equal(routes[2].wait,'No waiting time is available.')
+})
+
+test('verified intake identifiers are accepted throughout narrative checks, while quantities and altered codes fail', () => {
+  const intake = '乳腺癌，临床分期 T2N1M0。'
+  for (const [key,text] of [
+    ['opening', '可向专科咨询 T2N1M0 分期对应的治疗选择。'],
+    ['priority', '带上手头已有的分期资料，让医生复核 T2N1M0。'],
+    ['uncertainty', '如果复核结果与 T2N1M0 不同，治疗选择也会改变。'],
+  ]) {
+    const invalid=(s:string)=>reviewCopy({[key]:s},'zh',intake).includes(key as 'opening')
+    assert(!invalid(text))
+    assert(invalid(text.replace('T2N1M0','T2N0M0')))
+    assert(invalid(text+' 需 900 元。'))
+  }
+})
+
+test('opening, priority and FAQ share the same intake-backed identifier checks', () => {
+  for (const [marker,code] of [['EGFR','L858R'],['BRAF','V600E'],['KRAS','G12C'],['','HER2'],['','BRCA1']]) {
+    const subject = (marker + ' ' + code).trim()
+    for (const loc of ['zh','en'] as const) {
+      const text = loc==='zh'
+        ? '来华可评估治疗方案。'+subject+'检测结果有助于专科医生判断后续用药。'
+        : 'A review of the '+subject+' result can help the team discuss treatment options.'
+      const invalid = (s:string) => reviewCopy({opening:s},loc,subject).includes('opening')
+      assert(!invalid(text),text)
+      assert(invalid(text.replace(code,'X915Z')))
+      assert(invalid(text+(loc==='zh'?'费用为800元。':'The fee is USD 800.')))
+      assert(invalid(text+(loc==='zh'?'要等15天。':'Allow 15 days.')))
+    }
+  }
+  const full = '专科医生可以和你讨论不同的治疗方案，结合既往的治疗记录和检查结果评估下一步安排。能否在一次行程中完成相关的评估和治疗，要看检查是否齐全、身体情况和医院安排。'
+  assert(full.length>75)
+  assert(!reviewCopy({opening:full},'zh','').includes('opening'))
+})
+
+test('a transport interruption on one correction does not restart unrelated sections', async () => {
+  const draft = { captions: ['费用分布','初诊和后续分开','等候期','治疗安排'], opening:'可以先咨询。' }
+  const counts:number[]=[]
+  await auditGuide({draft},{},'zh',()=>draft.captions[2]==='等候期'?['captions']:[],async({messages})=>{
+    const req=JSON.parse(messages[1].content)
+    counts.push(req.reviewLines.length)
+    if(counts.length===1)return '{"edits":[{"id":4,"text":"可先问专科医生。"}]}'
+    if(counts.length===2)throw Error('Incomplete medical response')
+    return '{"edits":[{"id":2,"text":"请门诊确认初诊日期"}]}'
+  },['captions'])
+  assert.deepEqual(counts,[5,1,1])
+  assert.equal(draft.opening,'可先问专科医生。')
+  assert.equal(draft.captions[2],'请门诊确认初诊日期')
 })

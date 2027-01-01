@@ -14,7 +14,6 @@ import { dataDir } from './refresh.js'
 type Review = { revision:string; checkedAt:string; digest:string|null }
 type Register = Partial<Record<AccessId,Review>>
 type Stamp = { digest:string; checkedAt:string }
-const period = 30 * 86400000
 const revision = (id:AccessId) => createHash('sha256').update(JSON.stringify(accessSources[id])).digest('hex')
 export const guideIds=Object.keys(accessSources) as AccessId[]
 const file = () => join(dataDir(),'clinic-guides.json')
@@ -48,7 +47,7 @@ export function publishedGuides(requested:string[],register?:Register,now=Date.n
   const entries=register ?? (current??=load())
   return [...new Set(requested)].filter(accessSource).flatMap(id=>{
     const entry=entries[id]
-    if(!entry?.digest || !shape(id,entry,now) || now-Date.parse(entry.checkedAt)>period)return []
+    if(!entry?.digest || !shape(id,entry,now))return []
     const {url,zh,en}=accessSources[id]
     return [{id,url,checkedAt:entry.checkedAt,digest:entry.digest,summary:zh,summaryEn:en}]
   })

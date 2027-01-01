@@ -185,3 +185,145 @@ test('the assessment is a distinct decision with priced, separate, pre-treatment
     assert.match(b.standardNote,/小计不含新辅助用药/)
   }
 })
+
+test('archived symptoms alone cannot establish that an operation or preoperative testing is needed',()=>{
+  const r=flat()
+  r.disease='乳腺癌'
+  r.need='乳房有个肿块，想了解费用'
+  r.plan.costBreakdown={coreMedical:{items:[{item:'术前检查与病理复核',cost:'CNY 2800',note:'乳腺术前检查'}]}} as typeof r.plan.costBreakdown
+  importArchiveItems(r,'zh',{visitPurpose:'breast_cancer',chiefComplaint:r.need})
+  assert.equal(r.aning.budget.standard,'专科初诊')
+  assert.doesNotMatch(JSON.stringify(r.aning.budget.medical),/术前|2800/)
+})
+
+test('an old missing hospital can use a verified clinical service but never a different diagnosis, site or invalid record',async()=>{
+  const {restoreReferral}=await import('./archiveInput.js')
+  const {departmental}=await import('./pricing/departmentProfiles.js')
+  for(const [id,condition,dept]of [['pkuUrology','prostate cancer',/urolog/i],['pkuDigestive','colorectal cancer',/gastrointestinal/i]] as const){
+    const p=departmental[id]
+    const ref={id,url:p.url,digest:'b'.repeat(64),summary:p.zh,summaryEn:p.en,checkedAt:new Date().toISOString()}
+    const request='Diagnosed with '+condition
+    const r=flat()
+    r.hospitals=[]
+    importArchiveItems(r,'en')
+    r.aning.team.hospitals=[]
+    const before=JSON.stringify(r.aning.budget)
+    for(const alt of [request+' at Ruijin Hospital','My father had '+condition,'No history of '+condition,'Suspected '+condition,'Confirmed breast cancer']){
+      restoreReferral(r,'en',[ref],alt)
+      assert.equal(r.aning.team.hospitals.length,0,alt)
+    }
+    restoreReferral(r,'en',[{...ref,checkedAt:'invalid'}],request)
+    assert.equal(r.aning.team.hospitals.length,0)
+    restoreReferral(r,'en',[{...ref,checkedAt:'2020-11-05'}],request)
+    assert.equal(r.aning.team.hospitals.length,1)
+    assert.match(r.aning.team.hospitals[0].doctors[0].department,dept)
+    assert.equal(JSON.stringify(r.aning.budget),before)
+  }
+})
+
+test('invalid archived example lines are not pricing evidence and a structured treatment cannot become a single visit',async()=>{
+  const {assessmentRequest}=await import('./archiveAssessment.js')
+  const patient=flat()
+  importArchiveItems(patient,'zh',{chiefComplaint:patient.need})
+  const b=patient.aning.budget
+  const consult='专科初诊与资料复核'
+  Object.assign(b,{standard:consult,medical:[{item:'初诊诊查费',cny:[1000,1500],note:'示例'}],
+    standardNote:'含检查',costAdvice:'先询价',alternativeCny:null,extras:[],
+    reminders:['一','二','三','资料链接'],patientReminders:['一','二','三']})
+  patient.need='类风湿关节炎'
+  patient.aning.pricing=undefined
+  assert.equal(assessmentRequest(patient)?.listing,'imsRheumatology')
+  assert.equal(assessmentRequest(patient,{chiefComplaint:'请按指定医院提供就诊价格'}),undefined)
+  assert.equal(assessmentRequest(patient,{hasRecords:true}),undefined)
+  b.medical[0].note='按一个门诊号估算，含病历记录和查体。'
+  assert.equal(assessmentRequest(patient),undefined)
+  for(const version of [4,5]){
+    Object.assign(b,{standard:'胰十二指肠切除术',scoreBasis:{version,status:'scored'},
+      medical:[{item:'胰十二指肠切除术',note:'含手术、麻醉及住院',cny:[1,2]}]})
+    assert.equal(assessmentRequest(patient,{chiefComplaint:'咨询评估'}),undefined)
+  }
+})
+
+test('matching initial self-pay episodes have the same coverage and figures in English',()=>{
+  const operation=()=>empty('Pancreatic cancer','Open Whipple procedure',['Contrast CT','Surgical pathology','Whipple procedure','Anaesthesia','Inpatient stay','Follow-up'])
+  const primary=operation()
+  restoreEmptyEstimate(primary,'en','Pancreatic cancer. Interested in the cost of an open Whipple procedure.')
+  assert.deepEqual(total(primary.budget.medical),[116500,258000])
+  assert.doesNotMatch(JSON.stringify(primary.budget.medical),/\p{Script=Han}/u)
+  assert.match(primary.budget.standardNote,/Adjuvant care/)
+  for(const qualifier of ['at Shanghai Cancer Hospital','in a private clinic','after surgery','for recurrent disease','with liver metastases','using the robotic approach']) {
+    const named=operation()
+    restoreEmptyEstimate(named,'en','Pancreatic cancer. Whipple procedure '+qualifier)
+    assert.equal(total(named.budget.medical),null,qualifier)
+  }
+  const npc=empty('Nasopharyngeal carcinoma','Conventional IMRT',[
+    'Pathology review','Head and neck MRI','EBV DNA','Simulation','IMRT planning','IMRT delivery','Support'
+  ])
+  restoreEmptyEstimate(npc,'en','Nasopharyngeal carcinoma. Cost of a first course of IMRT.')
+  assert.deepEqual(total(npc.budget.medical),[55600,117400])
+  assert.doesNotMatch(JSON.stringify(npc.budget.medical),/\p{Script=Han}/u)
+  const workup=empty('Nasopharyngeal carcinoma','Chemotherapy and immunotherapy',[
+    'Pathology review','Head and neck MRI','EBV DNA','Chemotherapy and immunotherapy medicines and drugs'
+  ])
+  restoreEmptyEstimate(workup,'en','Nasopharyngeal cancer. I am considering chemotherapy and immunotherapy.')
+  assert.deepEqual(total(workup.budget.medical),[3200,8500])
+  assert.doesNotMatch(workup.budget.standard,/chemotherapy|immunotherapy/i)
+  assert.match(workup.budget.standardNote,/three initial tests/)
+  assert.equal(workup.budget.alternativeCny,null)
+})
+
+test('an adult budget example cannot overwrite a child’s request, a specified dose or a different clinic', () => {
+  for (const text of ['16岁，', '儿童患者，', '']) {
+    const data = surgery()
+    restoreEmptyEstimate(data,'zh',text+enquiry,text ? null : new Date().toISOString().slice(0,10))
+    assert.equal(total(data.budget.medical), null, text)
+  }
+  for (const [lang, label, items, request] of [
+    ['zh','鼻咽癌常规调强放疗',['病理','头颈MRI','EBV DNA','放疗定位','计划','照射','营养支持'],'鼻咽癌，想来华做放疗'],
+    ['en','Nasopharyngeal cancer IMRT',['Pathology','Head and neck MRI','EBV DNA','Simulation','Planning','IMRT delivery','Support'],'Nasopharyngeal cancer. Seeking IMRT.'],
+  ] as const) {
+    const make=()=>empty(label,label,[...items])
+    for(const conflict of ['dose','explicit','course','site','paid']) {
+      const a=make()
+      if(conflict==='dose')a.budget.medical[5].note='50 Gy'
+      if(conflict==='explicit')a.budget.standardNote=lang==='zh'?'照射20次':'20 fractions'
+      if(conflict==='course')a.budget.imrtSessions=20
+      if(conflict==='site')a.budget.medical[3].note=lang==='zh'?'仅国际病房':'For the international ward'
+      if(conflict==='paid')a.budget.medical[0].cny=[410,430]
+      const original=structuredClone(a)
+      restoreEmptyEstimate(a,lang,request)
+      assert.deepEqual(a,original,lang+' '+conflict)
+    }
+    const candidate=make()
+    restoreEmptyEstimate(candidate,lang,request)
+    assert.deepEqual(total(candidate.budget.medical),[55600,117400])
+  }
+})
+
+test('a historic illustration is not an actual charge and cannot erase another amount or unsupported scope',()=>{
+  const create=()=>{
+    const a=empty('鼻咽癌','含北京照射封顶示例 · 常规IMRT完整疗程',['病理复核','分期影像','化验EBV','定位计划','IMRT照射','必要支持'])
+    a.budget.standardNote='仅基础照射按北京公示标准示例计算，其他项目为估算；不代表医院报价或治疗建议。公立三级普通部自费。'
+    const m=a.budget.medical
+    m[1].note='含头颈MRI等'
+    m[2].note='含血检和EBV DNA'
+    m[4].cny=[45600,45600]
+    m[4].note='常规分割计价示例。仅演示达到计费上限时的费用。不代表实际账单。'
+    return a
+  }
+  const q='确诊鼻咽癌，未治疗，想了解来华治疗选择。'
+  const a=create(), original=a.budget
+  restoreEmptyEstimate(a,'zh',q)
+  assert.equal(a.budget,original)
+  assert.deepEqual(total(a.budget.medical),[55600,117400])
+  for(const change of ['真实收费','一项已确认','剂量冲突','排除检查','个体渠道']){
+    const x=create()
+    if(change==='真实收费')x.budget.medical[4].note='实际收费，现有发票。'
+    if(change==='一项已确认')x.budget.medical[0].cny=[1020,1020]
+    if(change==='剂量冲突')x.budget.imrtSessions=15
+    if(change==='排除检查')x.budget.medical[1].note='不含头颈MRI'
+    const before=structuredClone(x)
+    restoreEmptyEstimate(x,'zh',q+(change==='个体渠道'?'希望走国际部门诊。':''))
+    assert.deepEqual(x,before,change)
+  }
+})

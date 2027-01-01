@@ -144,6 +144,7 @@ export const freePlanDetailsSchema = z.object({
 })
 
 export const generatedReportSchema = z.object({
+  checkInsurance: z.literal(true).optional(),
   id: z.string(),
   date: z.string(),
   subtitle: z.string(),

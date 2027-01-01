@@ -1,4 +1,6 @@
 import { describeHospitalCost } from './hospitalCosts.js'
+import { preservationVisit } from './dentalVisit.js'
+import { paediatricRequest } from './pricing/serviceTopics.js'
 import { careDirection, nonspecific } from './careDirection.js'
 import { setCentreVolume } from './centreVolumes.js'
 import { knowledgeFor } from './clinicalReferences.js'
@@ -18,7 +20,7 @@ const unsubstantiated = /(?:仍|尚)?[需须]核实|(?:专家|研究|个案)线�
 const reviewStatus = /(?:以|依)(?:院方|医院|机构|官网)(?:最终|实际|最新)?(?:核实|公布|复核|核对|确认|公示|发布|回复|评估)?为准|(?:证据|依据)(?:不足|弱|薄弱|较弱|有限)|(?:仅作|作为)备选核实|(?:价格|资质)未公布|\b(?:(?:weak|limited|insufficient) evidence|subject to (?:hospital |provider )?(?:verification|confirmation)|pending (?:hospital |provider )?(?:review|verification|confirmation))\b/iu
 const caseListing = /(?:个案|案例)(?:参考|报道|经验|与|可|仅|不|[，。]|$)|(?:仅为|仅作|公开|外籍|了解).{0,16}(?:个案|案例)|\b(?:case report|anecdotal evidence) only\b/iu
 const staffListing = /(?:副?主任医师|副?教授)|\b(?:dr\.|prof\.|dr\s+specialist\b|doctor\s+(?:name|specialist)\b)/iu
-const fieldOnly = /^(?:机构|医院|专科|技术|复查|医生|问诊|诊疗方向|推荐理由|适合的情况|专科介绍|医院情况|诊疗重点|会诊方式|国际患者服务|profile|provider|hospital|specialty|technology|tech|fit|reason|follow[- ]?up|clinic profile|specialist|why this hospital|department)[。.]?$/iu
+const fieldOnly = /^(?:机构|医院|专科(?:医生|门诊|服务|医院|机构)?|技术|复查|医生|问诊|诊疗方向|推荐理由|适合的情况|专科介绍|医院情况|诊疗重点|会诊方式|国际患者服务|profile|provider|hospital|(?:specialty|speciality|specialist)(?: outpatient)?(?: clinic| department| hospital| care| services?| consultation)?|outpatient clinic|clinic|doctor|technology|tech|fit|reason|follow[- ]?up|clinic profile|why this hospital|department)[。.]?$/iu
 const directoryClaim = /须另核|候选机构与.{1,22}诉求匹配|综合实力和|(?:公开资料|医生简介)\s*[·：:]|\b(?:the listed doctor|not proof of|not as a confirmed|do(?:es)? not prove (?:your )?(?:eligibility|fit)|reviewed (?:public |[A-Z][a-z]+ )?(?:centre|center|hospital|hematology|haematology)|(?:service|research) (?:scope|direction) (?:matches|only)|confirm scope first|switch to a .{2,26} (?:center|centre)|(?:reported|listed) (?:research|service) (?:direction|focus)|department introduction lists|case fit needs review)\b/iu
 const sourceNote = (s:string) => fieldOnly.test(s.trim()) || reviewStatus.test(s) || caseListing.test(s) || staffListing.test(s) || directoryClaim.test(s)
 const placeholder = (s?: string) => !s || sourceNote(s) || unlisted.test(s.trim()) || dated.test(s) || pendingService(s) || unsubstantiated.test(s) ||
@@ -128,7 +130,26 @@ function providerQuestion(hint:string,lang:PatientLanguage,decision:string) {
 }
 
 
-export function alignProviders(report:GeneratedReport, lang:PatientLanguage, current?:Evidence['volumes']) {
+// Run the same contact check before review and on historical reports.
+// No confirmation of admission, interpretation or price is inferred.
+export function alignContactGuidance(h:Site, lang:PatientLanguage, changeDirection=false) {
+  const tx=patientCopy(lang)
+  const team=tx('如果几种方案各有取舍，可问哪些科室需要一起讨论，以及能否先听一位专科医生的意见。',
+    'If the options involve different trade-offs, ask which teams should discuss them and whether one specialist can answer your question first.',
+    'Se houver opções diferentes, pergunte quais especialidades devem participar e se um especialista pode esclarecer a dúvida inicial.',
+    'Jika ada beberapa pilihan, tanyakan bidang apa yang perlu dilibatkan dan apakah satu spesialis bisa menjawab pertanyaan awal.',
+    'Jika terdapat beberapa pilihan, tanya bidang yang perlu terlibat dan sama ada seorang pakar boleh menjawab soalan awal.')
+  if(placeholder(h.mdt) || /\b(?:listed|reported)\b/i.test(h.mdt) || promise.test(h.mdt) || premature.test(h.mdt) || changeDirection ||
+       (!ask.test(h.mdt) && /会诊|MDT|多学科|联合|multidisc|multidisiplin|reunião|team approach|team meeting/i.test(h.mdt)))h.mdt=team
+  const intake=tx('预约前问清境外病历如何提交，是否需要翻译，口译怎样预约和收费。','Ask how to send records from abroad, whether translations are needed and how to book and pay for interpreting.',
+    'Pergunte como enviar laudos do exterior, se precisam de tradução e como reservar e pagar a interpretação.',
+    'Tanyakan cara mengirim rekam medis dari luar negeri, apakah perlu diterjemahkan, serta cara memesan dan membayar juru bahasa.',
+    'Tanya cara menghantar rekod dari luar negara, sama ada terjemahan diperlukan dan cara menempah serta membayar jurubahasa.')
+  if(placeholder(h.international) || promise.test(h.international) || !ask.test(h.international) ||
+      /partner|rakan kongsi|mitra|parceir|合作|international medical services? (?:available|listed)/i.test(h.international))h.international=intake
+}
+
+export function alignProviders(report:GeneratedReport, lang:PatientLanguage, current?:Evidence['volumes'], birth?:string|null) {
   const a=report.aning
   const {team:t,budget:b}=a
   if(!t?.hospitals?.length || triageOnly(b))return
@@ -137,6 +158,8 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
   const tx=patientCopy(lang)
   const topic=[b.disease,b.standard].join(' ')
   const direction=careDirection(b,lang)
+  const child=paediatricRequest(birth,topic)
+  const preservation=preservationVisit(topic) && !!direction && /牙体牙髓|endodont|endodontia/i.test(direction)
   const stage=visitStage(b)
   const review=stage==='consultation'||stage==='planning'
   const phase=phaseCopy(stage,lang)
@@ -156,21 +179,53 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
   }
   const askFor=tx('预约时可说明想咨询','When booking, ask for advice about ','Ao agendar, peça orientação sobre ','Saat membuat janji, tanyakan tentang ','Semasa membuat temu janji, tanyakan tentang ')
   const consult=tx('专科咨询','Specialist consultation','Consulta com especialista','Konsultasi spesialis','Konsultasi pakar')
-  const intake=tx('预约前问清境外病历如何提交，是否需要翻译，口译怎样预约和收费。','Ask how to send records from abroad, whether translations are needed and how to book and pay for interpreting.',
-    'Pergunte como enviar laudos do exterior, se precisam de tradução e como reservar e pagar a interpretação.',
-    'Tanyakan cara mengirim rekam medis dari luar negeri, apakah perlu diterjemahkan, serta cara memesan dan membayar juru bahasa.',
-    'Tanya cara menghantar rekod dari luar negara, sama ada terjemahan diperlukan dan cara menempah serta membayar jurubahasa.')
-  const team=tx('如果几种方案各有取舍，可问哪些科室需要一起讨论，以及能否先听一位专科医生的意见。',
-    'If the options involve different trade-offs, ask which teams should discuss them and whether one specialist can answer your question first.',
-    'Se houver opções diferentes, pergunte quais especialidades devem participar e se um especialista pode esclarecer a dúvida inicial.',
-    'Jika ada beberapa pilihan, tanyakan bidang apa yang perlu dilibatkan dan apakah satu spesialis bisa menjawab pertanyaan awal.',
-    'Jika terdapat beberapa pilihan, tanya bidang yang perlu terlibat dan sama ada seorang pakar boleh menjawab soalan awal.')
   // Shared text cannot establish a difference between institutions.
   const seen = new Set<string>()
   const repeat = (h:Site,key:'reason'|'fit'|'choiceSummary') => seen.has(key+h[key]?.trim())
 
   for(const h of t.hospitals){
+    // Directory entries from older publications may append a clinician's
+    // research topic to the department. Do not imply a second diagnosis.
+    const practice=(text:string)=>text.replace(/神经肿瘤外科、脑胶质瘤研究/g,'神经肿瘤外科')
+      .replace(/血液内科，骨髓瘤及慢性粒细胞白血病研究/g,'血液内科')
+      .replace(/Neuro-oncology and glioma research/gi,'Neurosurgical oncology')
+      .replace(/(?:reported )?ha?ematology(?:,| service focuses on) myeloma and (?:CML|chronic myeloid leuk[a]?emia) research/gi,'Haematology')
+    for(const d of h.doctors||[])if(d.department)d.department=practice(d.department)
+    for(const key of ['tech','profile','reason','fit','highlight','choiceSummary','level','serviceLabel','mdt'] as const){
+      if(h[key])h[key]=practice(h[key]!)
+    }
+    // An implant service at the same clinic does not identify the team for
+    // tooth pain. Remove the unrelated role instead of reassigning a doctor.
+    if (preservation && (lang==='zh'||lang==='en') &&
+        /种植|植体|implant/i.test(h.doctors?.[0]?.department || '')) {
+      const department=child ? (lang==='zh'?'儿童口腔评估':'Paediatric dental assessment') : direction
+      const question=lang==='zh' ? '问清哪位医生能评估这颗牙能否保留，是否需要补牙或根管治疗。' :
+        'Ask who can assess whether the tooth can be saved and whether a filling or root canal treatment could help.'
+      h.doctors=[{role:department,department,duty:question,why:question}]
+      for(const field of ['profile','fit','tech','highlight','reason'] as const)
+        if(/种植|植体|implant/i.test(h[field]||'')) h[field]=question
+      if(/种植|植体|implant/i.test(h.choiceSummary||''))h.choiceSummary=h.name+' · '+department
+    }
     const formerlyMissing=unlisted.test(h.name || '')
+    // A joint evaluation can involve two disciplines. A technique listed
+    // by a surgeon does not establish an indication for replacement.
+    const jointReview=review && /类风湿|rheumatoid arthritis/i.test(topic) &&
+      /骨科|关节评估|orthop(?:a)?edic|joint assessment/i.test(b.standard) &&
+      !/置换|replacement|arthroplasty/i.test(b.standard)
+    if(jointReview && /置换|arthroplasty|joint replacement/i.test(h.doctors?.[0]?.department||'') && (lang==='zh'||lang==='en')){
+      const zh=lang==='zh'
+      const department=zh?'骨科关节门诊':'Orthopaedic joint assessment'
+      const focus=zh?'可带上近期关节影像，请骨科评估关节损伤对活动的影响。':
+        'Take recent joint images to ask the orthopaedic team how joint damage affects movement.'
+      const reason=zh?'把目前的用药和关节症状告诉风湿免疫科，再结合骨科意见讨论下一步。':
+        'Review symptoms and current medication with rheumatology, then discuss the orthopaedic findings.'
+      h.doctors=[{role:department,department,duty:focus,why:reason}]
+      h.tech=focus
+      h.reason=reason
+      h.choiceSummary=h.name+' · '+department
+      h.highlight=department
+      h.fit=focus
+    }
     profileForMissing(h,a,lang)
     const participation=setCentreVolume(h,topic,source,lang)
     if(participation && !matched.some(r=>r.id===participation.id))matched.push(participation)
@@ -196,8 +251,27 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
     const known=lang==='zh' && /鼻咽癌/.test(topic) && knowledgeFor('鼻咽癌').centres?.find(
       site=>site.name===name && site.city===city?.replace(/市$/,''))
     const department=known ? known.service : focus
+    // When surgery is the first decision, adjuvant radiation elsewhere
+    // in the itinerary cannot turn a surgical unit into a radiation clinic.
+    const surgeryFirst = (lang==='zh'||lang==='en') && !known &&
+      /外科|外科治疗|\bsurgery\b|\bsurgical\b/i.test(department) &&
+      /手术|保乳|切除|surgery|resection|ectomy\b/i.test(b.standard) &&
+      /术后.{0,14}放疗|(?:post[- ]?operative|adjuvant|followed by).{0,24}(?:radiation|radiotherapy)/i.test(b.standard)
     const hint = known ? known.service : [name,b.standard].join(' ')
-    const reason = providerQuestion(hint,lang,phase.decision)
+    const reason = surgeryFirst ? (lang==='zh' ? {
+      goal:'手术条件评估', wait:'确认外科面诊和术后病理复核安排',
+      fit:'希望先确认手术方式，再讨论术后治疗如何衔接。',
+      question:'可请外科医生结合影像评估手术范围，再问哪些术后结果会改变下一步治疗。',
+    } : {
+      goal:'Surgical assessment', wait:'Ask about surgical review and postoperative pathology',
+      fit:'You want to discuss surgery first, then plan care after the operation.',
+      question:'Ask the surgeon about the extent of surgery and which pathology findings might change the next step.',
+    }) : providerQuestion(hint,lang,phase.decision)
+    if(surgeryFirst && /放疗适用|suitability for radiation/i.test(h.highlight||'')) {
+      h.highlight=reason.goal
+      h.choiceSummary=[name,reason.goal].join(' · ')
+      h.wait=reason.wait
+    }
     const goal = reason.goal
     const where = (city && !unlisted.test(city) ? city : name)
     const localFit = tx('如果方便在'+where+'就诊，可以先了解这家医院能否解答你的主要问题。',
@@ -268,10 +342,10 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
         'Bawa hasil yang ada dan tanyakan apa yang dapat digunakan serta apa yang perlu dilengkapi.',
         'Bawa keputusan sedia ada dan tanya apa yang boleh digunakan serta apa yang perlu ditambah.') : phase.outcome
     }
-    if(placeholder(h.mdt) || /\b(?:listed|reported)\b/i.test(h.mdt) || promise.test(h.mdt) || premature.test(h.mdt) || changeDirection ||
-       (!ask.test(h.mdt) && /会诊|MDT|多学科|联合|multidisc|multidisiplin|reunião|team approach|team meeting/i.test(h.mdt)))h.mdt=team
-    if(placeholder(h.international) || promise.test(h.international) || !ask.test(h.international) ||
-      /partner|rakan kongsi|mitra|parceir|合作|international medical services? (?:available|listed)/i.test(h.international))h.international=intake
+    alignContactGuidance(h,lang,changeDirection)
+    if (child && (lang==='zh' || lang==='en') && !/年龄|接诊儿童|accepts? children|age group|patient.s age/i.test(h.international))
+      h.international=lang==='zh'?'预约时请说明就诊者年龄，确认接诊科室、监护人陪同和病历翻译要求。':
+        'Give the patient’s age when booking. Ask which team sees children of that age, whether a guardian must attend and which records need translating.'
     if(placeholder(h.fit) || changeDirection || improper(h.fit) || emptyReason.test(h.fit) ||
       /快速|无需|先做|刚确诊、希望尽快|(?:首选|优先去)|先补|先查|资料齐(?:全|备)|only if you have/i.test(h.fit)) h.fit=reason.fit
     // Retain the actual service being asked about, including test names.

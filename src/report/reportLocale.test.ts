@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { localizeStrings, outputLanguage } from './reportLocale.js'
+import { createMedicalLlmUsageMetrics, runWithMedicalLlmUsageMetrics } from './medicalLlmProvider.js'
 
 test('repair only the mixed strings and keep structured amounts and scores', async () => {
   const raw = { title: 'English', score: 72, stay: '预计7–21天', aning: { stay: '预计7–21天', cost: [5200, 9200], note: '请确认' } }
@@ -126,4 +127,16 @@ test('foreign prose repair excludes private scoring provenance',async()=>{
  const report={aning:{budget:{scoreBasis}}} as unknown as Parameters<typeof repairForeignCopy>[0]
  const result=await repairForeignCopy(report,'pt',async()=>assert.fail('no translation of evidence'))
  assert.deepEqual(result.aning?.budget.scoreBasis,scoreBasis)
+})
+
+test('localization retries count against first-pass quality, ordinary localization does not',async()=>{
+  const usage=createMedicalLlmUsageMetrics()
+  await runWithMedicalLlmUsageMetrics(usage,async()=>{
+    await localizeStrings(['请先预约'],'en',async()=>['Book ahead.'])
+    assert.equal(usage.repairs,undefined)
+    const visit=await localizeStrings('预计 6 天','en',async(_values,_language,strict)=>
+      [strict?'Allow [[N0]] days':'Allow 7 days'])
+    assert.equal(visit,'Allow 6 days')
+  })
+  assert.deepEqual(usage.repairs,{localization:1})
 })

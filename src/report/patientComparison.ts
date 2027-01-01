@@ -1,3 +1,5 @@
+import { surgicalQuestion } from './clinicalDetails.js'
+import { consultationOption } from './serviceScope.js'
 import { definiteLargest } from './patientCostText.js'
 import { interventionAtVisit, singleVisitDescription } from './visitStageCheck.js'
 import { contradictoryRoute, evaluationOnly } from './comparisonScope.js'
@@ -38,7 +40,7 @@ const same = (a?: string,b?: string) => !!a && !!b && a.normalize('NFKC').toLowe
 const premium = /国际部|特需|高级门诊|高端|私立|私人诊所|international (?:clinic|department)|private (?:clinic|hospital)|clínica privada|swasta/i
 const question = /[?？]|(?:建议|询问|问清|确认|先问|核对|请问|能否|是否|考虑|取决于|根据|如需|由医生|需要|留意|问问|了解|ask|confirm|check|discuss|whether|clarify|depends|find out|consult|pergunte|confirme|depende|verifique|tanya|pastikan|semak|periksa|bergantung)/i
 
-function countryQuestions(currency: string, lang: PatientLanguage) {
+export function countryQuestions(currency: string, lang: PatientLanguage) {
   const tx = patientCopy(lang)
   switch (currency) {
     case 'USD': return [
@@ -99,6 +101,10 @@ function budgetDescription(b:Budget,alt:boolean,visit:boolean,lang:PatientLangua
   if(!alt){
     const items=b.medical.map(row=>row.item).join(lang==='zh'?'、':', ')
     if(!visit && facts?.tech)return facts.tech
+    const description=b.standardDescription?.trim()
+    if(!visit && description && clean(description) && !same(description,b.standard) &&
+      description.length<=185 && !billingText.test(description) && !/(?:[$¥￥]|[0-9]%|\d元|\b(?:USD|CNY)\b)/i.test(description) &&
+      !/另计|包含|不含|费用|价格|billed|fee|price|cost|includes?|excludes?/i.test(description))return description
     if(items && !same(items,b.standard))return items
     if(visit && facts?.tech)return facts.tech
     return items
@@ -159,11 +165,32 @@ function priceText(b: Budget, lang: PatientLanguage) {
   const missing = b.medical.filter(row=> !row.cny).map(row=>row.item)
   if (missing.length) {
     const service = missing[0]
-    return tx('先单独询问“'+service+'”的费用。表内小计不能代表完整疗程。',
-      'Request a separate price for “'+service+'”. The subtotal does not cover the full course.',
-      'Peça o valor de “'+service+'” à parte. O subtotal não representa todo o tratamento.',
-      'Minta biaya “'+service+'” secara terpisah. Subtotal belum mencakup seluruh perawatan.',
-      'Minta harga “'+service+'” secara berasingan. Subjumlah belum meliputi seluruh rawatan.')
+    const excluded = tx(
+      '医疗小计未含“' + service + '”' + (missing.length === 1 ? '。' : '等项目。'),
+      missing.length === 1 ? 'The medical subtotal excludes “' + service + '”. '
+        : 'Several items, including “' + service + '”, are outside the medical subtotal. ',
+      'O subtotal não inclui “' + service + '”. Peça uma estimativa com os serviços cobertos e os custos adicionais.',
+      'Subtotal belum mencakup “' + service + '”. Tanyakan layanan yang termasuk dan biaya tambahan kepada rumah sakit.',
+      'Jumlah kecil tidak termasuk “' + service + '”. Tanya pihak hospital tentang perkhidmatan yang termasuk dan caj tambahan.')
+    if (lang === 'zh' || lang === 'en') {
+      const zh = lang === 'zh'
+      if (missing.length === 1 && /照射|放疗|irradiation|radiation delivery|IMRT/i.test(service))
+        return excluded + (zh
+          ? '比较放疗费用时，请按同样的照射次数询价，再核对影像引导是否另收费。'
+          : 'Compare the same number of radiation sessions and ask whether image guidance costs extra.')
+      if (missing.length === 1 && /细胞制剂|制备质控|cell product|manufacturing/i.test(service))
+        return excluded + (zh
+          ? '可以请接诊中心确认适用产品的一人份自费价，以及制备和质控是否已包含在内。'
+          : 'Ask the centre for the self-pay price of one dose and whether it includes manufacturing and quality checks.')
+      if (missing.length === 1 && /用药|药物|化疗|给药|medication|drug|chemotherapy/i.test(service))
+        return excluded + (zh
+          ? '确定用药方案后，可以请国内医院按相同药名、剂量和周期数核对药费与给药费。'
+          : 'Once a regimen is proposed, ask a hospital in China about both drug and administration costs for the same dose and number of cycles.')
+      return excluded + (zh
+        ? '我们可以帮你向接诊医院核对哪些服务已包含在报价里、哪些还需另付。'
+        : 'We can ask the hospital in China which services the quote covers and which you would pay for separately.')
+    }
+    return excluded
   }
   if (b.medical.length > 1 && main) {
     return tx('对照其他报价时，先看是否含“'+main+'”，再逐项核对其余费用。',
@@ -215,6 +242,10 @@ export function alignPlanExplanation(b:Budget) {
 function alternativeQuestion(b: Budget, lang: PatientLanguage) {
   const tx = patientCopy(lang)
   const label = b.alternative.trim().replace(/^(?:备选(?:方案)?(?:为|是|[：:])|(?:alternative|alternativa|alternatif)\s*[:：])\s*/i,'').replace(/[。.;；?!！？]+$/,'').trim()
+  if ((clinicalReview(label) || consultationOption(label)) && /治疗前|术前|行前|pre[- ]?(?:treatment|operative|travel)|before (?:treatment|surgery)/i.test(label)) {
+    if(lang==='zh')return '可以先问接诊医生，已有的检查结果哪些能用于评估，哪些检查需要到院后再做？'
+    if(lang==='en')return 'Ask the team in China which results it can review before you travel and which tests would require a visit.'
+  }
   return tx('可以直接问医生，在什么情况下我才需要考虑“'+label+'”？',
     'Ask your specialist, “What findings would make '+label+' worth considering in my case?”',
     'Pergunte ao especialista em que circunstâncias valeria a pena considerar “'+label+'” no seu caso.',
@@ -281,7 +312,7 @@ export function alignComparison(report: GeneratedReport, lang: PatientLanguage) 
     const alt=i%2===1 && rows[i-1]?.country===r.country
     const selected=(alt ? b.alternative : b.standard) || r.method
     if(!selected)continue
-    const altVisit = alt && (clinicalReview(selected) || (!!b.alternativeNote &&
+    const altVisit = alt && (clinicalReview(selected) || consultationOption(selected) || (!!b.alternativeNote &&
       /仅(?:作|含|限|评估)|不含(?:手术|治疗)|仅做评估|assessment only|consultation only|excludes treatment|apenas (?:avaliação|consulta)|hanya (?:evaluasi|penilaian|konsultasi)/i.test(b.alternativeNote)))
     const domesticVisit=alt ? altVisit || review && !intervention.test(selected) && treatmentStage(selected)==='treatment' : review
     const comparable=!home && !alt && !!singleService(b,r)
@@ -385,6 +416,10 @@ export function alignComparison(report: GeneratedReport, lang: PatientLanguage) 
     if((appointment && interventionAtVisit(r.experience)) || deferred.test(r.experience) || unsuitable(r.experience,visit) || !question.test(r.experience) || same(r.experience,r.tech) || same(r.experience,r.wait)) r.experience=alt ? follow : service
     if (same(r.outcome,r.tech) || same(r.outcome,r.experience)) r.outcome=detail.outcome
     if (alt && same(r.outcome,primary?.outcome) && !same(r.method,primary.method))r.outcome=detail.decision
+    if(chosenStage==='surgery' && (same(r.outcome,detail.outcome) ||
+        /^(?:比较预期改善|compare expected improvement)/i.test(r.outcome))) {
+      r.outcome=surgicalQuestion(r.method,indication,lang) || detail.outcome
+    }
     const country=report.countries?.[i]
     if(country?.name===r.country){
       country.wait=r.wait

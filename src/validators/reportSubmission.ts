@@ -40,7 +40,7 @@ export const reportSubmissionSchema = z.object({
     careNeed: z.enum(careNeedValues).or(z.literal('')).optional().default(''),
     careNeedOther: z.string().trim().max(300).optional().default(''),
     expectedTreatmentTime: z.enum(expectedTreatmentTimeValues).or(z.literal('')).optional().default(''),
-    chiefComplaint: z.string().trim().max(500).optional().default(''),
+    chiefComplaint: z.string().trim().max(3000).optional().default(''),
   }).superRefine((value, ctx) => {
     if (value.careNeed === 'other' && value.careNeedOther.trim().length < 2) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['careNeedOther'], message: 'Care need details are required' })

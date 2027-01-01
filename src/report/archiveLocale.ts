@@ -1,4 +1,5 @@
 import type { GeneratedReport } from './types.js'
+import { clinicalSubject } from './clinicalIntent.js'
 import { careDirection } from './careDirection.js'
 import { localizedTopic } from './consultationTopics.js'
 import { clinicalSite } from './clinicalNames.js'
@@ -25,11 +26,25 @@ const topics: [RegExp,string][] = [
 
 export function archiveCaption(label:string,lang:PatientLanguage,request='') {
   const value=(label||'').trim()
+  // A generic legacy label carries no diagnosis. Recover a single explicit
+  // subject of the request, never a stage or an asserted diagnosis.
+  if(lang==='en' && /^(?:待医生确认的就医方向|待预审|综合医学评估|其他|specialist assessment)$/i.test(value)){
+    const reported=clinicalSubject(request).replace(/\b(?:rule out|exclude|suspected|possible|not)\s+[^.,;!?]{1,55}/gi,' ')
+    const subjects=[
+      [/\b(?:colon|colorectal|rectal)\s+(?:cancer|carcinoma|adenocarcinoma)\b/i,'Colorectal cancer'],
+      [/\bprostate\s+(?:cancer|carcinoma|adenocarcinoma)\b/i,'Prostate cancer'],
+      [/\bpancreatic\s+(?:cancer|carcinoma|adenocarcinoma)\b/i,'Pancreatic cancer'],
+      [/\bbreast\s+(?:cancer|carcinoma)\b/i,'Breast cancer'],
+      [/\blung\s+(?:cancer|carcinoma|adenocarcinoma)\b/i,'Lung cancer'],
+    ] as const
+    const matches=subjects.filter(([pattern])=>pattern.test(reported))
+    if(matches.length===1)return matches[0][1]+' consultation'
+  }
   if(lang==='zh'){
     // The old form saved the specialty as "disease" even when the
     // complaint was only a symptom. Keep it explicitly as a question.
     if (/^(?:肺|乳腺|肝|胃|食管|鼻咽|结直肠|胰腺)癌$/.test(value) && request &&
-        !/癌|恶性|病理|确诊|活检|分期|复发|转移|治疗后|术后|恶性肿瘤|[ⅠⅡⅢⅣ一二三四]期|diagnos|biopsy|carcinoma|cancer|malignan|stage|metasta/i.test(request))
+        !/癌|恶性|病理|确诊|活检|分期|复发|转移|治疗后|术后|术前|恶性肿瘤|[ⅠⅡⅢⅣ一二三四]期|diagnos|biopsy|carcinoma|cancer|malignan|stage|metasta/i.test(request))
       return '症状评估（'+value+'咨询）'
     return value.replace(/[（(](?:基于表单|[a-z]+[ -][a-z]+)[\s\S]*$/i,'')
       .replace(/（([^）]+?)[，,]价格关注）?$/,'（$1）').replace(/[，,](?:需先|需明确).*$/,'').replace(/(?:评估与治疗方向|综合评估方向|初步评估方向|方向|预审)$/,'')
@@ -58,7 +73,7 @@ type LegacySite=GeneratedReport['hospitals'][number]
 export function archiveSites(hospitals:LegacySite[],disease:string,lang:PatientLanguage) {
   const fallback=careDirection({standard:'',disease},lang)
   return hospitals.flatMap(h=>{
-    if(!h?.name || /待预审|待确认|待核实|尚未确定|^[-—]|^(?:to confirm|pending|TBD)\b/i.test(h.name))return []
+    if(!h?.name || /暂不推荐具体医院|不推荐具体医院|待预审|待确认|待核实|尚未确定|^[-—]|^(?:to confirm|pending|TBD)\b/i.test(h.name))return []
     const key=h.name.replace(/（血液病?学?研究所）$/,'')
     const pair=clinicalSite(key,lang)
     const name=pair?.name||(lang==='en' && /\p{Script=Han}/u.test(h.name)?h.englishName||h.name:h.name)

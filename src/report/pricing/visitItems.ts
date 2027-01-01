@@ -24,7 +24,7 @@ const existing = /复阅|复核|审阅|读片|已有|病历|查体|\b(?:re[- ]?r
 // A standalone billing condition applies to the entire row. A qualifier on
 // ONE component ("ward stay, ICU if needed") leaves the main service intact.
 const contingent = /^(?:按需(?:使用)?(?:另计|计费?|另行收费)|未使用则不发生|不使用不收费|按触发项目另计|仅[^，；。]{1,28}时触发|非必做全包|[^，；。]{0,12}若不用可省|(?:billed |charged |performed )?(?:as needed|on demand|only if needed|only if used|if required)(?: only| and billed separately)?|charged separately if (?:needed|used)|(?:cobrad[oa]s? )?(?:apenas se (?:necessári[oa]s?|utilizad[oa]s?)|sob demanda)|(?:hanya )?(?:(?:dibayar|dikenakan|ditagih|dicaj)(?: berasingan| terpisah)? )?(?:jika|bila|apabila) (?:diperlukan|perlu|digunakan)(?: sahaja| saja)?)$/iu
-const wholeTrigger = /^(?:按需(?:拔除|拔牙|查|检查|加做|复查|另收|收取)|只有.{1,18}才(?:做|用|收取)|when needed only|apenas quando necessário|hanya jika perlu)/i
+const wholeTrigger = /^(?:仅在[^，；。]{1,40}(?:才|时)(?:加做|追加|增加|另收|收费|实施)|(?:added|included|ordered|provided|performed|undertaken) only (?:when|if)\b|only (?:added|included|ordered|performed) (?:when|if)\b|按需(?:拔除|拔牙|查|检查|加做|复查|另收|收取)|只有.{1,18}才(?:做|用|收取)|when needed only|apenas quando necessário|hanya jika perlu)/i
 const separatedMedicines=/(?:不含|排除|除外|不包括)[^。；]{0,44}(?:[、与和及，]|不含)(?:药费|用药|药品)(?:[，；。]|$)|(?:exclude[sd]?|excluding|without) (?:any )?(?:medication|medicines|drugs)|(?:não inclui|sem) medicamentos|tidak termasuk (?:obat|ubat)/i
 const medicine=/^(?:基础用药|基本用药|对症用药|常规药费|(?:basic |routine )?(?:medicines?|medications?|drugs?)\b|medicamentos\b|(?:obat|ubat)(?:an)?\b)/i
 export function conditionalCharge(item:string, note:string) {
@@ -58,6 +58,37 @@ export function deferredVisitItem(row:Episode['medical'][number], b:Episode){
   // different budgets. Simulation belongs only to the extended option.
   return planningItem.test(name) && evaluationOnly(b.standard) &&
     !plan.test(b.standard+' '+b.standardNote) && plus.test(b.alternative) && plan.test(b.alternative)
+}
+
+// The billing category describes how a hospital could charge. It does not
+// establish that the next treatment was chosen. Move only a discrete, as yet
+// undecided phase. A combined bill or a specified course remains intact.
+const aftercare = /^(?:术后|切除后)(?:辅助)?(?:放化疗|放疗|化疗|靶向治疗|免疫治疗|内分泌治疗|辅助治疗)|^(?:conditional |optional )?(?:(?:post[- ]?operative|post[- ]?surgical) (?:adjuvant )?|adjuvant )(?:chemotherapy|chemoradiation|radiotherapy|radiation therapy|targeted therapy|immunotherapy|hormone therapy|endocrine therapy)/i
+const pendingPhase = /条件性|视(?:术后)?病理|(?:根据|按|由).{0,10}(?:病理|恢复).{0,14}(?:再定|决定是否|决定适用性|另行决定|确定是否)|是否(?:进行|接受|需要|适用).{0,12}(?:决定|待定)|(?:conditional|optional) (?:next )?(?:phase|stage|adjuvant|post[- ]?operative)|(?:only )?if (?:indicated|recommended|needed|the pathology)|(?:eligibility|whether to (?:give|start|proceed)).{0,38}(?:pathology|recovery)/i
+export function markDeferredTherapy(b: Episode, locale: string) {
+  if ((locale !== 'zh' && locale !== 'en') || b.medical.length < 2 ||
+      !/手术|切除|保乳|surgery|resection|ectomy|\bwhipple\b/i.test(b.standard) ||
+      !b.medical.some(r => !aftercare.test(r.item) && /手术|切除|保乳|surgery|resection|ectomy|\bwhipple\b/i.test(r.item))) return
+  const zh = locale === 'zh'
+  for (const row of b.medical) {
+    const item = row.item.trim()
+    if (!aftercare.test(item) || row.billing === 'included' || row.billing === 'historical' ||
+        /评估|咨询|支持|监测|检查|复查|评审|随访|会诊|eligibility assessment|consultation|monitoring|check[- ]?up|support|tests?|follow[- ]?up/i.test(item) ||
+        !(pendingPhase.test(item) || pendingPhase.test(row.note))) continue
+    row.item = item.replace(/[（(](?:条件性(?:下一阶段)?|按需|待定|conditional(?: next (?:phase|stage))?|optional)[）)]$/i, '')
+    row.billing = 'conditional'
+    row.cny = null
+    row.note = zh
+      ? '手术后，医生会结合病理结果和恢复情况评估是否需要。确定方案后可再了解疗程、每次费用和复查安排。'
+      : 'After surgery, the team can assess the need for this treatment based on pathology and recovery. Ask about the course, cost per visit and follow-up once the plan is clear.'
+    const clarify = (s: string) => s
+      .replace(/，?并?(?:单独列出|另列|列出)([^。；，]{1,24})的条件性预算/g, '，$1需另行评估')
+      .replace(/(?:另列|单独列出|列出)条件性预算/g, '需另行评估')
+      .replace(/(?:a )?conditional (?:estimate|budget) (?:is )?(?:provided|listed) (?:for|separately for) ([^.;]+)/gi, '$1 requires a separate assessment')
+    if (b.course) b.course = clarify(b.course)
+    for (const values of [b.reminders, b.patientReminders])
+      values?.forEach((s, i) => { values[i] = clarify(s) })
+  }
 }
 
 // A separate trip to hear the results of optional tests is conditional too.

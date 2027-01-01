@@ -1,7 +1,9 @@
+import { invalidAlternative } from './clinicalIntent.js'
+import { screeningByIntake } from './screening.js'
 import { discardHospitalQuotes } from './hospitalCosts.js'
 import { definiteLargest } from './patientCostText.js'
 import { applyVisitExample } from './pricing/visitExample.js'
-import { addComparisonVisit } from './pricing/comparisonVisit.js'
+import { addComparisonVisit, resetForeignQuotes } from './pricing/comparisonVisit.js'
 import { applyPatientContent } from './patientContent.js'
 import { restoreAssessment, restoreBilledAssessment } from './archiveAssessment.js'
 import { refreshPair } from './pricing/consultationPair.js'
@@ -15,15 +17,17 @@ import {restoreDailyLiving, tripAllowance} from './pricing/living.js'
 import { alignVisitDescription } from './pricing/visitItems.js'
 import { alignConsultation } from './pricing/initialConsultation.js'
 import { restoreReadiness, type ArchiveIntake } from './archiveReadiness.js'
-import { restoreEmptyEstimate } from './archiveEstimates.js'
+import { restoreEmptyEstimate, isolateMixedCharges } from './archiveEstimates.js'
 import { archiveVisit, withoutGenericRequest } from './archiveStage.js'
-import { importArchiveItems } from './archiveInput.js'
+import { importArchiveItems, restoreReferral } from './archiveInput.js'
 import { finishComparison } from './marketDecision.js'
 import { reconcileBillingNotes, syncBillingSummary } from './billingNotes.js'
+import { separatePathCharges } from './pricing/exclusivePaths.js'
 import { reconcileScenarios, describeDual } from './priceScenarios.js'
 import type { GeneratedReport } from './types.js'
 import type { Evidence } from './pricing/catalog.js'
 import { describeItinerary } from './visitCalendar.js'
+import { benchmarkInDate } from './pricing/references.js'
 export { needsVisitReferences } from './visitCalendar.js'
 import { total } from './aningBudget.js'
 import { contradictoryRoute, budgetScope, evaluationOnly } from './comparisonScope.js'
@@ -55,6 +59,22 @@ const separateScenarios: Record<string,string> = {
 function reconcileCharges(report: GeneratedReport, excluded: string, locale: PatientLanguage, need: string, extra: Sources) {
   const a = report.aning
   const {budget: b, world: w} = a
+  const branches = separatePathCharges(b,locale)
+  if (branches) {
+    // A legacy sum of incompatible treatments has no comparable market.
+    for (const [i,row] of w.routes.entries()) {
+      clearUnsupportedOffer(row)
+      delete row.visitQuote
+      if (i<2 && /^(?:中国|china|tiongkok|cina|🇨🇳)/i.test(row.country)) {
+        row.method=i?b.alternative:b.standard
+        row.tech=(i?b.alternativeDescription:b.standardDescription) || ''
+      }
+    }
+    w.interpretation=[]
+    w.waitSummary=''
+    b.reminders=[b.standardNote,b.planComparison!,b.costAdvice]
+    delete b.patientReminders
+  }
   const original = b.standard
   const priorAlternative = b.alternative
   // Remove only the retired system-generated comparison prefix. Preserve
@@ -117,6 +137,21 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: Pat
   // Reject a procedure label on an assessment before matching any rates.
   const restored=restoreBilledAssessment(a,locale)
   const revised = reconcileScenarios(b, locale, a.pricing, need)
+  if(priorAlternative!==b.alternative && invalidAlternative(priorAlternative,need)){
+    // The original intervention and its international comparisons cannot
+    // describe the new visit, even if they shared a site or a currency.
+    for(const [i,r] of w.routes.entries()){
+      if(i===0 || !(r.method===priorAlternative || invalidAlternative(r.method,need) ||
+        (i%2===1 && w.routes[i-1]?.country===r.country)))continue
+      clearUnsupportedOffer(r)
+      delete r.visitQuote
+      r.method=b.alternative
+      if(i===1)r.tech=b.alternativeNote
+    }
+    w.interpretation=w.interpretation.filter(line=>!line.includes(priorAlternative) && !invalidAlternative(line,need))
+    if(b.planComparison && !w.interpretation.includes(b.planComparison))w.interpretation.push(b.planComparison)
+    if(b.uncertainty && invalidAlternative(b.uncertainty,need))b.uncertainty=b.planComparison||b.alternativeNote
+  }
   // Use the bill after evidence matching. An itemised complete course may
   // already have a more specific title than a generic procedure label.
   b.standard=treatmentLabel(b)??b.standard
@@ -153,7 +188,7 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: Pat
   }
   // A changed domestic scope cannot validate old international treatment
   // prices, even when the same short label appears in another country.
-  const rescope = restored || (conflict && review) || planningOnly || limited
+  const rescope = branches || restored || (conflict && review) || planningOnly || limited
   if (rescope) {
     w.interpretation = []
     w.waitSummary = ''
@@ -209,10 +244,15 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: Pat
 }
 
 // Only the detached public copy is updated.
-export function normalizeSavedReport(report: GeneratedReport, locale: string, extra: Sources, input?: ArchiveIntake, tariffs: Evidence['records'] = [], volumes?: Evidence['volumes']) {
+export function normalizeSavedReport(report: GeneratedReport, locale: string, extra: Sources, input?: ArchiveIntake, tariffs: Evidence['records'] = [], volumes?: Evidence['volumes'], scoreRates?:Evidence) {
   importArchiveItems(report,locale,input)
+  resetForeignQuotes(report)
+  if (report.aning?.pricing?.references) {
+    report.aning.pricing.references = report.aning.pricing.references.filter(r=>benchmarkInDate(r))
+  }
+  extra=extra.filter(r=>benchmarkInDate(r))
   if (patientLanguage(locale) && applyTriageAdvice(report,locale,input) &&
-      report.aning.budget.scoreBasis?.version===4 && report.aning.budget.scoreBasis.status==='mismatch')
+      report.aning.budget.scoreBasis && 'status' in report.aning.budget.scoreBasis && report.aning.budget.scoreBasis.status==='mismatch')
     return cleanReportCopy(report,locale)
   const a = report.aning
   if (!a?.budget?.standard || !Array.isArray(a.budget.medical) || !a.world?.routes?.length ||
@@ -233,11 +273,29 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
     e.references = [...(e.references ?? []).filter(r=>!sheets.some(x=>x.id===r.id)), ...sheets]
     e.records = [...e.records.filter(r=>!tariffs.some(x=>x.id===r.id)), ...tariffs]
   }
-  const request = [input?.chiefComplaint || report.need, input?.careNeedOther].filter(Boolean).join(' ')
-  restoreEmptyEstimate(a,locale,request)
-  restoreAssessment(report,locale,extra,input)
-  const visit=applyVisitExample(report, locale, extra, input)
-  reconcileCharges(report, excluded, locale, a.pricing?.flags.includes(archiveVisit) ? withoutGenericRequest(request) : request, extra)
+  const request = [input?.visitPurpose==='premium_checkup' ? input.chiefComplaint ?? report.need : input?.chiefComplaint || report.need, input?.careNeedOther].filter(Boolean).join(' ')
+  restoreReferral(report,locale,extra,request)
+  if(input && a.pricing?.flags.includes(archiveVisit) && input.visitPurpose==='premium_checkup' &&
+      !b.medical.some(r=>r.cny) && !input.hasRecords && !input.chiefComplaint?.trim()) {
+    const offer=screeningByIntake(input,locale,extra)
+    if(offer) {
+      a.pricing.flags=a.pricing.flags.filter(f=>f!==archiveVisit)
+      a.pricing.screeningExample=offer.variant
+      Object.assign(b,offer.budget)
+      Object.assign(a.team,offer.sites)
+      report.disease=b.disease
+      for(const [i,row] of a.world.routes.entries())row.method=i%2?b.alternative:b.standard
+    }
+  }
+  restoreEmptyEstimate(a,locale,request,input?.dateOfBirth)
+  isolateMixedCharges(a,locale,request,input?.dateOfBirth)
+  const recordedService=b.standard
+  const restoredVisit=restoreAssessment(report,locale,extra,input)
+  const visit=a.pricing?.screeningExample?undefined:applyVisitExample(report, locale, extra, input)
+  // Some early form-only submissions have no narrative. An explicitly
+  // itemised visit can be checked against the archived service title.
+  const rateRequest=request || (restoredVisit && evaluationOnly(recordedService) ? recordedService : '')
+  reconcileCharges(report, excluded, locale, a.pricing?.flags.includes(archiveVisit) ? withoutGenericRequest(rateRequest) : rateRequest, extra)
   refreshPair(a,extra,locale)
   reconcileRoutePrices(a,reportExchange(a.pricing?.exchange))
   if(a.pricing?.consultationPair){
@@ -247,11 +305,11 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
     }
   }
   a.team.hospitals = a.team.hospitals.filter((h,i,all) =>
-    all.findIndex(row => row.name.trim() === h.name.trim() && row.city === h.city) === i)
+    all.findIndex(row => row.name.trim() === h.name.trim() && row.city === h.city) === i).slice(0,3)
   for (const h of a.team.hospitals) {
     if (/^(待核实|待确认|待定)$/.test(h.name) && h.city && !h.city.includes('待')) h.name = h.city + ' · ' + h.name
   }
-  restoreReadiness(report, extra, input)
+  restoreReadiness(report, extra, input,scoreRates)
   describeItinerary(report, locale, extra)
   restoreDailyLiving(b,locale as keyof typeof copy,request)
   tripAllowance(b,locale as keyof typeof copy,request)
