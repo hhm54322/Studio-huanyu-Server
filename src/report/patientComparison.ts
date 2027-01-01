@@ -6,6 +6,8 @@ import { contradictoryRoute, evaluationOnly } from './comparisonScope.js'
 import { clinicalDetails, immediateLoad, impliesSingleTrip } from './clinicalDetails.js'
 import { patientCopy, pendingService, phaseCopy, triageOnly, visitStage, treatmentStage, type Budget, type PatientLanguage, type ReportContent, type Stage } from './patientContext.js'
 import { total } from './aningBudget.js'
+import { hasCourseReceipt } from './pricing/internationalCart.js'
+import { orderKind } from './pricing/orderMatch.js'
 import { forcesTests } from './guideReview.js'
 import { describeMarket, guideFor } from './pricing/marketAccess.js'
 import { publishedGuides } from './pricing/clinicPublication.js'
@@ -318,8 +320,13 @@ export function alignComparison(report: GeneratedReport, lang: PatientLanguage) 
   // An empty option in an archived two-column form is not a second service.
   // A named service without a comparable price is still a real option.
   const conditionalTests=review&&/^(?:按需(?:补充|进一步|补做)?检查|必要时补查|additional (?:tests|testing) if needed)$/i.test(b.alternative?.trim()||'')
+  // A free pre-travel assessment or a later clinical decision explains
+  // the one billed course. It is not a second treatment to compare.
+  const basis=a.pricing?.budgetBasis
+  const oneOrder=hasCourseReceipt(b,a.pricing,lang)||
+    !!(b.singlePlan&&basis?.basis==='tariff'&&basis.digest&&orderKind(basis.source))
   b.singlePlan=!b.alternativeCny && !rows[1]?.local && !rows[1]?.usd &&
-    (conditionalTests || absentAlternative.test(b.alternative?.trim() || '') || deferredChoice.test(b.alternative?.trim() || ''))
+    (oneOrder || conditionalTests || absentAlternative.test(b.alternative?.trim() || '') || deferredChoice.test(b.alternative?.trim() || ''))
   if (!b.singlePlan && !b.alternativeCny && /^(?:按需|另计|见上|视情况|按需安排|as needed|se necessário|jika perlu|bila perlu)[.。]?$/i.test(b.alternativeNote || '')) {
     b.alternativeNote=tx('如果医生建议另约，请先确认本次收费是否包含这次服务。',
       'If another appointment is suggested, check whether the current fee covers that visit.',

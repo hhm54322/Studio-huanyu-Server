@@ -15,6 +15,7 @@ import { completeGuide } from './guideReview.js'
 import { syncBillingSummary } from './billingNotes.js'
 import { showVisitAtClinic } from './pricing/visitExample.js'
 import { explainPair } from './pricing/consultationPair.js'
+import { alignOrderGuidance } from './pricing/orderGuidance.js'
 import { explainPublishedCourse } from './pricing/publishedCourse.js'
 import { describeService } from './pricing/serviceGuide.js'
 import { explainEpisode } from './archiveEstimates.js'
@@ -71,9 +72,10 @@ export function applyPatientContent(report: GeneratedReport, locale: string, vol
       // The archive refresh may only contain appointment references. Keep
       // the checked clinical sources saved with the plan, preferring updates.
       answerTravelWindow(report,locale,request||'',[...references,...(report.aning.pricing?.references??[])])
-      explainPublishedCourse(report.aning,locale)
+      explainPublishedCourse(report,locale)
       describeService(report,locale)
       explainEpisode(report.aning,locale,request||'')
+      alignOrderGuidance(report,locale,request||'')
       particleQuestion(report.aning,locale,request||'')
       if(edentulousSite(request||'',b.standard)){
         for(const role of report.aning.team.roles??[]){

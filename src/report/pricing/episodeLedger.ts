@@ -22,7 +22,7 @@ type Care = {
 
 function receipt(id:EpisodeSource, x:NonNullable<ReturnType<typeof localEpisode>>):Basis {
   const {url,basis,checkedAt,digest,period,sample}=x
-  if(basis==='interval'||basis==='ceiling') throw Error('Not a charge')
+  if(basis==='interval'||basis==='ceiling'||basis==='terms') throw Error('Not a charge')
   return {kind:basis==='tariff'?'posted':'self-pay',basis,source:id,url,checkedAt,digest,period,sample,
     ...(basis==='inpatient-iqr'?{median:x.amounts[2]}:{})}
 }

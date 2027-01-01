@@ -1,6 +1,7 @@
 import { refreshClinicGuides } from './clinicPublication.js'
 import { refreshServiceGuides } from './servicePublication.js'
 import { refreshEpisodeSources } from './episodeSources.js'
+import { refreshOrders } from './orderCatalog.js'
 import { refreshPharmacy } from './pharmacy.js'
 import { bAll } from "./benchmarks.js"
 import {refreshDiscovery} from './discovery.js'
@@ -56,7 +57,7 @@ export function complete(id: SourceId, row: RecordRow) {
     expected.every((m) => row.items.some((i) => i.source === id && i.method === m))
   )
 }
-export async function download(id: SourceId): Promise<RecordRow | null> {
+export async function download(id: SourceId, get=publicDocument): Promise<RecordRow | null> {
   const s = sources[id]
   const pages =
     id === 'bjVisit' ? [142] : id === 'ah'
@@ -79,7 +80,7 @@ export async function download(id: SourceId): Promise<RecordRow | null> {
     listing ??
     (id === 'qd'
       ? await qdDocument(6663)
-      : await publicDocument(s.url, pages, id === 'yy' ? 'gb18030' : 'utf8'))
+      : await get(s.url, pages, id === 'yy' ? 'gb18030' : 'utf8'))
   const items = readTariffs(id, doc)
   if (!items.length) return null
   const validThrough = ['zjuHip', 'zjuKnee'].includes(id) ? annualExpiry(visible(doc)) : undefined
@@ -102,11 +103,16 @@ export async function download(id: SourceId): Promise<RecordRow | null> {
     items,
   }
 }
+const tariffFacts=(r:RecordRow)=>JSON.stringify([r.url, r.validThrough, r.items])
+export async function importShenzhenFees(pages:[typeof publicDocument,typeof publicDocument]){
+  const [a,b]=await Promise.all(pages.map(get=>download('sz',get)))
+  return a && b ? store.importPair('sz',a,b,tariffFacts) : null
+}
 function refreshTariff(id: SourceId) {
   return store.refresh(
     id,
     async () => canCollect(id) ? download(id) : null,
-    (r) => JSON.stringify([r.url, r.validThrough, r.items]),
+    tariffFacts,
   )
 }
 // Independent bounds relative to reviewed observations, never a substitute for extracted prices.
@@ -259,13 +265,15 @@ export function startPriceRefresh() {
     void refreshClinicGuides().catch(()=>console.warn('Clinic guide refresh unavailable'))
     void refreshServiceGuides().catch(()=>console.warn('Self-pay guide refresh unavailable'))
     void refreshDiscovery().catch(()=>console.warn('Literature discovery unavailable'))
-    const [{ fees, counts, refs, exchange }, episodeMissing, pharmacyMissing] = await Promise.all([
+    const [{ fees, counts, refs, exchange }, episodeMissing, pharmacyMissing, orderMissing] = await Promise.all([
       refreshAll(),refreshEpisodeSources().catch(()=>['episode-sources']),
       refreshPharmacy().catch(()=>['pharmacy-sources']),
+      refreshOrders().catch(()=>['order-sources']),
     ])
     const missing = [
       ...episodeMissing,
       ...pharmacyMissing,
+      ...orderMissing,
       ...(!exchange ? ['ecb-daily'] : []),
       ...fees.missing,
       ...refs.flags,
@@ -312,6 +320,7 @@ export function startPriceRefresh() {
           refreshReferences(ids),
           refreshEpisodeSources(undefined,ids),
           refreshPharmacy(undefined,ids),
+          refreshOrders(undefined,ids),
           ids.includes('ecb-daily') ? refreshExchange() : null,
         ])
       },

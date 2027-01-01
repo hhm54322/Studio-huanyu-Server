@@ -12,7 +12,7 @@ import { applyPatientContent } from './patientContent.js'
 import { applyScreeningMenu, screeningSections } from './screening.js'
 import { publishedCourse, bindCourseEvidence } from './pricing/publishedCourse.js'
 import { serviceBudget, bindGuide } from './pricing/serviceGuide.js'
-import { knownBudget } from './pricing/episodeBudget.js'
+import { knownBudget, knownRecordsVisit } from './pricing/episodeBudget.js'
 import { patientLanguage } from './patientContext.js'
 import { generalQuestionRule, knowledgeScope, unsupportedCaseClaim } from './knowledgeScope.js'
 import { dentalVisit, implantTopic } from './dentalVisit.js'
@@ -672,12 +672,16 @@ export async function generateAningBudget(input: ReportSubmissionInput, disease:
   const pricing = retrieve(selectSources(query, false))
   const request=[input.basicInfo.chiefComplaint,input.basicInfo.careNeedOther].filter(Boolean).join(' ')
   const scope=briefScope(input,disease)
-  const known=scope.treatment&&!scope.dual&&!scope.assessmentOnly&&!input.uploadedFiles.length&&!input.parsedFiles.length
-    ? knownBudget(request,input.locale,input.basicInfo.dateOfBirth):undefined
+  const unbound=!input.uploadedFiles.length&&!input.parsedFiles.length&&input.basicInfo.visitPurpose!=='premium_checkup'
+  const course=unbound?await publishedCourse(request,input.locale,input.basicInfo.dateOfBirth):undefined
+  const known=!course&&unbound ? knownRecordsVisit(request,input.locale,input.basicInfo.dateOfBirth)??
+    (scope.treatment&&!scope.dual&&!scope.assessmentOnly?
+      knownBudget(request,input.locale,input.basicInfo.dateOfBirth):undefined) : undefined
   const [prices, raw] = await Promise.all([
     pricing,
-    known?.budget??sections(input, disease, undefined, undefined, pricing)('budget', estimate),
+    course?.budget??known?.budget??sections(input, disease, undefined, undefined, pricing)('budget', estimate),
   ])
+  if(course)bindCourseEvidence(prices,course.courseReference)
   if(known)bindEpisode(prices,known.episode)
   auditComponents(raw, prices, input.locale)
   const b = finalizeEstimate(raw, input.locale, prices, [input.basicInfo.chiefComplaint,input.basicInfo.careNeedOther].filter(Boolean).join(' '))
@@ -730,7 +734,8 @@ export async function generateAning(
       }
       // The platform's self-pay guide covers only the bill. Match the
       // treating team independently, never attribute this price to them.
-      const guide=serviceBudget(complaint,input.locale,input.basicInfo.dateOfBirth)
+      const guide=(!candidate&&knownRecordsVisit(complaint,input.locale,input.basicInfo.dateOfBirth))||
+        serviceBudget(complaint,input.locale,input.basicInfo.dateOfBirth)
       if(guide&&!(await partners).length){
         recordSourceUse('budget')
         return guide

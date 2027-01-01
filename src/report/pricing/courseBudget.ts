@@ -326,7 +326,7 @@ export function particleQuestion(a:GeneratedReport['aning'],lang:'zh'|'en',reque
     !/费用|预算|价格|多少钱|cost|price|budget/i.test(request)||
     /只(?:问|想|估|看).{0,5}(?:检查|评估)|仅(?:需|想|问)?评估|只问初诊|assessment only|consultation only|不(?:做|要|问|考虑|适合)|decline|excluding|without/i.test(request)||
     !/会诊|评估|意见|assessment|consultation|opinion/i.test(b.standard)||
-    !b.medical.some(r=>!r.cny&&/影像|磁共振|MRI|CT|imaging|scan/i.test(r.item))||
+    !b.medical.some(r=>/影像|磁共振|MRI|CT|imaging|scan/i.test(r.item))||
     !a.pricing?.references?.some(r=>r.id==='nhsaProton'&&currentReference(r,courseSourceUrl('nhsaProton',r.url)))||
     special(request+' '+offered(b.standard+' '+b.standardNote))||incompatible.test(request)||
     hasOtherSite(withoutGenericRequest(request))||namedInstitution.test(b.standard)||hasParticleReference(a,lang))return

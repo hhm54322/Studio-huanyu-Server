@@ -31,6 +31,11 @@ export class PublicSourceError extends Error {
 // subprocess can use the same numeric exit status for invalid content.
 export function curlFailure(error: unknown) {
   const code = error instanceof Error && 'code' in error ? error.code : undefined
+  // curl 35 also covers certificate and protocol errors. Only a connection
+  // closed by the peer is a safe reason to try the other published copy.
+  if(code===35 && error instanceof Error && 'stderr' in error &&
+     /(?:Connection reset by peer|unexpected eof while reading)/iu.test(String(error.stderr)))
+    return new PublicSourceError('ECONNRESET')
   const reason = typeof code === 'number' && ({
     6: 'ENOTFOUND', 7: 'ECONNREFUSED', 18: 'truncated', 28: 'timeout', 56: 'ECONNRESET',
   } as Record<number, string>)[code]
@@ -50,7 +55,8 @@ export async function publicDocument(
   const limit = feeAnnex ? 16_000_000 : url === pathways.hangzhou.url ? 9_000_000 :
     url === pathways.gastric.url ? 36_000_000 :
     new URL(url).hostname === 'www.nkjx.gov.cn' ? 12_000_000 : 7_000_000
-  const seconds = pages && Object.values(pathways).some(s=>s.url===url) ? 90 : 35
+  const seconds = pages && Object.values(pathways).some(s=>s.url===url) ? 90 :
+    requestTimeoutMs<18000 ? Math.max(1,Math.ceil(requestTimeoutMs/1000)) : 35
   // Use compression for large tables and a compatible TLS client. The client never follows redirects automatically.
   let body: Buffer
   if (
@@ -79,7 +85,7 @@ export async function publicDocument(
       'summitks.com',
       'scottishmedicines.org.uk',
       'www.londonspine.com',
-      'www.cicams-sz.org.cn',
+      'www.cicams-sz.org.cn', 'www.qqhryxyfsdryy.org.cn', 'm.thepaper.cn',
       'chinamedservices.com',
     ].includes(new URL(url).hostname)
   ) {
@@ -106,7 +112,8 @@ export async function publicDocument(
     // A truncated transfer must be discarded. curl retries to a pipe can
     // concatenate the first partial PDF with the second response.
     const { stdout } = await download().catch((error:unknown) => {
-      if (error instanceof Error && 'code' in error && [18,28,56].includes(Number(error.code))) return download()
+      if (error instanceof Error && 'code' in error &&
+          (error.code===18 || requestTimeoutMs>=18000&&[28,56].includes(Number(error.code))))return download()
       throw error
     }).catch((error:unknown) => { throw curlFailure(error) })
     const boundary = stdout.lastIndexOf(10)

@@ -126,7 +126,22 @@ export const evidence = z.object({
     basis:z.enum(['tariff','inpatient-mean','inpatient-iqr','estimate']).optional(),
     url:z.string().url().optional(), period:z.string().optional(), sample:z.number().int().positive().optional(),
     median:z.number().positive().optional(),
-    lines:z.array(z.object({code:z.string(),rate:z.number().positive(),quantity:z.tuple([z.number().positive(),z.number().positive()])})).optional(),
+    lines:z.array(z.object({
+      code:z.string(), rate:z.number().positive(),quantity:z.tuple([z.number().positive(),z.number().positive()]),
+      // Receipts are private. Keep each unit and its page, plus the link
+      // back to the patient-visible group. A cap is not a second charge.
+      item:z.string().optional(),unit:z.string().optional(),sku:z.string().optional(),
+      url:z.string().url().optional(),checkedAt:z.string().optional(),digest:z.string().optional(),
+      factor:z.number().positive().max(1).optional(),
+    })).optional(),
+    terms:z.array(z.object({url:z.string().url(),checkedAt:z.string(),digest:z.string()})).optional(),
+    // Optional services discussed outside the estimate have evidence but
+    // no quantity in the selected order and are never included in a sum.
+    related:z.array(z.object({
+      code:z.string(),rate:z.number().positive(),unit:z.string(),sku:z.string(),
+      url:z.string().url(),checkedAt:z.string(),digest:z.string(),
+    })).optional(),
+    clinicalSources:z.array(z.string().url()).optional(),
     quantitySource:z.object({url:z.string().url(),digest:z.string(),checkedAt:z.string()}).optional(),
   }).optional(),
   studySamples: z.array(population).optional(),

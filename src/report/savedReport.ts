@@ -17,6 +17,7 @@ import {restoreDailyLiving, tripAllowance} from './pricing/living.js'
 import { alignVisitDescription } from './pricing/visitItems.js'
 import { alignConsultation } from './pricing/initialConsultation.js'
 import { restoreReadiness, type ArchiveIntake } from './archiveReadiness.js'
+import { selectedTopic } from './knowledgeScope.js'
 import { restoreEpisode, isolateMixedCharges } from './archiveEstimates.js'
 import { archiveVisit, withoutGenericRequest } from './archiveStage.js'
 import { importArchiveItems, restoreReferral } from './archiveInput.js'
@@ -34,7 +35,7 @@ import { contradictoryRoute, budgetScope, evaluationOnly } from './comparisonSco
 import { excludesPricedItem, excludesIntervention, interventionCharge, consultationOnly, treatmentLabel, visitCharge,recordsBeforeTreatment,preTravelOption } from './serviceScope.js'
 import { alignImplantOptions } from './implantSite.js'
 import { restoreRequestedVisit } from './requestedVisit.js'
-import { restoreCourseQuote } from './pricing/publishedCourse.js'
+import { courseBoundElsewhere, restoreCourseQuote, retireWithdrawnCourse } from './pricing/publishedCourse.js'
 import { restoreServiceBudget } from './pricing/serviceGuide.js'
 import { reportTerms } from './reportTerms.js'
 import { archiveTerm } from './archiveTerms.js'
@@ -285,9 +286,20 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
       for(const [i,row] of a.world.routes.entries())row.method=i%2?b.alternative:b.standard
     }
   }
-  if(!input?.hasRecords && input?.visitPurpose!=='premium_checkup')
-    restoreEpisode(a,locale,request,input?.dateOfBirth)
+  if(!input?.hasRecords && input?.visitPurpose!=='premium_checkup'){
+    // Form-only archives may contain an illustrative radiotherapy bill
+    // but no free text. Match the selected category to the recorded
+    // service. Never use an empty narrative as consent to a treatment.
+    const topic=!request.trim()&&(locale==='zh'||locale==='en')?selectedTopic(input?.visitPurpose,locale):undefined
+    const described=topic&&[topic.label,topic.topic].some(name=>b.disease?.toLowerCase().includes(name.toLowerCase()))
+    const scope=request.trim()||(
+      described&&/示例|情景|illustration|example/i.test(b.standard+' '+b.standardNote)&&
+      /调强|IMRT|intensity.modulated/i.test(b.standard)?b.disease:'')
+    restoreEpisode(a,locale,scope,input?.dateOfBirth)
+  }
   isolateMixedCharges(a,locale,request,input?.dateOfBirth)
+  const bound=courseBoundElsewhere(a)
+  retireWithdrawnCourse(a,extra)
   const recordedService=b.standard
   const restoredVisit=restoreAssessment(report,locale,extra,input)
   const visit=a.pricing?.screeningExample?undefined:applyVisitExample(report, locale, extra, input)
@@ -297,7 +309,7 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
   reconcileCharges(report, excluded, locale, a.pricing?.flags.includes(archiveVisit) ? withoutGenericRequest(rateRequest) : rateRequest, extra)
   // Resolve the actual billed stage first. Some early records appended
   // treatment rows to an explicitly assessment-only charge description.
-  restoreCourseQuote(report,locale,extra,request,input)
+  if(!bound)restoreCourseQuote(report,locale,extra,request,input)
   restoreServiceBudget(report,locale,request,input)
   // Re-open old unbound estimates using the same intent as a new draft.
   // An inquiry about whether the clinic can accept records must not

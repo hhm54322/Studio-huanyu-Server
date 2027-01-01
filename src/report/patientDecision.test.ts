@@ -938,7 +938,7 @@ test('branch capabilities require the right site and are never used as a price',
 
 
 import { linkedByHospital, internationalCourse, courseFields, hasCourseReceipt, type CourseOffer } from './pricing/internationalCart.js'
-import { bindCourseEvidence, publishedCourse } from './pricing/publishedCourse.js'
+import { bindCourseEvidence, publishedCourse, retireWithdrawnCourse } from './pricing/publishedCourse.js'
 import { SourceStore } from './pricing/refresh.js'
 import { ensureCellProduct } from './pricing/stageBudget.js'
 import { noticeRequests, requestedInternationalCourse, serviceRequests } from './pricing/providerNotice.js'
@@ -973,6 +973,7 @@ test('a complete provider receipt supplies both sections and never discounts a p
   for(const [lang,q] of [
     ['zh','多发性骨髓瘤复发了。来中国做CAR-T，从采集到住院观察一共要多少治疗费？'],
     ['en','Relapsed diffuse large B-cell lymphoma. How much is CAR-T including the hospital stays?'],
+    ['en','Relapsed lymphoma. How much is CAR-T in China?'],
   ] as const) {
     const result=await publishedCourse(q,lang)
     assert.ok(result)
@@ -980,6 +981,20 @@ test('a complete provider receipt supplies both sections and never discounts a p
     const e:Evidence={status:'no_match',flags:[],records:[],missing:[]}
     bindCourseEvidence(e,ref)
     assert.equal(hasCourseReceipt(b,e,lang),true)
+    const sample=cellReview(q)
+    const details=sample.aning
+    Object.assign(details.budget,structuredClone(b))
+    Object.assign(details.team,structuredClone(sites))
+    details.pricing=structuredClone(e)
+    for(const row of details.world.routes){row.local=null;row.usd=null}
+    alignComparison(sample,lang)
+    assert.equal(details.budget.singlePlan,true,'the free pre-travel check is not a second therapy')
+    retireWithdrawnCourse(details,[ref])
+    assert.deepEqual(details.budget.medical.map(r=>r.cny),b.medical.map(r=>r.cny))
+    retireWithdrawnCourse(details,[])
+    assert.ok(details.budget.medical.every(r=>r.cny===null))
+    assert.ok(details.world.routes.every(r=>!r.local&&!r.usd))
+    assert.equal(details.pricing.budgetBasis?.kind,'partial')
     assert.equal(shanghaiCentre(sites.hospitals[0]),true)
     assert.equal(b.medical.length,2)
     assert.equal(b.alternativeCny,null)
@@ -1010,7 +1025,7 @@ test('a complete provider receipt supplies both sections and never discounts a p
     '多发性骨髓瘤目前未复发，CAR-T费用？',
     '淋巴瘤复发了，只问 CAR-T 的制剂怎么收费？',
     'Relapsed multiple myeloma. I do not want CAR-T. What is the cost of a transplant?',
-    'Relapsed lymphoma. How much is CAR-T in China?',
+    'Relapsed T-cell lymphoma. How much is CAR-T in China?',
     'My DLBCL has relapsed. What is the cost of a CAR-T evaluation?',
     'Relapsed B-ALL. How much for follow-up after CAR-T treatment?',
     'Relapsed mantle cell lymphoma. What does a single dose of the CAR-T product cost?',
@@ -1019,7 +1034,7 @@ test('a complete provider receipt supplies both sections and never discounts a p
     assert.equal(requestedInternationalCourse(p),undefined,p)
     assert.equal(await publishedCourse(p,'en'),undefined)
   }
-  assert.equal(get.mock.callCount(),2)
+  assert.equal(get.mock.callCount(),3)
 })
 test('an unverified bundle cannot become a subtotal excluding a mandatory drug',()=>{
   for(const [locale,standard,item,separate]of [

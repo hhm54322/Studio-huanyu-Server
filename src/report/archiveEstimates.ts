@@ -7,6 +7,8 @@ import { withoutIllustrativeLimit } from './pricing/courseBudget.js'
 import { clearUnsupportedOffer } from './patientComparison.js'
 import { episodeMatch, investigationMatch, statedFractions, type Match } from './pricing/episodeMatch.js'
 import { applyBill, episodeLedger, postoperativeLimit, type EpisodeBill } from './pricing/episodeLedger.js'
+import { clinicOrder } from './pricing/clinicOrders.js'
+import { orderKind, orderMatch } from './pricing/orderMatch.js'
 import type { Evidence } from './pricing/catalog.js'
 
 type Data=GeneratedReport['aning']
@@ -25,17 +27,54 @@ function clinicalLead(text:string|undefined, fallback:string, zh:boolean){
   return fragments[0]&&fragments[0].length>=(zh?15:45)?fragments.join('\n'):fallback
 }
 
+function replaceOrder(b:Draft,lang:'zh'|'en',request:string,birth?:string|null,prior?:Evidence['budgetBasis']) {
+  const match=orderMatch(b,request,birth,prior?.source)
+  if(!match||prior?.source&&orderKind(prior.source)&&match.kind!==orderKind(prior.source))return
+  const zh=lang==='zh',bill=clinicOrder(match,zh)
+  if(!bill)return
+  applyBill(b,bill,zh)
+  const assessment=['stagingReview','thoracicAssessment','recordsVisit','paediatricReview'].includes(match.kind)
+  // Replacing the order also replaces its alternatives. Retain conditional
+  // services only if they belong to this clinical stage.
+  b.extras=b.extras?.filter(row=>!assessment&&!row.cny&&row.billing==='conditional'&&
+    /^(?:如需|若需|若医生|如果|若发生|如出现|仅在|if |when |only if )/i.test(row.note))??[]
+  b.singlePlan=true
+  b.alternativeCny=null
+  b.alternativeBasis='variable'
+  b.alternative=assessment?(zh?'按需补充检查':'Further testing if needed'):(zh?'由专科评估后确认方案':'Confirm the plan after specialist review')
+  b.alternativeNote=bill.advice
+  delete b.alternativeDescription
+  delete b.followingStage
+  delete b.factors
+  delete b.firstMonthIncluded
+  b.planComparison=bill.decision
+  b.message=['thoracicAssessment','paediatricReview'].includes(match.kind)?bill.decision:clinicalLead(b.message,bill.decision,zh)
+  b.uncertainty=bill.advice
+  if(assessment){
+    b.firstVisit=bill.decision
+    // No schedule on a legacy basket means unknown units. Leave those
+    // units for restoreDailyLiving to recover from the original row notes.
+    b.schedule={trips:[],arrival:null,treatmentDays:null,continuous:false,dailyLiving:b.schedule?.dailyLiving,reviewOnly:true}
+    b.course=zh?'本次先做专科评估':'Initial specialist assessment'
+  }
+  return bill
+}
+
 // A line classified as paid, invoiced, provider-specific or packaged is
 // never transplanted. Only replace a self-pay illustration as an entire
 // episode. This runs before downstream writing, and on the detached copy
 // when opening older reports.
 export function useSelfPayEpisode(b:Draft,lang:PatientLanguage,request:string,birth?:string|null,
   prior?:Evidence['budgetBasis']) {
-  if(lang!=='zh'&&lang!=='en'||!b.medical?.length || b.screeningOffers || b.schedule?.reviewOnly&&prior?.source!=='bjWorkup' ||
+  if(lang!=='zh'&&lang!=='en'||prior?.kind==='partner'||prior?.kind==='posted'&&!repriceable(prior.source)||
+      !b.medical?.length || b.screeningOffers ||
       b.schedule?.planningOnly || b.extras?.some(x=>x.cny&&(x.billing==='upgrade'||x.billing==='replacement'||quoteNumber.test(x.note))) || quoteNumber.test(request) ||
       b.medical.some(x=>quoteNumber.test(x.item+' '+x.note))||
       /两种方案|比较两|两套费用|分别报价|两种术|compare (?:the |both )?(?:two |treatment )?(?:approaches|options|costs)|\bversus\b|\bvs\.?\s/i.test(request))return
   if(lang==='en'&&/\p{Script=Han}/u.test(b.standard))return
+  const order=replaceOrder(b,lang,request,birth,prior)
+  if(order)return order
+  if(b.schedule?.reviewOnly&&prior?.source!=='bjWorkup')return
   if(prior?.source && !repriceable(prior.source) && prior.source!=='bj' &&
       !/^(?:ordinary-pancreaticoduodenectomy|initial-npc-workup-imrt|npc-pathology-mri-ebv)-v1$/.test(prior.source))return
   const raw=withoutIllustrativeLimit(b) as Draft, mixed=raw.medical.some(mixedLine)
@@ -137,7 +176,7 @@ export function restoreEpisode(a:Data,locale:PatientLanguage,request:string,birt
   const id=p.budgetBasis?.source
   const bill=useSelfPayEpisode(b,locale,request,birth,p.budgetBasis)
   if(!bill){
-    if(repriceable(id)){
+    if(repriceable(id)||orderKind(id)){
       for(const item of b.medical)item.cny=null
       p.budgetBasis={kind:'partial'}
       clearPrevious(a)
@@ -167,6 +206,35 @@ export function isolateMixedCharges(a:Data,lang:PatientLanguage,request:string,b
 export function explainEpisode(a:Data,locale:'zh'|'en',request:string){
   const {budget:b,pricing:p,world:w}=a
   const source=p?.budgetBasis?.source
+  const current=orderKind(source)
+  if(current && p?.budgetBasis?.basis==='tariff'){
+    const zh=locale==='zh'
+    const bill=clinicOrder({kind:current,fractions:b.imrtSessions??undefined},zh)
+    // Copy may be refreshed after reconciliation. Never restore a price
+    // that an independent stage or consistency check has removed.
+    if(!bill||p.budgetBasis.digest!==bill.basis.digest||
+      b.medical.length!==bill.medical.length||bill.medical.some((line,i)=>{
+        const row=b.medical[i]
+        return row.billing!=='separate'||!row.cny||line.cny?.some((price,j)=>row.cny![j]!==price)
+      }))return
+    b.standard=bill.standard
+    b.standardNote=bill.standardNote
+    for(const [i,line] of bill.medical.entries()){
+      b.medical[i].item=line.item
+      b.medical[i].note=line.note
+    }
+    b.costAdvice=bill.advice
+    b.patientReminders=b.reminders=[bill.advice,bill.limits,bill.action]
+    if(b.guide){
+      b.guide.captions[0]=bill.caption
+      b.guide.faq[1]=[zh?'这笔费用包括哪些服务？':'What does the estimate include?',bill.standardNote]
+      b.guide.faq[2]=[zh?'哪些费用需要另外准备？':'What might cost extra?',bill.advice+(zh?'':' ')+bill.limits]
+    }
+    a.team.costFactors=bill.advice
+    a.team.quoteNote=bill.limits
+    if(w.routes[0])w.routes[0].method=bill.standard
+    return
+  }
   if(!p||!repriceable(source)||!isPaid(b.medical))return
   const zh=locale==='zh'
   const bill=episodeLedger({source,

@@ -753,6 +753,21 @@ async function latest(): Promise<Ref | null> {
 // Independent references have independent scope and links. Never reuse the primary
 // text when the secondary paper covers fewer fields.
 const secondary = {
+  // The university republishes its second hospital's own account. Verify
+  // the same procedure, clinician and limited case series at the hospital.
+  qmuEndoscopy: {
+    url:'https://www.qqhryxyfsdryy.org.cn/2024/0203/c3636a178601/pagem.htm',
+    verify:[...monitors.qmuEndoscopy.verify,'骨外科一病区','三例复杂高难腰椎间盘突出症','供稿：骨外科一病区'],
+    zh:monitors.qmuEndoscopy.zh,en:monitors.qmuEndoscopy.en,
+  },
+  // This profile corroborates the same named team and technique only.
+  // No commercial terms, scheduling or patient outcomes are inferred.
+  szHeadNeckImrt: {
+    url:'https://m.thepaper.cn/newsDetail_forward_32374554',
+    verify:[...monitors.szHeadNeckImrt.verify,'健康160官方澎湃号','陈鹏放射治疗科副主任医师','调强放疗，联合化疗、靶向和免疫治疗的综合应用'],
+    zh:'健康160刊载中国医学科学院肿瘤医院深圳医院放疗团队的鼻咽癌、口咽癌调强放疗经验。是否适用由接诊医生评估。',
+    en:'A Health 160 profile describes the Shenzhen Cancer Hospital team’s experience with IMRT for nasopharyngeal and oropharyngeal cancers. Suitability requires review.',
+  },
   nhsaProton: courseBulletinCopy,
   nhsa: {
     url: 'https://www.jxxf.gov.cn/xfxxxgk/c100797/202605/f89e6f799bae45868a77965adc21dccb.shtml',
@@ -833,7 +848,8 @@ type Mirrored = keyof typeof secondary
 const hasMirror = (id: Monitor): id is Mirrored => Object.hasOwn(secondary,id)
 async function readRepublication(id: Mirrored, get: typeof publicDocument): Promise<Ref|null> {
   const alt=secondary[id]
-  const response=await get(alt.url)
+  const response=id==='qmuEndoscopy'
+    ? await get(alt.url,undefined,'utf8',undefined,0,9000):await get(alt.url)
   const text=visible(response.doc).replace(/\s/g,'')
   if(!alt.verify.every(token=>text.includes(token)))return null
   return {id,url:alt.url,checkedAt:response.checkedAt,digest:response.digest,summary:alt.zh,summaryEn:alt.en}
@@ -870,8 +886,8 @@ async function readFromPublisher(id: Monitor, get:typeof publicDocument, previou
   try {
     // A verified republication is only eligible during collection.
     // A changed or withdrawn bulletin must never be overridden by a copy.
-    downloaded = id==='nhsaProton'
-      ? await get(meta.url, undefined, 'utf8', undefined, 0, 4500)
+    downloaded = id==='nhsaProton'||id==='qmuEndoscopy'
+      ? await get(meta.url, undefined, 'utf8', undefined, 0, id==='nhsaProton'?4500:9000)
       : await get(meta.url, 'pages' in meta ? [...meta.pages] : undefined)
   } catch (error) {
     if (!hasMirror(id) || !allowAlternate) throw error
@@ -1024,7 +1040,7 @@ export function approvedReference(id: Monitor, url: string) {
   if (id === 'usCourse') return url === 'https://doi.org/10.1093/jncics/pkae059'
   return (
     url === monitors[id].url ||
-    ((id === 'nhsa' || id === 'dentalSupply' || id === 'nhsaProton') && url === secondary[id].url)
+    (hasMirror(id) && url === secondary[id].url)
   )
 }
 export const isScheduleExample = (id: string) =>
@@ -1065,6 +1081,17 @@ function referenceResults(ids: Monitor[], rows: (Ref | null)[]) {
 
 // Cover the catalogue regardless of the last patients' diagnoses. Limit
 // concurrent directory requests, especially for multi-page fee sheets.
+export const regionalPages = {
+  qmuEndoscopy: monitors.qmuEndoscopy.url,
+  szHeadNeckImrt: monitors.szHeadNeckImrt.url,
+  shReview: monitors.shReview.url,
+}
+export async function importReference(id:keyof typeof regionalPages, pages: [typeof publicDocument,typeof publicDocument]){
+  const [a,b] = await Promise.all(pages.map(get=>readReference(id,get)))
+  if(!a || !b || a.url!==regionalPages[id] || b.url!==a.url)return null
+  return store.importPair(id,a,b,referenceVersion)
+}
+
 export async function refreshReferences(requested: readonly string[] = monitorIds) {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return { references: [], flags: [] }
   const ids = monitorIds.filter((id) => requested.includes(id))

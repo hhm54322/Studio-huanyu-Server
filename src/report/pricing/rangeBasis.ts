@@ -27,6 +27,19 @@ function providerKey(row:Declared){
   }
   return ''
 }
+// Use the same provider scope at ingestion and when reading a previous
+// draft. A named tariff needs a fresh lookup by source ID. It cannot be
+// treated as a provider-independent amount in the shared knowledge store.
+export function providerBoundDraft(body:{standard?:unknown;standardNote?:unknown;medical:Declared[]}) {
+  if(body.medical.some(row=>row&&providerKey(row)))return true
+  return [body.standard,body.standardNote].some(v=>typeof v==='string'&&v.split(/[，。；,;\n]/u).some(s=>{
+    const head=s.trim().replace(/^(?:以|按|依据|参考|采用|来自|根据|由|取自)(?!照)/u,'')
+      .replace(/^.*?\b(?:at|from|by)\s+(?=[A-Z])/u,'')
+    const name=head.match(/^[\p{Script=Han}A-Z0-9·]{1,30}(?:医院|诊所)/u)?.[0] ??
+      head.match(/^(?:[A-Z][\w.'-]*\s+){1,7}(?:Hospital|Clinic|Medical Cent(?:re|er))\b/u)?.[0]
+    return !!institution(name)
+  }))
+}
 export function incompatibleSites<T extends Declared>(lines:T[]){
   const sites=new Map<T,string>(),channels=new Map<T,string>(),rejected=new Set<T>()
   for(const line of lines){

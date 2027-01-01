@@ -16,6 +16,7 @@ type State<T> = {
   previous?: T
   lastFailureAt?: string
   lastChangeAt?: string
+  regionalCheck?: { first: string; second: string; checkedAt: string }
 }
 const hour = 3600000
 export const refreshInterval = 5 * hour
@@ -97,7 +98,19 @@ export class SourceStore<T extends Checked> {
     this.running.set(id, task)
     return task
   }
-  private async fetch(id: string, read: () => Promise<T | null>, compare?: (value: T) => string) {
+  // A second trusted collection host can read the very same public URL.
+  // Never accept a price supplied by the remote caller. The receiver parses
+  // both documents afresh with the local catalogue before it calls this method.
+  async importPair(id:string,a:T,b:T,compare:(v:T)=>string) {
+    if(!validId(id)||this.running.has(id)||!this.eligible(id,a)||!this.eligible(id,b)||
+       Date.parse(a.checkedAt)>=Date.parse(b.checkedAt)||compare(a)!==compare(b))return null
+    const check={first:a.digest,second:b.digest,checkedAt:b.checkedAt}
+    const task=this.fetch(id,async()=>b,compare,check).finally(()=>this.running.delete(id))
+    this.running.set(id,task)
+    return task
+  }
+  private async fetch(id: string, read: () => Promise<T | null>, compare?: (value: T) => string,
+      regionalCheck?:State<T>['regionalCheck']) {
     const file = join(this.dir(), id + '.json')
     let prev: State<T> | undefined
     try {
@@ -111,6 +124,9 @@ export class SourceStore<T extends Checked> {
           prev={status:'ok',attemptedAt:initial.checkedAt,failures:0,lastGood:initial,publication:snapshot(id,initial)}
       }
     }
+    // An older capture must not undo a newer failure, withdrawal or edit.
+    if(regionalCheck && prev && [prev.attemptedAt,prev.lastGood?.checkedAt]
+      .some(date=>date && Date.parse(date)>=Date.parse(regionalCheck.checkedAt)))return null
     let value: T | null = null
     let reason = 'structure'
     let changed = false
@@ -132,7 +148,7 @@ export class SourceStore<T extends Checked> {
           break
         }
         const revised = prev?.lastGood && signature(prev.lastGood) !== signature(value)
-        if ((compare && revised) || (period && (period !== lastPeriod || revised || prev?.status === 'failed'))) {
+        if (!regionalCheck && ((compare && revised) || (period && (period !== lastPeriod || revised || prev?.status === 'failed')))) {
           sawRevision = true
           const confirmation = await read()
           if (!confirmation || !this.eligible(id, confirmation) || signature(confirmation) !== signature(value) ||
@@ -182,8 +198,10 @@ export class SourceStore<T extends Checked> {
     // Polling and serving are independent. A failed request leaves the
     // verified publication and its original check time intact. Never revive
     // a withdrawn entry or substitute an unconfirmed revision.
+    if(regionalCheck&&!value)return null
     const published = value ?? (!sawRevision && interrupted(reason) ? this.publishedValue(id, prev) : null)
     const state: State<T> = {
+      regionalCheck: regionalCheck ?? (!value ? prev?.regionalCheck : undefined),
       publication: published ? snapshot(id, published) : undefined,
       attemptedAt: new Date(this.now()).toISOString(),
       status: !value

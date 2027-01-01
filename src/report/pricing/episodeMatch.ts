@@ -7,9 +7,10 @@ import { imrt, primary, whippleProcedure, vatsResection } from './clinicalResour
 import { outsideGeneralClinic } from './selfPay.js'
 import { paediatricRequest, patientAge, statedAges } from './serviceTopics.js'
 import type { Episode } from './episode.js'
-import type { EpisodeSource } from './episodeSources.js'
+import type { episodeSources, EpisodeSource } from './episodeSources.js'
 
-export type Match={source:Exclude<EpisodeSource,'bjBeamLimit'|'ordinaryNpcFractions'>; fractions?:number}
+type BillSource={ [K in EpisodeSource]:typeof episodeSources[K]['basis'] extends 'tariff'|'inpatient-mean'|'inpatient-iqr'?K:never }[EpisodeSource]
+export type Match={source:BillSource; fractions?:number}
 const named=/(?:大学|省立|附属|肿瘤|市第[一二三四五六七八九十\d]+|[一二三四五六七八九十\d]+人民)医院|院区|分院|[\p{Script=Han}]{2,10}(?:医院|诊所)(?:报价|价格|收费)|\b(?:at|by|from)\s+(?:the\s+)?[A-Z][\w.'-]+(?:\s+[\w.'-]+){0,6}\s+(?:Hospital|Clinic|Medical Cent(?:er|re))\b/u
 const quoted=/报价单|按院方|凭证|发票|已缴|已付|书面报价|结算单|医院公示|收费清单|医院的?报价|院方报价|协议价|已确认的?收费|账单显示|个案账单|\b(?:invoiced?|receipts?|actual bill|(?:hospital|provider|written|accepted) (?:quote|quotation|tariff)|amount paid|price list)\b/i
 const partial=/只(?:做|问|看|需|要|想)(?:先|了解|知道|做)?(?:门诊|会诊|评估|复核|初诊|检查|问诊|手术费|照射费)|仅咨询费用|(?:仅|单独)(?:估|问|核算|包含|要)?(?:挂号|手术操作|手术费|门诊|住院床位|放疗计划|检查|照射|会诊|初诊|评估|复核)|(?:只算|不包括|不算|排除|不含)住院|只算手术|暂不(?:手术|治疗|考虑)|(?:consultation|evaluation|assessment|review|planning|surgeon.?s? fee|operation fee|delivery) only|(?:only|just) (?:the |a |an )?(?:consultation|visit|opinion|assessment|review|planning|procedure fee|operation itself)|(?:excluding|without) (?:the )?(?:hospital stay|admission|hospitali[sz]ation)/i
@@ -54,6 +55,9 @@ export function statedFractions(text:string):number|null|undefined {
   return counts.size===1&&n>=1&&n<=365?n:null
 }
 
+export function namesProvider(text:string) {
+  return named.test(text)||/(?:院方套餐|合作机构|已结算|保险直付|有偿合同|confirmed (?:hospital )?package)/i.test(text)
+}
 export function quotedService(text:string){
   return quoted.test(text.replace(/(?:不是|并非|没有|未取得|尚无|非|不代表)(?:医院|院方|接诊医院)?(?:书面|正式)?报价|not (?:a |the )?(?:formal )?hospital (?:quotation|quote)/gi,''))
 }
@@ -102,7 +106,7 @@ export function episodeMatch(b:Episode, request:string,birth?:string|null):Match
   const scope=b.standard+' '+terms
   const detail=[scope,b.standardNote,...b.medical.map(r=>withoutRateComparison(r.note||''))].join(' ')
     .replace(/(?:非|不是|并非|不代表|不构成|尚无|没有|未取得|未获)(?:接诊)?(?:医院|院方)?(?:书面|正式)?报价|not (?:a |the )?(?:formal )?hospital (?:quote|quotation)/gi,'')
-  if(quotedService(detail)||named.test(detail)||/合作机构|院方套餐|已结算|私人医院|保险直付|confirmed (?:hospital )?package/i.test(detail))return
+  if(quotedService(detail)||namesProvider(detail)||/私人医院/.test(detail))return
   const included=(s:string)=>s.replace(/^费用描述涉及不同收费渠道，未取得同一渠道报价，请分别向普通部和国际门诊询价。/,'')
     .replace(/(?:排除|除外|不含|不包括|不涉及|不适用|(?:excludes?|excluding|without|not including)\b)[^\n。；;.]*/gi,'')
   if(outsideGeneralClinic(b.standard,included(b.standardNote??'')) || /院区|医院|诊所|\b(?:clinic|hospital|center|centre)\b/iu.test(

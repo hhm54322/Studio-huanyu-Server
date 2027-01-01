@@ -1,5 +1,5 @@
 import { priceTerms, selfPayQuestion } from '../patientQuestions.js'
-import { asksForWholeService } from '../serviceScope.js'
+import { asksForWholeService, separateVisitAndTreatment } from '../serviceScope.js'
 import { shanghaiCentre } from './centreIdentity.js'
 import { reviewedPackage, type CourseOffer } from './internationalCart.js'
 import { paediatricRequest } from './serviceTopics.js'
@@ -140,17 +140,20 @@ const centreName=/(?:上海市?\s*|Shanghai\s+)?(?:曜影(?:医院|医疗)?|Sino
 const individualCharge=/(?:住院|药品|药物|制剂|单采|检查|回输|预处理|复诊|初诊|门诊|评估)(?:大约|大概|需|要|需要|的)?(?:费用|价格|预算|多少钱|费)|(?:hospital stay|drug|medicine|cell collection|admission|infusion|consultation|assessment) (?:price|costs?|fees?)/giu
 function courseContext(q:string,birth?:string|null){
   if(!cart.test(q) || !requestedCourse.test(q) || !recurrence.test(q) || paediatricRequest(birth,q))return
+  // The provider publishes a single course. A prior infusion, repeat
+  // collection or request to re-treat cannot be priced as a first course.
+  if(/(?:再次|二次|第二次|重做|重新|重复)(?:接受|做|采集|回输|治疗|同类)?\s*CAR[ ‐‑–-]?T|既往.{0,8}CAR[ ‐‑–-]?T(?:回输|治疗)|CAR[ ‐‑–-]?T(?:治疗|回输|失败)?后.{0,8}(?:复发|进展)|\b(?:(?:have|has|had) (?:already )?|previously |already )?(?:received|completed|underwent|failed|repeat|second|another|repeating|previous) (?:a |the )?(?:course of )?CAR[ ‐‑–-]?T|CAR[ ‐‑–-]?T (?:again|retreatment|reinfusion)/iu.test(q))return
   const topic=q.replace(/CAR[\s‐‑–-]?T(?:[- ]?cell|细胞)?/gi,'')
   if(other.test(topic)||unrelatedCourse.test(topic))return
   const unnamed=q.replace(centreName,'')
   const rest=unnamed.replace(genericHospital,'')
     .replace(/中国(?:的)?医院|\b(?:a |an )?(?:hospital|clinic|cent(?:er|re)) in China\b/giu,'')
-  if(hasOtherSite(rest))return
+  if(hasOtherSite(rest.replace(/(?:到|来|去|在)上海市?(?=做|接受|治疗|进行|咨询|了解|[，。\s])|\b(?:in|to) Shanghai\b/giu,'')))return
   return {named:unnamed!==q,rest,courseQuestion:q.replace(individualCharge,'')}
 }
-// Only explicitly identified indications in the centre's published programme
-// can select a complete cost scenario. A broad mention can still support
-// a conditional example, but cannot identify an indication for the patient.
+// Prices are for a programme, not for a diagnosis or a particular drug.
+// A broad question can use the whole programme as a conditional example
+// without relabelling the patient or deciding eligibility.
 const indications=[
   [/多发性骨髓瘤|\bmultiple myeloma\b/iu,'多发性骨髓瘤','Multiple myeloma'],
   [/弥漫性?大\s*B\s*细胞淋巴瘤|\b(?:DLBCL|diffuse large B[- ]cell lymphoma)\b/iu,'弥漫大 B 细胞淋巴瘤','Diffuse large B-cell lymphoma'],
@@ -159,19 +162,45 @@ const indications=[
   [/原发性?纵隔大\s*B\s*细胞淋巴瘤|\b(?:PMBCL|primary mediastinal large B[- ]cell lymphoma)\b/iu,'原发纵隔大 B 细胞淋巴瘤','Primary mediastinal large B-cell lymphoma'],
   [/急性\s*B\s*淋巴细胞白血病|B\s*细胞急性淋巴细胞白血病|\b(?:B[- ]ALL|B[- ]cell acute lymphoblastic leuk[ae]+mia)\b/iu,'B 细胞急性淋巴细胞白血病','B-cell acute lymphoblastic leukaemia'],
 ] as const
+const lymphomaUnspecified=/(?:^|[。！？：:，,、\s]|患有|得了|确诊|患|我的|有|是)(?:非霍奇金|B\s*细胞)?淋巴瘤(?:[，。？、\s]|治疗|之前|化疗|复发|难治|又|已|$)|\b(?:relapsed|refractory|recurrent|my|with|of|have|diagnosed with)\s+(?:non[- ]Hodgkin['’s]* |B[- ]cell )?lymphoma\b|^lymphoma\b/iu
+const differentSubtype=/霍奇金氏|中枢神经|原发中枢|皮肤|周围T|外周T|间变|边缘区|淋巴母细胞淋巴瘤|蕈样|T[- ]?细胞淋巴瘤|淋巴瘤白血病|\b(?:PTCL|MZL|PCNSL|CTCL|ALK[-+ ]|lymphoblastic lymphoma|cutaneous|marginal zone|anaplastic|Hodgkin['’s]* disease|primary CNS|T[- ]cell|Burkitt)\b/iu
+const transformed=/(?:转化(?:为|成|至)?|转为|转成|转型为|病理(?:已)?变为|transform(?:ed|ation)(?:\s+(?:from|to|into|of))?)\s*(?:弥漫性?大\s*B|DLBCL|diffuse large B[- ]cell)|(?:原为|原先|既往|previously|prior|from)\s*(?:滤泡(?:性|型)?淋巴瘤|follicular lymphoma).{0,50}(?:现在|现为|now)\s*(?:弥漫性?大\s*B|DLBCL|diffuse large B[- ]cell)/iu
+const excludesCourse=/不(?:想|考虑|问|算|做|含|需要|打算|接受)(?:估算|了解|计算|做|问|去)?\s*(?:治疗(?:费|价格)?|疗程|住院|CAR[- ]?T)|(?:已|曾)(?:经)?(?:接受|做|完成)(?:过)?\s*CAR[- ]?T|仅(?:了解|询问|咨询|需|要|做)?(?:初诊|评估|会诊|复查)|只(?:需|问|要|想|做).{0,5}(?:评估|复查|初诊|会诊|门诊)|\b(?:after|post|previous|prior|already (?:had|received)|not (?:interested in|asking (?:about|for)|seeking)|do not (?:want|need|include)|don't (?:want|need|include))\s+(?:a |the )?(?:price of |cost of )?(?:CAR[- ]?T|treatment|admission)|\b(?:only|just) (?:the |an? )?(?:consultation|visit|assessment|evaluation|second opinion)|\b(?:consultation|evaluation|visit|review) only\b/iu
+function courseAndReview(q:string) {
+  // "List the assessment alone separately" asks for two separate scopes.
+  // Require an actual request for treatment, independent of the review fee.
+  if(!separateVisitAndTreatment(q))return false
+  return /完整疗程|商业化?CAR[- ]?T|制剂.{0,16}住院|治疗(?:费|预算|价格)|一(?:个|次)疗程|\b(?:commercial|full|complete|single|one) (?:commercial )?CAR[- ]?T|CAR[- ]?T (?:treatment|course|therapy)|(?:product|cells?).{0,32}(?:admission|hospital)/iu.test(q)
+}
 export function requestedInternationalCourse(request:string,birth?:string|null){
-  const q=request.normalize('NFKC').replace(/\s+/gu,' ').trim()
+  const q=request.normalize('NFKC').replace(/[‐‑‒–—]/gu,'-').replace(/\s+/gu,' ').trim()
   const scope=courseContext(q,birth)
-  if(!scope||!asksForWholeService(q,cart)||
+  if(!scope||excludesCourse.test(q)||differentSubtype.test(q.replace(/CAR[- ]?T[- ]?cell/gi,''))||
      !(priceTerms.test(scope.courseQuestion)||selfPayQuestion.test(scope.courseQuestion)))return
+  const dual=courseAndReview(q)
+  // A general planning question can include an assessment. A price for
+  // assessment alone is never a price for a course.
+  const planning=/评估.{0,5}(?:和|与|及)(?:治疗)?(?:费用|预算)|\b(?:planning|plan|estimate|budget for) (?:my |the |treatment )?(?:costs|expenses)\b/iu.test(q)
+  if(!dual&&!planning&&!asksForWholeService(q,cart))return
   // Leave product, admission, special-channel and named-site enquiries to
   // their own evidence. A broad programme price cannot resolve them.
   if(/公立|普通部|医保|临床研究|不含|另找|没有复发|无复发|否认|未见复发|不是|并非|(?:仑赛|基仑|奥仑)|\b(?:public|government|insurance|research|not refractory|no evidence|without (?:a )?recurrence|denies|post[- ]CAR|retreatment|[a-z]+-cel|[a-z]+cabtagene)\b/iu.test(scope.rest) ||
      !scope.named && restrictedChoice.test(scope.rest) ||
-     /(?:只|仅)(?:想|问|做|了解)?.{0,6}(?:药价|药费|采集费|制剂费|回输费|住院费)|(?:product|drug|hospital stay|admission|infusion|assessment) (?:alone|only)|(?:CAR[\s‐‑–-]?T|回输).{0,5}(?:后|以后).{0,6}(?:又)?复发/iu.test(q))return
-  const [match,second]=indications.filter(([pattern])=>pattern.test(q))
-  if(!match||second)return
-  return {zh:match[1],en:match[2],myeloma:match[1]==='多发性骨髓瘤'}
+     /(?:只|仅)(?:想|问|做|了解)?.{0,6}(?:药价|药费|采集费|制剂费|回输费|住院费)|(?:product|drug|hospital stay|admission|infusion) (?:alone|only)|(?:CAR[\s‐‑–-]?T|回输).{0,5}(?:后|以后).{0,6}(?:又)?复发/iu.test(q))return
+  const matches=indications.filter(([pattern])=>pattern.test(q))
+  const [match,second]=matches
+  if(!match) {
+    if(!lymphomaUnspecified.test(q)||/疑似|可能是|有待排除|perhaps|might be|potentially|suspect/i.test(q))return
+    return {zh:'复发或难治性淋巴瘤（分型待明确）',en:'Relapsed or refractory lymphoma, subtype to be confirmed',myeloma:false,unspecified:true}
+  }
+  // Transformation names a former and a current pathology, not two
+  // competing disease alternatives. Require an explicit relationship.
+  if(second){
+    if(matches.length!==2||match!==indications[1]||second!==indications[2]||!transformed.test(q)||
+       /并非转化|没有转化|未转化|未见转化|是否转化|可能转化|no transformation|possible transformation|not transformed/i.test(q))return
+    return {zh:'滤泡性淋巴瘤转化为弥漫大 B 细胞淋巴瘤',en:'Diffuse large B-cell lymphoma transformed from follicular lymphoma',myeloma:false,transformed:true}
+  }
+  return {zh:match[1],en:match[2],myeloma:match===indications[0],twoLines:match===indications[1]||match===indications[5]}
 }
 function courseRequested(raw:unknown,input?:ArchiveIntake){
   const r=raw as GeneratedReport|undefined,b=r?.aning?.budget
@@ -206,7 +235,8 @@ export function noticeRequests(raw:unknown,input?:ArchiveIntake){
   const notices:('shRelmaIntl'|'shSinoCourse')[]=[]
   const drug=noticeFor(raw,input)
   if(drug)notices.push(drug)
-  if(courseRequested(raw,input))notices.push('shSinoCourse')
+  if((raw as GeneratedReport|undefined)?.aning?.pricing?.budgetBasis?.source==='shSinoCourse'||
+      courseRequested(raw,input))notices.push('shSinoCourse')
   return notices
 }
 

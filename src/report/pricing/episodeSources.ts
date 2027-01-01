@@ -40,7 +40,7 @@ function examinationRates(doc:string){
 
 type Definition = {
   url:string
-  basis:'tariff'|'ceiling'|'interval'|'inpatient-iqr'|'inpatient-mean'
+  basis:'tariff'|'ceiling'|'interval'|'inpatient-iqr'|'inpatient-mean'|'terms'
   period:string
   service:string
   checkedAt:string
@@ -53,6 +53,33 @@ type Definition = {
 // Immutable articles are indexed by their actual observation years, not
 // by the publication, access or crawl year. The hospital table is dynamic.
 export const episodeSources = {
+  bjOfficeTerms:{
+    url:'https://ybj.beijing.gov.cn/zwgk/2024zcwj/202601/W020260123360093571399.pdf',
+    basis:'terms',period:'2026',service:'outpatient-records-in-visit',
+    checkedAt:'2027-01-01T19:48:48.913Z',sha:'eeb48cb7e9108aad6ab774aa14986fb22f890f13fa588a0395ab48eeb648c27c',
+    amounts:[],required:['AAAA0005门诊诊查费(普通门诊)','查体、一般物理检查、阅读分析检查检验结果、评估病情',
+      'AAAA0013多学科诊疗费','不与各类门诊诊查费同时收取','患者所就诊学科不计算在内'],
+  },
+  bjOperationTerms:{
+    url:'https://ybj.beijing.gov.cn/zwgk/2024zcwj/202406/W020240613541861890896.pdf',
+    basis:'terms',period:'',service:'same-incision-secondary-operation',
+    checkedAt:'2027-01-01T19:48:48.660Z',sha:'c8d138884db79d426fe387799c875571ad128c99f8985a36ac1fa8ea7e301fd2',
+    amounts:[70],required:['手术项目收费说明','经同一切口进行两种及以上手术的,从第二个手术起按各自手术项目价格的70%计价收费',
+      '经两个及以上切口进行的不同手术,可分别计价收费','麻醉项目不按上述'],
+  },
+  // A dated provincial schedule specifically applicable to provincial
+  // public hospitals in Hangzhou. This is a planning basis for general
+  // service only. It cannot establish an international clinic's charges.
+  zjGeneralBeam:{
+    url:'https://www.zjszsyy.com.cn/upload/20260922/202609220828546059.pdf',
+    basis:'terms',period:'2026-06-25',service:'hangzhou-provincial-imrt',
+    checkedAt:'2027-01-01T19:48:48.075Z',sha:'ca40d0f67621760fb90bbda73aed118a9d862d540fab356d1623c539db0646d9',
+    amounts:[984,339,61.4,170,1202,36060],
+    required:['在杭省级公立医院按以上规定执行','本通知自2026年6月25日起执行','013401010010000放疗计划制定',
+      '次339乙10%013401010010001放疗计划制定-调强计划制定(加收)次61.4乙10%013401010020000放疗计划验证',
+      '次170乙10%340102放疗模拟定位','013401020010000放疗模拟定位','次9841.',
+      '013401030030000外照射治疗(光子线-调强)','次1202每疗程最高不超过36060元'],
+  },
   bjWorkup:{
     url:'https://www.ellhospital.cn/Html/News/Articles/2970.html',
     basis:'tariff',period:'',service:'ordinary-slide-mr-ebv',
@@ -176,7 +203,9 @@ export async function refreshEpisodeSources(get=publicDocument,keys:readonly str
     while(queue.length){
       const key=queue.shift()!
       const result=await store.refresh(key,async()=>{
-        const page=await get(episodeSources[key].url,key==='bjBeamLimit'?[102,103,104]:undefined)
+        const pages=key==='bjBeamLimit'?[102,103,104]:key==='bjOperationTerms'?[1,2]:
+          key==='bjOfficeTerms'?[114,115,118,119,120]:key==='zjGeneralBeam'?[1,2,3,4,5,6,7]:undefined
+        const page=await get(episodeSources[key].url,pages)
         return readEpisodeSource(key,page)
       },data=>JSON.stringify([data.service,data.period,data.amounts]))
       if(!result)missing.push(key)
