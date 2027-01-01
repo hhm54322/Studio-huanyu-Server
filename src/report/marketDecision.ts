@@ -109,7 +109,7 @@ export function finishComparison(a:ReportContent,lang:PatientLanguage) {
   if(example)consultationGuidance(a,lang,home)
   if(!example && (!available || !fee || !b.standard || !home.local || b.screeningOffers || a.pricing?.consultationPair))return
   const amount=money(fee!,'CNY')
-  const primary=example ? home.visitQuote!.facility : b.standard
+  const primary=example ? home.visitQuote!.facility : b.standard.replace(/(?<=\p{Script=Han})估算$/u,'')
   const summary=tx('在中国，按“'+primary+'”估算，本次医疗费约 '+amount+'，另留出食宿和交通费。',
     'In China, the estimated medical cost for “'+primary+'” is '+amount+'. Allow separately for travel, meals and accommodation.',
     'Na China, “'+primary+'” tem custo médico estimado de '+amount+'. Reserve também para transporte, alimentação e hospedagem.',

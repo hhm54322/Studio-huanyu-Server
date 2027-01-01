@@ -3,8 +3,26 @@ import { visitStage } from './patientContext.js'
 import { definiteLargest } from './patientCostText.js'
 import { patientQuestions } from './patientQuestions.js'
 import { impliesPrerequisite, unfinishedSentence } from './guideCards.js'
+import { recoverPurpose } from './clinicalPurpose.js'
+import { quotedTime, unsuitableAdvice } from './guideReview.js'
 
 type Intro = { opening?: string; priority?: string }
+
+// A valid opening may have been returned as sentences instead of one
+// scalar. Keep them together, including qualifications. When that is not
+// possible, use only a self-contained purpose from the existing pathway.
+export function openingFromPlan(raw:unknown,b:Budget,lang:'zh'|'en',overview?:string){
+  const lines=Array.isArray(raw)&&raw.length&&raw.every(s=>typeof s==='string' && s.trim())
+    ?raw.map(s=>s.trim()).join(lang==='zh'?'':' '):undefined
+  if(lines && lines.length<=450)return lines
+  const unsafe=(s:string)=>unsuitableAdvice(s)||quotedTime.test(s)||impliesPrerequisite(s)||unfinishedSentence(s,lang)||
+    (lang==='en'?/\p{Script=Han}/u.test(s):!/\p{Script=Han}/u.test(s))
+  for(const text of [b.message,overview]){
+    if(!text)continue
+    const clinical=recoverPurpose({...b,message:text},lang,unsafe)
+    if(clinical)return clinical
+  }
+}
 
 // Remove only a complete repeated ending. Two different sentences can
 // legitimately use the same long procedure name or test result.
@@ -38,7 +56,8 @@ function visitAdvice(b: Budget, locale: 'zh'|'en') {
   const admission = !review && b.medical.some(row => row.cny &&
     /住院|床位|inpatient|hospital stay|admission/i.test(row.item))
   const scope = b.standard.trim().replace(/[（(](?:自费渠道|自费估算|按自费|self[- ]pay)[^（）()]*[）)]$/iu,'').trim()
-  const label=scope.replace(/[，,]\s*(?:自费(?:门诊|住院)?(?:手术|治疗)?估算|self[- ]pay (?:surgery |inpatient )?estimate)$/iu,'').trim()
+  const label=scope.replace(/[，,]\s*(?:自费(?:门诊|住院)?(?:手术|治疗)?估算|self[- ]pay (?:surgery |inpatient )?estimate)$/iu,'')
+    .replace(/(?<=\p{Script=Han})估算$/u,'').trim()
   const clear = label && scope.length <= (zh ? 42 : 100) &&
     !/[\d%:：。;；\n]|[¥￥$]|unknown|待定|另计|另付/i.test(scope)
   const partial = b.medical.some(row => !row.cny)

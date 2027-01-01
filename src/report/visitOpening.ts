@@ -14,7 +14,7 @@ function subjectOf(b:Budget,lang:PatientLanguage) {
   if(/^\d+岁|^(?:患者|你|您|本人|刚确诊|主诉)|(?:与|和|或|的|需|后需|伴有?)$|[，。？！：:]/.test(name))return ''
   if(!name || name.length>(lang==='zh'?24:65) || emptyCopy.test(name) || copiedDraft.test(name) ||
     /[?？…<>{}\[\]]|待(?:核实|定|确认)|未(?:提供|说明|确定|明确)|资料不足|不详|^其他|不确定|未诊断|无明确|^专科|^\S+科门诊$|^没有|无法判断|not (?:known|specified|provided)|unknown|unconfirmed|belum (?:diketahui|jelas)|não informad|[\d.]{6,}/i.test(name))return ''
-  if(lang==='en' && / (?:nodule|mass|cyst|glioma|lump|fracture|jaw|lesion|tumou?r)$/i.test(name) &&
+  if(lang==='en' && / (?:nodule|mass|cyst|glioma|lump|fracture|jaw|lesion|tumou?r|molar|premolar|tooth|incisor|canine)$/i.test(name) &&
     !/^(?:an?|the|my|your|this|that|one|no|suspected multiple)\b/i.test(name) && !/[/:]/.test(name))
     return (/^[aeiou][a-z]/i.test(name)?'an ':'a ')+name.replace(/^[A-Z](?=[a-z])/,c=>c.toLowerCase())
   return name

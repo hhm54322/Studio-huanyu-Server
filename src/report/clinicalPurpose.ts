@@ -4,7 +4,7 @@ import { copiedDraft, forcesTests, quotedTime } from './guideReview.js'
 // Take only a complete clinical thought from the writer's answer. The reason
 // an option needs assessment must stay with it. An unsafe sentence about
 // booking, uploading or prices need not discard the rest of the answer.
-const visit = /赴华|来华|来中国|到中国|在中国|中国可|到院|专科|门诊|就诊|初诊|面诊|会诊|第二意见|China|first (?:specialist |outpatient |clinic )?visit|consult|outpatient|second opinion|Tiongkok|penilaian|pendapat|lawatan|avaliação|opinião/i
+const visit = /赴华|来华|来中国|到中国|在中国|中国可|到院|专科|门诊|就诊|初诊|面诊|会诊|第二意见|China|(?:first|the|this|your) (?:specialist |outpatient |clinic )?(?:visit|appointment)\b|consult|outpatient|second opinion|Tiongkok|penilaian|pendapat|lawatan|avaliação|opinião/i
 const decision = /是否|能否|确认|比较|适应|适合|查明|分期|分型|评估|判断|复核|确定|查清|明确|选择|决定|区别|鉴别|what|whether|eligib|clarif|compar|assess|review|decid|suitab|determin|check|revis|discut|definir|avalia|verificar|memastikan|menilai|menentukan|membanding|semakan|mengenal pasti|menyemak|periksa/i
 const salesOrClaim = /病人多|均有可接诊|较多|^你已|你还没|^你来华|带齐|正式报价|\b(?:can confirm|can cure|budget scenario|planning scenario)\b|核价|便宜|先进|成熟|高水平|优势是|限制是|快速|很快|最快|保证|承诺|锁定|指定医院|可完成|一次完成|国家排名|中心排名|直通|预约成功|自费情景|只要|会为你安排|你的分期是|你已(?:经)?确诊|出院|立即|急诊|不宜来华|不能来华|不建议来华|必须|only after|can (?:travel|come) to China for (?:a |an )?(?:surgery|single|treatment)|guarantee|faster|quick access|confirmed diagnosis|definitely|immediately|same[- ]day|will (?:confirm|provide|perform)|unggul|keunggulan|dijamin|segera|layak menjalani|pasti sembuh|garanti|vantagem|acesso rápido/i
 const internal = /(?:说明|情况|结论|可行性)?评分|[0-9]分|分数|均分|rank|score|pontuação|skor|费用仅供|基准|口径|情景|占位|[¥$￥€%％]|https?:|[\w.-]+@[\w.-]+|[0-9]{6,}|\b(?:model|llm|ai|estimate only)\b/i
@@ -100,6 +100,17 @@ export function safetyAdvice(source:string,lang:PatientLanguage) {
   return /[。.!?]$/.test(line)?line:line+(lang==='zh'?'。':'.')
 }
 
+// A complete explanation about the actual billed service can answer the
+// patient's main question without repeating a destination or appointment.
+function explainsCost(line:string,b:Budget,lang:PatientLanguage){
+  if(lang!=='zh'&&lang!=='en')return false
+  if(!/(?:费用|价格|预算|花费).{0,10}(?:取决于|主要看|受.{1,28}影响)|\b(?:costs?|fees?|price|budget)\b[^.?!]{0,84}\b(?:depends? (?:mainly |largely )?on|var(?:y|ies) (?:with|by|depending on)|is affected by)\b/i.test(line))return false
+  const named=[b.standard,...(b.medical??[]).map(r=>r.item)].join(' ').toLowerCase()
+  const terms=lang==='zh'?line.match(/\p{Script=Han}{3,}/gu)?.flatMap(s=>Array.from({length:s.length-2},(_,i)=>s.slice(i,i+3)))
+    : line.toLowerCase().match(/\b[a-z]{5,}\b/g)
+  return terms?.some(word=>named.includes(word)&&!/^(?:成本会|手术费|费用主|自费预|治疗费|费用取|治疗的|单项费|价格主|depends|usually|first|single|budget|price|costs|visit|estimate|consultation|review|procedure|course|surgery|treatment|tests|standard|prior|hospital|medical|total|including|additional|before|after|about|whether|which|patient|during|includes|final|other|based|charge|charges|service|services)$/.test(word))
+}
+
 export function recoverPurpose(b:Budget,lang:PatientLanguage,unsafe:(s:string)=>boolean) {
   const zh=lang==='zh'
   const source=b.message||''
@@ -110,7 +121,8 @@ export function recoverPurpose(b:Budget,lang:PatientLanguage,unsafe:(s:string)=>
   const lines=segments.filter(line=>!emergency.test(line)).map(line=>readable(line,lang)).filter(s=>
     s.length>=(zh?16:48) && s.length<(zh?124:278) &&
     !dependent.test(s)&&!salesOrClaim.test(s)&&!internal.test(s)&&!quotedTime.test(s)&&
-    !forcesTests(s)&&!copiedDraft.test(s)&&!unsafe(s)&&visit.test(s)&&decision.test(s) &&
+    !forcesTests(s)&&!copiedDraft.test(s)&&!unsafe(s)&&
+    ((visit.test(s)&&decision.test(s))||explainsCost(s,b,lang)) &&
     !/经验(?:较|最)?集中|最合适|更快|快速|当天(?:完成|安排)|一次就诊即可|有望治愈|widely available|without waiting|prompt access|short waiting/i.test(s)&&
     !/初诊可确认能否接诊|先了解能否做|可行性(?:暂评|评估|分数)|能否接诊并获取|会做|你带来的|可借来华完成|可在.{1,20}完成|英文书面|指定|一趟|^值得|[/:：]\s*\d{2,3}\b|de viabilidade|^(?:Ainda|Vier)\b|(?:only|one|a single) (?:stay|trip)|will need to|should plan|anda layak|dan rawatan|clinically cleared|same[- ]course|快速/i.test(s)&&
     !/^\b(?:Worth|Layak|Feasible|You asked)\b|(?:请先|先补|[，,]再$)|(?:^[\S ]{0,10}[:：])|^.{0,30}岁|(?:没有|尚无|未见|未提供).{1,25}无法/.test(s))

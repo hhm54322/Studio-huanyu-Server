@@ -2,6 +2,9 @@
 // varices at a different anatomical site must never establish that service.
 export const peripheralVaricosities=/^(?![\s\S]*(?:胃底|胃静脉|食管|食道|门脉|门静脉|肝硬化|精索|阴囊|盆腔|外阴|直肠|舌下|上肢|[oó]?es[oô]f[aá]g|[oó]?esophag|kerongkongan|gastro|g[aá]str|stomach|lambung|perut|portal|hepatic|cirrho|cirros|sirosis|test[ií]c|varicoc[ée]l|scrot|pelvi|pélvi|vulva|rectal|retais|anorekt|oesofagus|esofagus|esofag|salur makanan|saluran makanan))[\s\S]*(?:静脉曲张|\b(?:varicose veins?|varizes|veias varicosas|vena varikos[ae]?|urat varikos|vena varikosa|varises)\b)/iu
 
+// A tonsillar primary belongs to the oropharynx. Do not map a general
+// mention of throat pain or a cervical lymph node to a confirmed site.
+export const oropharyngealCancer=/口咽(?:部)?(?:鳞状细胞|鳞)?癌|扁桃体(?:鳞状细胞|鳞)?癌|\b(?:(?:oropharyngeal|tonsillar|tonsil) (?:squamous cell )?(?:cancer|carcinoma|SCC)|(?:carcinoma|cancer|SCC) of (?:the )?(?:(?:right|left) )?(?:tonsil|oropharynx))\b/i
 // Oral cavity malignancy and dentistry are different referral and fee scopes.
 // Keep the object next to "oral" so that oral medication is not a tumour site.
 export const oralCancer =

@@ -120,6 +120,7 @@ export const medicalLlmUsageTotals = (metrics: MedicalLlmUsageMetrics) => {
     ...totals,
     ...(metrics.knowledge?{knowledge:metrics.knowledge}:{}),
     ...(metrics.repairs ? {repairs:metrics.repairs} : {}),
+    ...(metrics.guideRepairFields ? {guideRepairFields:metrics.guideRepairFields} : {}),
     logicalRequests: metrics.logicalRequests,
     httpRequests: metrics.httpRequests,
     missingUsage: metrics.httpRequests - totals.reportedResponses,
@@ -150,6 +151,7 @@ export type MedicalLlmRequestUsage = UsageCounts & {
 
 export type MedicalLlmUsageMetrics = {
   repairs?: Record<string, number>
+  guideRepairFields?: string[][]
   knowledge?:KnowledgeStats
   logicalRequests: number
   successfulLogicalRequests: number
@@ -200,11 +202,13 @@ export const createMedicalLlmUsageMetrics = (): MedicalLlmUsageMetrics => ({
   requests: [],
 })
 
-export function recordRepair(section:'budget'|'hospitals'|'pathway'|'review'|'guide'|'localization') {
+export function recordRepair(section:'budget'|'hospitals'|'pathway'|'review'|'guide'|'localization',fields?:readonly string[]) {
   const metrics=medicalLlmUsageStorage.getStore()
   if(metrics){
     const counts=metrics.repairs??={}
     counts[section]=(counts[section]??0)+1
+    // Only caller-owned schema keys. No prompts, drafts or patient identifiers.
+    if(section==='guide' && fields?.length)(metrics.guideRepairFields??=[]).push([...fields])
   }
 }
 

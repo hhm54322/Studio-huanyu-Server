@@ -29,7 +29,7 @@ import {populationReferences} from './pricing/cohorts.js'
 import { partnerMatches, prioritize, type PartnerMatch } from '../partners/match.js'
 import { splitVisitTreatment } from './pricing/visitTreatment.js'
 import { distinctPaths, separateDeclaredAlternative } from './pricing/exclusivePaths.js'
-import { ambiguousCharges, mixedLine } from './includedServices.js'
+import { ambiguousCharges, mixedLine, reconcilePackageFees } from './includedServices.js'
 import { recoverBudget, sectionFields } from './sectionRecovery.js'
 import { recordRepair } from './medicalLlmProvider.js'
 import { alignVisitInclusions, invalidAlternative, separateReviewOption } from './clinicalIntent.js'
@@ -38,6 +38,8 @@ import { writePatientGuide } from './writePatientGuide.js'
 import { repairDescriptions } from './repairDescriptions.js'
 import { applyVisitBasis, describeItinerary } from './visitPlanning.js'
 import { briefScope, sectionPrompt, type BriefSection } from './briefInstructions.js'
+import { alignImplantOptions } from './implantSite.js'
+import { selectRequestedVisit } from './requestedVisit.js'
 import { displayStrings, localizeAdditions } from './reportLocale.js'
 import {
   knowledgeFor,
@@ -467,7 +469,11 @@ function sections(
         }
         if (result.success) {
           if(key==='budget'){
+            alignImplantOptions(result.data,request)
+            reconcilePackageFees(result.data,input.locale)
             separateDeclaredAlternative(result.data)
+            if(reviewOnly && !context?.mismatch && !context?.urgent && !example && (input.locale==='zh'||input.locale==='en'))
+              selectRequestedVisit(result.data,input.locale,request,p.careNeed)
             if(treatment && !example && !context?.mismatch && !context?.urgent)
               splitVisitTreatment(result.data,input.locale,request)
           }

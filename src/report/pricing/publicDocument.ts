@@ -77,6 +77,7 @@ export async function publicDocument(
       'summitks.com',
       'scottishmedicines.org.uk',
       'www.londonspine.com',
+      'www.cicams-sz.org.cn',
       'chinamedservices.com',
     ].includes(new URL(url).hostname)
   ) {

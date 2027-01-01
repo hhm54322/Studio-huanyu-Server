@@ -83,6 +83,7 @@ export async function auditGuide(
   validate: () => string[],
   chat = requestMedicalChatCompletion,
   draftErrors: string[] = [],
+  decision?:()=>[string,string],
 ) {
   // The paid-review invitation is derived from the checked bill, not a
   // medical recommendation. Do not invite a second author to change its scope.
@@ -344,7 +345,7 @@ export async function auditGuide(
         }
         const pair = /^report\.draft\.faq\.(\d+)\.1$/.exec(label)
         if (pair) {
-          const problem = faqIssue(Number(pair[1]), String(parent[0]), text)
+          const problem = faqIssue(Number(pair[1]), String(parent[0]), text,faqScope)
           if (problem) return ['ID ' + id + ' ' + problem + ' 原问题为 ' + String(parent[0])]
           if (
             pair[1] === '1' &&
@@ -884,8 +885,26 @@ export async function auditGuide(
         proposed.set(id, recordInvitation(text, locale))
       }
       for (const [id, text] of proposed) slots[id].parent[slots[id].key] = text
-      const invalid = validate()
-      const issues = [...blocked.values(), ...problems(invalid)]
+      let invalid = validate()
+      let issues = [...blocked.values(), ...problems(invalid)]
+      // Only after receiving a complete review. If an edit moves the
+      // clinical decision back to an itinerary, price or invalid claim,
+      // recover both lines from the same reviewed plan. The entire report,
+      // including this pair, must still pass every content and safety check.
+      if(decision && issues.length){
+        const ids=slots.flatMap(({label},i)=>/^report\.draft\.faq\.4\.[01]$/.test(label)?[i]:[])
+        if(ids.length===2 && issues.some(e=>ids.some(i=>e.startsWith('ID '+i+' ')))){
+          const pair=decision()
+          ids.forEach((id,i)=>{
+            const slot=slots[id]
+            slot.parent[slot.key]=pair[i]
+            proposed.set(id,pair[i])
+            blocked.delete(id)
+          })
+          invalid=validate()
+          issues=[...blocked.values(),...problems(invalid)]
+        }
+      }
       errors = issues
       if (!errors.length) {
         accepted = true

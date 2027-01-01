@@ -41,6 +41,42 @@ function example(need:string,clinic=provider('北京清华长庚医院','北京'
   } as unknown as GeneratedReport
 }
 
+test('distinguish clinical casts, devices and replicas from estimates in all sections',()=>{
+  const en=example('Dental implant')
+  const b=en.aning.budget
+  b.standard='Dental implant'
+  b.alternativeNote='Imaging, models or other tests can cost extra.'
+  b.costAdvice='Check the implant model and the 3D printed model. A model estimate is for planning.'
+  patientWording(en,'en')
+  assert.equal(b.alternativeNote,'Imaging, dental casts or other tests can cost extra.')
+  assert.match(b.costAdvice,/implant type and the 3D printed replica/)
+  assert.doesNotMatch(b.costAdvice,/\bmodels?\b/i)
+  const zh=example('口腔种植')
+  zh.aning.budget.alternativeNote='带上牙齿模型与影像。'
+  patientWording(zh,'zh')
+  assert.match(zh.aning.budget.alternativeNote,/带上牙模与影像/)
+  b.alternativeNote='These are model estimates for one visit.'
+  patientWording(en,'en')
+  assert.equal(b.alternativeNote,'These are estimates for one visit.')
+})
+
+test('keep the explanation for the billed service when only a travel claim needs replacing',()=>{
+  for(const [lang,title,reason] of [
+    ['en','Revision arthroplasty','The cost of revision arthroplasty depends on the replacement parts and hospital stay.'],
+    ['en','Fixed dental restoration','The price depends on whether the restoration needs a bone graft and how it is made.'],
+    ['en','Radiotherapy','Radiotherapy costs vary with the technique and number of treatment sessions.'],
+    ['zh','白内障摘除及人工晶状体植入','白内障摘除及人工晶状体植入的费用取决于晶体类型。'],
+    ['zh','单侧人工髋关节置换','人工髋关节置换的费用主要看假体选择和住院安排。'],
+  ] as const){
+    const b=example(title).aning.budget
+    b.standard=title
+    b.message=reason+'\n'+(lang==='zh'?'保证在两天完成。':'The clinic guarantees a slot within 2 days.')
+    assert.equal(recoverPurpose(b,lang,()=>false),reason)
+    b.message='The price depends on whether braces could straighten your teeth without extractions.'
+    if(lang==='en')assert.equal(recoverPurpose(b,lang,()=>false),undefined)
+  }
+})
+
 test('hypothetical questions keep their uncertainty without exposing prompt annotations',()=>{
   const en=example('Review the available records')
   const b=en.aning.budget

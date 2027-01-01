@@ -5,6 +5,7 @@ import { bookkeepingInstruction, definiteLargest, patientChargeName } from './pa
 import { addedToVisit, interventionAtVisit } from './visitStageCheck.js'
 import { editorial } from './editorial.js'
 import { guide } from './patientGuide.js'
+import { inferredDuration, unfinishedSentence } from './guideCards.js'
 import { patientCopy, phaseCopy, triageOnly, visitStage, type Budget, type PatientLanguage, type ReportContent } from './patientContext.js'
 
 type Card = [string,string]
@@ -210,14 +211,19 @@ export function patientQuestion(q:string,lang:PatientLanguage) {
 
 // Align an answer pair as a unit, before the medical review. A stray
 // consultation answer is never a description of a surgical or treatment bill.
-export function alignGuideQuestions(a:ReportContent,faq:Card[],lang:'zh'|'en'){
+export function alignGuideQuestions(a:ReportContent,faq:Card[],lang:'zh'|'en',intake=''){
   const b=a.budget
   const stage=visitStage(b)
   const treatment=stage!=='consultation' && stage!=='planning'
   const zh=lang==='zh'
   const defaults=answers(a,lang)
+  const scope=[b.disease,b.standard,...b.medical.map(m=>m.item)].join(' ')
   for (const [i,[question,reply]] of faq.entries()) {
-    const problem=zh?faqIssue(i,question,reply):englishFaqIssue(i,question,reply,[b.disease,b.standard,...b.medical.map(m=>m.item)].join(' '))
+    const problem=zh?faqIssue(i,question,reply,scope):englishFaqIssue(i,question,reply,scope+' '+intake,intake)
+    if(i===4 && (problem || asksForAmount(question) || [question,reply].some(s=>inferredDuration(s)||quotedTime.test(s)||unfinishedSentence(s,lang)))){
+      faq[i]=decisionCard(a,lang,intake)
+      continue
+    }
     if (i===1) {
       if (!problem && !(treatment && /初诊的?(?:预算|费用)|(?:本次|预算)(?:仅|只)含一次(?:专家|专科|门诊|诊查)|consultation only|(?:initial|first) (?:visit|consultation) (?:cost|budget)/i.test(question+' '+reply)))continue
       const note=b.standardNote?.trim()
@@ -234,11 +240,95 @@ export function alignGuideQuestions(a:ReportContent,faq:Card[],lang:'zh'|'en'){
   }
 }
 
-// Only a named, missing topic can be supplied from these reviewed
-// service facts. Topic positions are independent of the model's key order.
-export function extraCostAnswer(a:ReportContent,lang:'zh'|'en'):Card|undefined {
-  const pair=answers(a,lang)[2]
-  if(pair?.every(s=>s && !unsuitableAdvice(s) && !moneyInText.test(s) && !quotedTime.test(s)))return pair
+// Reuse the clinical decision already available from the pathway or the
+// indication attached to this plan. Never keep half of a mismatched pair.
+export function decisionCard(a:ReportContent,lang:'zh'|'en',intake=''):Card{
+  const b=a.budget, t=a.team, zh=lang==='zh'
+  const scope=[b.disease,b.standard,...b.medical.map(m=>m.item)].join(' ')
+  const clean=(s:string)=>!!s && !unsuitableAdvice(s) && !moneyInText.test(s) &&
+    !quotedTime.test(s) && !inferredDuration(s) && !unfinishedSentence(s,lang) &&
+    (zh ? /\p{Script=Han}/u.test(s) : !/\p{Script=Han}/u.test(s))
+  const primary:Card=[patientQuestion(t.advancedQuestion||'',lang),t.advancedAnswer||'']
+  const consult=['consultation','planning'].includes(visitStage(b))
+  const q=consult
+    ? zh?'这次评估能帮我判断什么？':'What decision can this assessment help me make?'
+    : zh?'医生怎样判断这项治疗是否适合我？':'How will the specialist decide whether this treatment suits me?'
+  for(const pair of [primary,[q,b.standardDescription||''] as Card]){
+    const [ask,reply]=pair
+    if(!pair.every(clean)||ask.length>100||reply.length>335||reply.length<(zh?11:25) ||
+       !/[?？]$/.test(ask)||asksForAmount(ask)||asksAboutStay(ask)||/[?？]$/.test(reply))continue
+    if(zh?faqIssue(4,ask,reply,scope):englishFaqIssue(4,ask,reply,scope+' '+intake,intake))continue
+    if(consult && (addedToVisit(reply)||interventionAtVisit(reply)))continue
+    return pair
+  }
+  return [q,consult
+    ? zh?'医生会把你的主要困扰和已有资料放在一起看，说明现有结果能回答什么、还缺哪项会改变建议的检查。'
+      :'The specialist can discuss your symptoms and any existing results, then explain which further findings could change the recommendation.'
+    : zh?'医生会结合病变范围、既往治疗和身体状况，比较预期改善、风险和恢复要求，再与你讨论选择。'
+      :'The specialist will weigh the extent of the condition, previous care, expected benefits, risks and recovery needs with you.']
+}
+
+// Use the same question and answer as the saved report. This runs before
+// clinical review, which checks the entire assembled set, including repairs.
+export function planAnswer(a:ReportContent,lang:'zh'|'en',i:number,intake=''):Card|undefined {
+  if(i===4)return decisionCard(a,lang,intake)
+  const pair:Card|undefined=i===1 && a.budget.standardNote
+    ? [lang==='zh'?'本次医疗费估算包含哪些服务？':'What services does this medical estimate cover?',a.budget.standardNote]
+    : answers(a,lang)[i]
+  if(pair?.every(s=>s && !unsuitableAdvice(s) && !moneyInText.test(s) && !quotedTime.test(s)
+    && !unfinishedSentence(s,lang) && (lang==='zh'?/\p{Script=Han}/u.test(s):!/\p{Script=Han}/u.test(s))))return pair
+}
+
+// Booking support, priced services, exceptions, clinical suitability and
+// follow-up already have owners in the report. Build their Q&A before
+// asking the writer for text. These lines go through the same semantic
+// review as any newly authored lines. Amounts are attached on display.
+export function questionsFromPlan(a:ReportContent,lang:'zh'|'en',intake:string,trip:Card){
+  const {budget:b,team:t}=a
+  if(!b.standard||!b.medical?.length||!t||a.alert||triageOnly(b))return
+  const zh=lang==='zh'
+  const stage=visitStage(b),visit=stage==='consultation'||stage==='planning'
+  const prepared=answers(a,lang)
+  const scope=[b.disease,b.standard,...b.medical.map(m=>m.item)].join(' ')
+  function usable(i:number,pair:Card){
+    const [question,answer]=pair
+    if(!guide.shape.faq.element.safeParse(pair).success || pair.some(s=>unsuitableAdvice(s)||
+      moneyInText.test(s)||quotedTime.test(s)||inferredDuration(s)||unfinishedSentence(s,lang)||
+      (zh?!/\p{Script=Han}/u.test(s):/\p{Script=Han}/u.test(s))))return false
+    if(visit && (addedToVisit(answer)||interventionAtVisit(answer)))return false
+    return !(zh?faqIssue(i,question,answer,scope):englishFaqIssue(i,question,answer,scope+' '+intake,intake))
+  }
+  const use=(i:number,candidates:Card[])=>candidates.find(pair=>usable(i,pair))
+  const billed=b.medical.filter(r=>r.cny)
+  const names=billed.map(r=>r.chartLabel||r.item).join(zh?'、':', ')
+  const costQuestion=zh?'这份医疗预算包括哪些服务？':'Which services does the medical estimate cover?'
+  const costs:Card[]=[]
+  if(billed.length===b.medical.length){
+    if(b.standardNote)costs.push([costQuestion,b.standardNote])
+    costs.push([costQuestion,zh?'医疗费按'+names+'估算。食宿和交通单独列出。'
+      :'This estimate covers '+names+'. Travel, meals and lodging are separate.'])
+  }
+  costs.push([zh?'怎样按这份估算准备费用？':'How should I use this cost estimate?',
+    !billed.length ? zh?'请接诊科室按本次服务逐项说明收费和计费次数，再安排就诊。'
+      :'Ask the clinic for the cost and number of visits for each service before booking.'
+    : billed.length<b.medical.length ? zh?'医疗费小计只含表中已列价的服务，其他项目需按实际安排另行核对。'
+      :'The medical subtotal covers only items with prices. Check the remaining fees with the clinic.'
+    :zh?'医疗费用按费用表中的就诊项目计算。住宿、交通和餐饮需另外准备。'
+      :'The medical estimate covers the care listed in the cost breakdown. Allow separately for accommodation, transport and meals.'])
+  const extra:Card[]=[]
+  if(b.costAdvice&&/另|额外|增加|费用|收费|开支|预算|extra|costs?|fees?|charg|price/i.test(b.costAdvice))
+    extra.push([zh?'哪些情况会改变这次的费用？':'What might change my costs?',b.costAdvice])
+  const selection:Card[]=[]
+  if(t.teamOverview && /专科|门诊|医院|医生|科室|科[，。]|team|clinic|specialist|department|surgeon|hospital/i.test(t.teamOverview))
+    selection.push([zh?'应该先找哪个专科？':'Which specialist should I start with?',t.teamOverview])
+  const check=t.timeline?.[3]?.description
+  const follow:Card[]=[]
+  if(check&&/随访|复查|复诊|回国|当地|follow[- ]?up|at home|local review/i.test(check))
+    follow.push([prepared[5][0],check])
+  const pairs=[prepared[0],use(1,costs),use(2,[...extra,prepared[2]]),
+    use(3,[...selection,prepared[3]]),decisionCard(a,lang,intake),use(5,[...follow,prepared[5]]),trip]
+  const parsed=guide.shape.faq.safeParse(pairs)
+  if(parsed.success)return parsed.data
 }
 
 function answers(a:ReportContent,lang:PatientLanguage):Card[] {
@@ -363,8 +453,23 @@ export function companionAdvice(advice:string, lang:PatientLanguage, operation:b
   return [...keep.map(s=>s.replace(/[；;]$/,zh?'。':'.')),action].join(zh?'':' ')
 }
 
-// No generic blocks on the client. Preserve personal, safe wording and
-// reconstruct only missing, contradictory or unsubstantiated elements.
+// The submitted row is an indivisible title/advice pair. A malformed
+// companion tip cannot discard two valid ones or shift their topics.
+export function companionCards(value:unknown,a:ReportContent,lang:'zh'|'en'){
+  if(!Array.isArray(value)||value.length!==3)return value
+  const pairs=value.map(row=>guide.shape.family.element.safeParse(row))
+  if(!pairs.some(row=>row.success))return value
+  const fallback=familyCards(lang)
+  const daily=a.team.family
+  if(daily && daily.length<=335 && daily.length>=(lang==='zh'?12:35) &&
+    !unsuitableAdvice(daily) && !quotedTime.test(daily) && !moneyInText.test(daily) &&
+    !unfinishedSentence(daily,lang) && (lang==='zh'?/\p{Script=Han}/u.test(daily):!/\p{Script=Han}/u.test(daily)))
+    fallback[1][1]=daily
+  return pairs.map((row,i)=>row.success?row.data:fallback[i])
+}
+
+// Preserve safe, personal wording and reconstruct only missing,
+// contradictory or unsubstantiated elements.
 export function completeGuide(a:ReportContent,lang:PatientLanguage) {
   const b=a.budget
   if(!b || triageOnly(b) || a.team?.timeline?.length!==4 || !b.medical?.length || !b.stay)return

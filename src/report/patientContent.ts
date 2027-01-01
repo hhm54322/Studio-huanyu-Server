@@ -16,6 +16,8 @@ import { syncBillingSummary } from './billingNotes.js'
 import { showVisitAtClinic } from './pricing/visitExample.js'
 import { explainPair } from './pricing/consultationPair.js'
 import { alignTravelParty } from './pricing/living.js'
+import { answerTravelWindow } from './travelAvailability.js'
+import { alignVisitRecords } from './visitRecords.js'
 import { patientLanguage, triageOnly, visitStage } from './patientContext.js'
 import type { Evidence } from './pricing/catalog.js'
 import type { GeneratedReport } from './types.js'
@@ -26,6 +28,7 @@ export function applyPatientContent(report: GeneratedReport, locale: string, vol
   input?: ArchiveIntake, references: NonNullable<Evidence['references']>=[]) {
   if (patientLanguage(locale) && !triageOnly(report.aning.budget)) {
     const b=report.aning.budget
+    if(locale==='zh'||locale==='en')alignVisitRecords(report,locale,request||'')
     const safety=safetyAdvice(b.message,locale)
     const enquiry=alignTopicEnquiry(report,locale,input)
     // A broad label from an initial assessment must not erase the requested
@@ -54,6 +57,14 @@ export function applyPatientContent(report: GeneratedReport, locale: string, vol
     }
     showStudyPhase(report,locale,references,request,input?.dateOfBirth,input?.gender)
     showStudyOutcome(report,locale,references,request,input?.dateOfBirth)
+    if(locale==='zh'||locale==='en') {
+      // Historical titles can already say "estimate". Preserve the charge
+      // label and amount while avoiding a second verb in the introduction.
+      if(b.message && locale==='zh')b.message=b.message.replace(/按“([^”\n]+)估算”估算/g,'按“$1”估算')
+      // The archive refresh may only contain appointment references. Keep
+      // the checked clinical sources saved with the plan, preferring updates.
+      answerTravelWindow(report,locale,request||'',[...references,...(report.aning.pricing?.references??[])])
+    }
     if(executive)applyScreeningMenu(report,locale,request,input?.dateOfBirth,input)
     if(safety&&!b.message?.toLowerCase().includes(safety.toLowerCase().slice(0,-1)))b.message+='\n'+safety
   }

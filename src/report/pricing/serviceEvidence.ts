@@ -1,4 +1,5 @@
 import { verifiedProcedures } from './clinicalAvailability.js'
+import { oropharyngealCancer } from './serviceTopics.js'
 // An institution's clinical scope and an individual treatment quote are independent.
 // Match both the indication and the primary procedure, never a proposed alternative.
 const imrt = /\bIMRT\b|调强(?:适形)?(?:放疗|放射治疗)|intensity[- ]modulated (?:radiotherapy|radiation)|radioterapia (?:de|com) intensidade modulada|radioterapi (?:dengan )?modulasi intensiti?|radioterapi intensitas termodulasi/i
@@ -10,6 +11,14 @@ const lumbar = /腰[部椎]|lumbar|lombar|lumbal/i
 
 export const clinicalServices = {
   ...verifiedProcedures,
+  szHeadNeckImrt: {
+    url:'https://www.cicams-sz.org.cn/wygk/yyxw/byxw/content/post_1517267.html',
+    indication:(s:string)=>oropharyngealCancer.test(s)||/鼻咽(?:部)?癌|\bnasopharyngeal (?:carcinoma|cancer)\b/i.test(s),
+    procedure:(s:string)=>imrt.test(s)&&!/质子|重离子|proton|carbon[ -]?ion|IMPT/i.test(s),
+    verify:['中国医学科学院肿瘤医院深圳医院','放射治疗科','擅长鼻咽癌、口咽癌等头颈部肿瘤调强放疗'],
+    zh:'中国医学科学院肿瘤医院深圳医院头颈放疗团队介绍列有鼻咽癌、口咽癌调强放疗和综合治疗。具体方案需结合分期评估。',
+    en:'Cancer Hospital, Chinese Academy of Medical Sciences, Shenzhen Center lists IMRT for nasopharyngeal and oropharyngeal cancer. Combined treatment requires individual assessment.',
+  },
   btImrt: {
     url: 'https://www.btch.edu.cn/ksdh/zlzx/fszlk/ksgk_fszlk/index.htm',
     indication: (s: string) => pelvic.test(s) || headNeck.test(s),

@@ -29,20 +29,35 @@ export function cardShape(key: Card) {
 function familyCard(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value
   const item = value as Record<string, unknown>
-  const fields = Object.keys(item).filter(k => k !== 'title')
-  if (fields.length !== 1 || !['advice', 'description', 'answer'].includes(fields[0])) return value
+  const title=item.title??item.heading
+  const fields = Object.keys(item).filter(k => k !== 'title'&&k!=='heading')
+  if (Object.keys(item).length!==2 || fields.length !== 1 || !['advice', 'description', 'answer', 'body', 'text'].includes(fields[0])) return value
   const body = item[fields[0]]
-  return typeof item.title === 'string' && typeof body === 'string' ? [item.title, body] : value
+  if(typeof title!=='string')return value
+  if(typeof body==='string')return [title,body]
+  if(Array.isArray(body)&&body.length>0&&body.every(s=>typeof s==='string' && s.trim()))
+    return [title,body.map(s=>s.trim()).join(/\p{Script=Han}/u.test(title)?'':' ')]
+  return value
 }
 
 export function readCards(key: Card, value: unknown) {
   if (key === 'family' && Array.isArray(value)) return value.map(familyCard)
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value
   const row = value as Record<string, unknown>
+  if(key==='family'){
+    const names=new Map<string,unknown>()
+    for(const [name,advice] of Object.entries(row)){
+      const topic=cardFields.family.find(t=>t.toLowerCase()===name.replace(/[ _-]/g,'').toLowerCase())
+      if(!topic||names.has(topic))return value
+      names.set(topic,advice)
+    }
+    if(names.size===cardFields.family.length)return cardFields.family.map(k=>familyCard(names.get(k)))
+    return value
+  }
   const fields = cardFields[key]
   if (Object.keys(row).length !== fields.length || fields.some((k) => !Object.hasOwn(row, k)))
     return value
-  return fields.map((field) => key === 'family' ? familyCard(row[field]) : row[field])
+  return fields.map((field) => row[field])
 }
 
 // A quoted billable quantity belongs to its own priced service.
@@ -134,6 +149,8 @@ export function includesInternalKey(text: string) {
 // Check inside paragraphs as well as at the end of a slot. Labels, units,
 // medical abbreviations and ordinary questions do not require punctuation.
 export function unfinishedSentence(text:string,locale:string) {
+  if(locale==='zh' && /(?:是否|能否|有没有|会不会|需不需要|可否)\s*(?:[。；！？]|\n|$)/u.test(text))return true
+  if(locale==='en' && /\b(?:whether|ask if|check if|confirm if)\s*(?:[.;!?]|\n|$)/iu.test(text))return true
   if(locale==='zh')return /(?:只是常见|仅为常规|属于常见|(?:本次|此项|价格|金额|费用|收费|预算|报价|估算)(?:仅为|只含|仅包括|包括了|主要为|根据|因|按照|取决于)|应先确认是否|最终以|请根据|包括但不限于|取决于|由于|如果|需要根据|(?:以及|或是|同时还需|请先了解是否))\s*(?=[。；！？]|\n|$)/u.test(text)
   if(locale==='en')return /\b(?:depends? on|based on|such as|according to|ask whether|ask if|including|as well as|the estimated|and the|costs? (?:are|for)|the (?:cost|fee) of|whether the|only if|subject to)\s*(?=[.;!?]|\n|$)/iu.test(text)
   return false

@@ -13,7 +13,7 @@ import {
   showBeamExample,
 } from './pricing/radiationExample.js'
 import { boneSchedules } from './pricing/clinicalResources.js'
-import { readFaq, reviewCopy } from './writePatientGuide.js'
+import { assembleFaq, readFaq, reviewCopy } from './writePatientGuide.js'
 import { nextReview } from './consultationFollowUp.js'
 import { assembleOpening, budgetPriority } from './briefOpening.js'
 import { unsupportedFaqNumber } from './patientQuestions.js'
@@ -198,13 +198,15 @@ test('an extra introductory question cannot displace any of the seven complete t
 test('the bill can supply an omitted named charge question without replacing other answers',()=>{
   const rows=Object.fromEntries(['language','estimate','matching','technology','followUp','itinerary'].map(k=>[k,{question:k,answer:k+' answer'}]))
   const pair:[string,string]=['What may cost extra?','A separate review may cost extra.']
-  const result=readFaq(rows,()=>pair) as string[][]
+  const trip:[string,string]=['When should I return?','Ask the team to check your treatment dates.']
+  const result=assembleFaq(rows,trip,i=>i===2?pair:undefined) as string[][]
   assert.equal(result.length,7)
   assert.deepEqual(result[2],pair)
   assert.deepEqual(result[3],['matching','matching answer'])
   const other:typeof rows={...rows,extras:rows.estimate}
   delete other.technology
-  assert.equal(readFaq(other,()=>pair),other)
+  const unavailable=assembleFaq(other,trip,i=>i===2?pair:undefined)
+  assert(reviewCopy({faq:unavailable},'en','').includes('faq'))
 })
 
 test('seven labelled FAQ pairs retain their positions and cannot borrow a missing answer', () => {

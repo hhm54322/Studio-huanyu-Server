@@ -31,7 +31,9 @@ import { benchmarkInDate } from './pricing/references.js'
 export { needsVisitReferences } from './visitCalendar.js'
 import { total } from './aningBudget.js'
 import { contradictoryRoute, budgetScope, evaluationOnly } from './comparisonScope.js'
-import { excludesPricedItem, lowerArchOnly, excludesIntervention, interventionCharge, consultationOnly, treatmentLabel, visitCharge } from './serviceScope.js'
+import { excludesPricedItem, excludesIntervention, interventionCharge, consultationOnly, treatmentLabel, visitCharge } from './serviceScope.js'
+import { alignImplantOptions } from './implantSite.js'
+import { restoreRequestedVisit } from './requestedVisit.js'
 import { reportTerms } from './reportTerms.js'
 import { archiveTerm } from './archiveTerms.js'
 
@@ -122,14 +124,7 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: Pat
   if (b.medical.some(r => r.cny && /基台与固定修复/.test(r.item))) {
     b.standardNote = b.standardNote.replace(/仅评估不含治疗，(?=治疗情景含)/, '')
   }
-  const lower = lowerArchOnly(b.standard) && !/双颌|上下颌|上颌种植/.test(b.disease)
-  if (lower) {
-    const wrong = /上颌窦|窦底提升|sinus (?:lift|augmentation)/i
-    b.extras = b.extras?.filter(r => !wrong.test(r.item))
-    b.reminders = b.reminders.filter(t => !wrong.test(t))
-    b.patientReminders = b.patientReminders?.filter(t => !wrong.test(t))
-    b.uncertainty = b.uncertainty.replace(/\/?上颌窦相关处理/g, '')
-  }
+  alignImplantOptions(b,[need,b.standard,b.disease].filter(Boolean).join('\n'))
   discardHospitalQuotes(a.team)
   // The table owns optional units. Retire saved copies and sums derived
   // from the former assumption that every optional row was additive.
@@ -275,6 +270,7 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
   }
   const request = [input?.visitPurpose==='premium_checkup' ? input.chiefComplaint ?? report.need : input?.chiefComplaint || report.need, input?.careNeedOther].filter(Boolean).join(' ')
   restoreReferral(report,locale,extra,request)
+  restoreRequestedVisit(report,locale,request,input)
   if(input && a.pricing?.flags.includes(archiveVisit) && input.visitPurpose==='premium_checkup' &&
       !b.medical.some(r=>r.cny) && !input.hasRecords && !input.chiefComplaint?.trim()) {
     const offer=screeningByIntake(input,locale,extra)

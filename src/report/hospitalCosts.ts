@@ -2,6 +2,7 @@ import { budgetScope } from './comparisonScope.js'
 import { patientCopy, type PatientLanguage, type ReportContent } from './patientContext.js'
 import { definiteLargest } from './patientCostText.js'
 import { productItem } from './pricing/benchmarks.js'
+import { unfinishedSentence } from './guideCards.js'
 
 type Hospital = ReportContent['team']['hospitals'][number]
 const money = /[￥¥$€£]|(?:CNY|RMB|USD|SGD|JPY|GBP)\s*[\d,.]|[\d０-９.,]+\s*(?:万|元)|(?:[零一二三四五六七八九十千万百几数]+)(?:万元|千元)|\d{3,}/iu
@@ -90,7 +91,7 @@ function serviceQuestion(h: Hospital, a: ReportContent, item: string, lang: 'zh'
       return zh ? '如果适合做 CAR-T，制剂、回输和住院分别多少钱？'
         : 'If I qualify for CAR-T, how much would the cell product, infusion and hospital stays each cost?'
     if(/膝关节置换|髋关节置换|\b(?:knee|hip) replacement/i.test(items+' '+b.standard) &&
-       /手术|置换|surgery|surgical|replacement/i.test(items) && /假体|植入物|implant|prosthes/i.test(items))
+       /手术|置换|surgery|surgical|replacement/i.test(items) && /假体|植入物|implant|prosthes/i.test(items+' '+(b.standardNote||'').split(/不含|除外|exclud/i)[0]))
       return zh ? '这次关节置换预计多少钱？手术和假体各占多少？'
         : 'How much would the joint replacement cost? Could you itemize the surgery and implant fees?'
     if(/人工晶体|人工晶状体|intraocular lens/i.test(items) && /白内障手术|晶体植入|cataract surgery/i.test(items))
@@ -173,19 +174,24 @@ export function describeHospitalCost(h: Hospital, a: ReportContent, lang: Patien
   // A menu names the verified service. Its price is shown in the budget.
   const menu = tx('计费项目','Priced service','Serviço cobrado','Layanan yang dihitung','Perkhidmatan yang dikira')
   if (b.screeningOffers && h.feeLabel===menu && (raw===b.standard || raw===b.alternative)) return
-  const safe = raw && !money.test(raw) && !internal.test(raw) &&
+  // A question or condition is not evidence of an extra charge. Some
+  // archived cards already lost their predicate during label extraction.
+  const incomplete = unfinishedSentence(raw,lang) ||
+    /(?:是否|能否|有无|需不需要|会不会|可否|需要|以及|包括|取决于|\b(?:if|whether|are|is|and|or|include[sd]?|for|the))[\s。?？.]*$/iu.test(raw)
+  const safe = raw && !incomplete && !money.test(raw) && !internal.test(raw) &&
     (lang === 'zh' ? !/\b(?:inquiry|estimate|consultation|hospital|quote|review)\b/i.test(raw) : !/\p{Script=Han}/u.test(raw))
   if (safe) {
     // A scope qualification can survive removal of a legacy status, but it
     // never proves the hospital will charge for the service.
     const separately = lang === 'zh' ? raw.match(/(?:^|[；。])([^；。]{2,54}?)另(?:计|收费|收)[。 ]*$/)?.[1] :
       lang === 'en' ? raw.match(/(?:^|[.;] )([^.;]{2,96}?) (?:(?:are|is) )?(?:charged separately|extra)[. ]*$/i)?.[1] : undefined
-    if (separately && !boilerplate.test(separately) && !/不|已含|包括|included|no |not /i.test(separately)) {
+    const uncertain = /是否|能否|有无|需不需要|会不会|可否|如需|可能|问清|确认|咨询|请问|看看|哪些|如何|\b(?:if|whether|would|could|may|might|ask|check|confirm|does|do|will|which|what)\b|^(?:is|are)\b/iu.test(raw)
+    if (separately && !uncertain && !boilerplate.test(separately) && !/不|已含|包括|included|no |not /i.test(separately)) {
       h.feeLabel = extra
       h.fee = separately
       return
     }
-    if (!boilerplate.test(raw) && h.feeLabel === extra) return
+    if (!boilerplate.test(raw) && !uncertain && h.feeLabel === extra && !/[?？]$/.test(raw)) return
     if (!boilerplate.test(raw) && raw.length >= (lang==='zh'?8:18) && raw.length <= (lang==='zh'?54:120) && /[?？]$/.test(raw) &&
         /含|收费|另付|次数|套餐|加收|多少钱|另算|cover|included?|extra|charged?|per visit|how much|costs?|fees?|费用|按次收/i.test(raw)) {
       h.feeLabel = query

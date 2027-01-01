@@ -1,9 +1,10 @@
 import { mentionsVisitScore } from './visitScore.js'
 import { sectionFields } from './sectionRecovery.js'
 import { alignPriceAvailability } from './decisionIntegrity.js'
-import { alignGuideQuestions, extraCostAnswer, serviceCards } from './guideReview.js'
+import { alignGuideQuestions, companionCards, decisionCard, planAnswer, questionsFromPlan, serviceCards } from './guideReview.js'
+import { applicableVisitItems, clarifyCombinedVisit } from './visitRecords.js'
 import { surgicalConsultation, operationDecision } from './clinicalIntent.js'
-import { assembleOpening, budgetPriority, distinctEnding } from './briefOpening.js'
+import { assembleOpening, budgetPriority, distinctEnding, openingFromPlan } from './briefOpening.js'
 import { nextReview } from './consultationFollowUp.js'
 import { alignContactGuidance } from './providerGuidance.js'
 import { alignExpenseAdvice } from './billingNotes.js'
@@ -100,7 +101,26 @@ const faqTopics = [
 const faqShape = Object.fromEntries(
   faqTopics.map((topic) => [topic, { question: '…', answer: '…' }]),
 )
-export function readFaq(value: unknown, extra?:()=>[string,string]|undefined) {
+// A complete labelled pair can use short keys or the two-element tuple
+// understood by the report. Do not shift positions to fill an unknown gap.
+function faqPair(value: unknown) {
+  if (Array.isArray(value) && value.length===2 && value.every(s=>typeof s==='string' && s.trim()))
+    return {question:value[0],answer:value[1]}
+  if (!value || typeof value!=='object' || Object.keys(value).length!==2)return
+  const x=value as Record<string,unknown>
+  const question=x.question??x.q??x.Q
+  const answer=x.answer??x.a??x.A
+  if(typeof question==='string' && question.trim() && typeof answer==='string' && answer.trim())
+    return {question,answer}
+}
+export function readFaq(value: unknown, trip?:[string,string]) {
+  if (trip && value && typeof value==='object') {
+    if (!Array.isArray(value) && !Object.hasOwn(value,'itinerary'))
+      value={...value,itinerary:trip}
+    else if(Array.isArray(value) && value.length===faqTopics.length-1 &&
+        value.every(row=>faqPair(row)) && !value.some(row=>/停留多久|行程几天|how long.*(?:stay|china)/i.test(faqPair(row)!.question)))
+      value=[...value.map(row=>faqPair(row)!),faqPair(trip)!]
+  }
   if (Array.isArray(value)) {
     // Labelled rows can be rendered in the authored order just like the
     // tuple form. Reject incomplete or mixed structures without shifting slots.
@@ -120,13 +140,8 @@ export function readFaq(value: unknown, extra?:()=>[string,string]|undefined) {
   }
   if (!value || typeof value !== 'object') return value
   const rows = value as Record<string, unknown>
-  const present = Object.keys(rows)
-  const missingExtra = present.length === faqTopics.length-1 &&
-    !Object.hasOwn(rows,'extras') && present.every(k=>faqTopics.includes(k))
-  const restored = missingExtra && extra?.()
-  if (!restored && present.length !== faqTopics.length) return value
+  if (Object.keys(rows).length !== faqTopics.length) return value
   return faqTopics.map((topic) => {
-    if (topic==='extras' && restored) return restored
     const row = rows[topic]
     // Some providers compact the two explicitly labelled fields into one line.
     // Unlabelled or ambiguous answers still go through schema rejection.
@@ -136,8 +151,38 @@ export function readFaq(value: unknown, extra?:()=>[string,string]|undefined) {
       )
       if (pair && !/(?:问|答|question|answer|[QA])[:：]/iu.test(pair[2])) return pair.slice(1)
     }
-    const pair = row as { question?: unknown; answer?: unknown } | undefined
+    const pair = faqPair(row)
     return [pair?.question, pair?.answer]
+  })
+}
+// Preserve valid labelled rows when a question is absent or exceeds its
+// field length. Do not guess where a missing row in a positional list goes.
+export function assembleFaq(value:unknown,trip:[string,string],supply:(index:number)=>[string,string]|undefined) {
+  const complete=readFaq(value,trip)
+  if(guide.shape.faq.safeParse(complete).success)return complete
+  if(!value||typeof value!=='object')return complete
+  const rows=new Map<string,unknown>()
+  if(Array.isArray(value)){
+    if(value.length!==faqTopics.length && value.length!==faqTopics.length-1)return complete
+    for(const [i,row] of value.entries()){
+      const pair=faqPair(row)
+      if(!pair)return complete
+      rows.set(faqTopics[i],pair)
+    }
+    if(value.length===faqTopics.length-1 && (!Array.isArray(complete)||complete.length!==faqTopics.length))return complete
+  }else{
+    for(const [key,row] of Object.entries(value)){
+      const name=faqTopics.find(k=>k.toLowerCase()===key.replace(/[-_ ]/g,'').toLowerCase())
+      if(!name||rows.has(name))return complete
+      rows.set(name,row)
+    }
+    if(!rows.size)return complete
+  }
+  const normalized=readFaq(Object.fromEntries(faqTopics.map(k=>[k,rows.get(k)])))
+  if(!Array.isArray(normalized))return complete
+  return normalized.map((row,i)=>{
+    if(guide.shape.faq.element.safeParse(row).success)return row
+    return i===faqTopics.length-1 ? trip : supply(i)??row
   })
 }
 // Only normalize grammar around a model-written title. Forward the full
@@ -388,8 +433,13 @@ export async function writePatientGuide(
   // Keep raw amounts and draft timing prose out of the writing pass. The
   // cards already carry their validated ranges. Only reveal which facts exist.
   const topic=context.mismatch || context.urgent ? undefined : knowledgeScope(input)
+  const history=context.history ?? caseFacts([complaint,input.basicInfo.careNeedOther].filter(Boolean).join(' '))
+  if(!context.mismatch&&!context.urgent&&(input.locale==='zh'||input.locale==='en')){
+    clarifyCombinedVisit(b,input.locale)
+    if(b.extras)b.extras=applicableVisitItems(b,history,input.locale)
+  }
   const facts = {
-    caseFacts:context.history ?? caseFacts([complaint,input.basicInfo.careNeedOther].filter(Boolean).join(' ')),
+    caseFacts:history,
     generalQuestion:topic ? generalQuestionRule : undefined,
     firstVisitChannels:report.aning.pricing?.consultationPair ?
       '同一医院同一科室的两种预约方式，二选一。清单只按专科门诊的一次问诊，国际医疗门诊单独比较。任何段落不得声称已含新增检查、切片复阅、会诊、治疗、翻译、后续复诊、住院或手术。只说它们在什么条件下另行安排。按患者病情解释初诊能帮助他做什么决定。' : undefined,
@@ -453,7 +503,7 @@ export async function writePatientGuide(
   }
   let draft: Record<string, unknown> = {}
   // The timeline and its summary must agree with the cards. Generate them
-  // together while the longer FAQ and comparison run independently.
+  // together while the family guidance and comparison run independently.
   const intro: Key[] = [
     'opening',
     'priority',
@@ -478,6 +528,15 @@ export async function writePatientGuide(
   const cadence = reference?.series ? cadenceClauses(intervalQuotes) : []
   const zh=input.locale==='zh'
   const direct=!!b.schedule?.dailyLiving && !context.mismatch && (zh||input.locale==='en')
+  // The rendered itinerary comes from the verified schedule. Don't request
+  // or regenerate a seventh answer that is always replaced on read.
+  const itinerary:[string,string]|undefined=direct&&!context.urgent
+    ? [zh?'来华需要预留多久？':'How long should I allow in China?',
+       phaseCopy(visitStage(b),zh?'zh':'en').decision] : undefined
+  if(itinerary){
+    const questions=questionsFromPlan(report.aning,zh?'zh':'en',complaint,itinerary)
+    if(questions)draft.faq=questions
+  }
   // A consultation package describes a platform service. It has no
   // patient-specific indication or staging and is shared with saved reports.
   if (zh || input.locale === 'en') draft.serviceIntro = serviceCards(zh ? 'zh' : 'en')
@@ -598,14 +657,14 @@ export async function writePatientGuide(
       ? 'compare点名表中中国与另一个可比较地点，在同一服务下说明对你有用的实际差别。若没有同范围价格，只讲有依据的就诊差别。'
       : 'compare说明国内两种服务分别能解决什么。只用表内选择，不添加国家。') +
       'tradeoff只比较表内实际方案，只有一个方案就说明何时适用。未列为方案的治疗、单项和加项不能写成备选。question给出一个可直接问医生的问题。每个值只用一句纯文本，不拆成子项，不复述金额，不猜排名或排期。',
-    faq: '每项按question和answer返回，一到两句直接答复。不要引入患者没问且预算中没有的疗法。' + faqTask(input.locale),
+    faq: '每项按question和answer返回，一到两句直接答复。不要引入患者没问且预算中没有的疗法。' + faqTask(input.locale,!!itinerary),
     family:
       '按atVisit、daily、rest三个键，每项含title和advice，直接对陪伴者说。分别是陪同问诊时可记下的具体问题、日常如何帮忙、家属如何轮换休息。不预设已手术、伤口、器具或用药。如涉及手术用药，给家属一个可做的动作，例如带上日常用药清单，请手术和麻醉团队逐项确认安排。',
     serviceIntro:
       '三个键分别一句话，告诉这个患者何时适合书面评估、视频沟通、复杂问题多科讨论。不猜服务内容和价格。',
   }
   const shapes: Partial<Record<Key, unknown>> = {
-    faq: faqShape,
+    faq: itinerary ? Object.fromEntries(Object.entries(faqShape).filter(([k])=>k!=='itinerary')) : faqShape,
     timeline: Array(4).fill({ time: '…', title: '…', description: '…' }),
     family: cardShape('family'),
     captions: cardShape('captions'),
@@ -652,6 +711,7 @@ export async function writePatientGuide(
       outputLanguage(input.locale),
       ...(zh ? [
         'caseFacts 仅为患者自述，区分分期与病理分级、已做与拟做、否认和家族史。遇到矛盾不新增结论。',
+        history.noSpecimen && '未取得组织，切片复阅或病理会诊不适用于当前就诊。只讨论当前可用资料或以后取材的条件。',
         '只按requiredJSON给定的键、结构和条数返回一个完整对象。将省略号替换成短句。只保留医学名称中的数字，不自行添加数值、价格、日期、时长、百分比或链接，不给出行或返程许可。',
         safety
           ? '匹配合适的专科，说明如何咨询，不推销。'
@@ -665,7 +725,7 @@ export async function writePatientGuide(
         safety
           ? 'Explain how to find the appropriate specialty for the complaint. No promotion.'
           : 'An initial enquiry does not require records or tests. An assessment of existing records excludes repeat tests unless listed. Describe interpreter and booking support as help to request, never a hospital guarantee.',
-        needs('opening') && 'In one or two sentences, explain what the visit could clarify and why. Mention a reported finding only if it affects that decision. Omit ratings and scores.',
+        needs('opening') && 'Write opening as one short string under 300 characters. Answer the main decision in one or two sentences, using only the relevant findings. Put timing or budget details in priority. Omit ratings and scores.',
         needs('priority') && 'Address the particular concern. Give one practical next step and why it matters.',
         needs('next') && instructions.next,
         needs('uncertainty') && 'Explain one unresolved condition and how it changes the visit or costs.',
@@ -676,8 +736,8 @@ export async function writePatientGuide(
           'Cover what sets the stay, who confirms the first visit and the schedule. Preserve weekdays where specified.',
         needs('duration') && 'Explain which stages require attendance.',
         needs('timeline') && 'Use four stages for preparation, first visit, deciding on care and follow-up. Give a stage for time, an action for title and how it informs the next decision for description. No step numbers or dates.',
-        needs('faq') && faqTask(input.locale),
-        needs('family') && 'Address the companion. Give practical tips at the visit, day to day and for their own rest without assuming a procedure, wound, device or medication. When relevant, the companion can bring a medication list and ask the surgical team to confirm instructions for each medicine.',
+        needs('faq') && faqTask(input.locale,!!itinerary),
+        needs('family') && 'Use atVisit, daily and rest. Each has a short title and one practical sentence of advice under 220 characters for the companion. Relate it to the current decision. Do not assume a procedure, wound, device or medication.',
         needs('serviceIntro') && 'Give a use case for each consultation option in under 80 characters.',
         needs('interpretation') && (hasOtherCountry
           ? 'In compare, contrast China with a listed destination for the same service based on actual differences in care or access. '
@@ -772,7 +832,7 @@ export async function writePatientGuide(
   const pieces = new Map<Key, ReusablePart>()
   async function writeGroup(requested: Key[], round: number) {
     if (!requested.length) return
-    if (round > 0) recordRepair('guide')
+    if (round > 0) recordRepair('guide',requested)
     let fields = requested
     if (round === 0) {
       const hits = new Set<Key>()
@@ -823,8 +883,11 @@ export async function writePatientGuide(
     patch = sectionFields(patch, payload.requiredJSON, ['requiredJSON','guide','data','result'])
     for (const key of fields) {
       let value = patch?.[key]
-      if (key === 'faq') value = readFaq(value,direct && !context.urgent
-        ? ()=>extraCostAnswer(report.aning,zh?'zh':'en') : undefined)
+      if(key==='opening' && itinerary && !copy.shape.opening.safeParse(value).success)
+        value=openingFromPlan(value,b,zh?'zh':'en',t.teamOverview)
+      if (key === 'faq') value = itinerary
+        ? assembleFaq(value,itinerary,i=>planAnswer(report.aning,zh?'zh':'en',i,complaint))
+        : readFaq(value)
       if (key === 'interpretation') value = readInterpretation(value)
       if (
         key === 'family' ||
@@ -832,6 +895,7 @@ export async function writePatientGuide(
         key === 'serviceIntro'
       )
         value = readCards(key, value)
+      if(key==='family'&&itinerary)value=companionCards(value,report.aning,zh?'zh':'en')
       if (key === 'courseTitle' && typeof value === 'string' && input.locale === 'zh')
         value = formatPeriodTitle(
           value,
@@ -852,6 +916,7 @@ export async function writePatientGuide(
   ])
   if(direct && !context.urgent) {
     const lang=zh?'zh':'en'
+    if(!draft.opening)draft.opening=openingFromPlan(undefined,b,lang,t.teamOverview)
     if((!largest || b.medical.length===1) && typeof draft.priority==='string')
       draft.priority=removeUnfoundedRanking(draft.priority,lang)
     assembleOpening(draft,b,lang,[complaint,input.basicInfo.careNeedOther].filter(Boolean).join(' '))
@@ -884,7 +949,7 @@ export async function writePatientGuide(
     draft.timeline=timeline.map((r,i)=>({...r,time:labels[i]}))
     const reviewedCards=guide.parse(draft)
     if (!context.urgent) {
-      alignGuideQuestions(report.aning,reviewedCards.faq,lang)
+      alignGuideQuestions(report.aning,reviewedCards.faq,lang,complaint)
       draft.faq=reviewedCards.faq
     }
     alignCostCaption({...b,guide:reviewedCards},lang)
@@ -979,6 +1044,8 @@ export async function writePatientGuide(
     checkDraft,
     chat,
     draftIssues,
+    direct && !context.urgent ? ()=>decisionCard({...report.aning,
+      budget:{...b,...budgetCopy},team:{...t,...teamCopy}},zh?'zh':'en',complaint) : undefined,
   )
   // Retain the approved wording only. If review changed a line, its new
   // text must have its own exact verdict before any future review can be skipped.

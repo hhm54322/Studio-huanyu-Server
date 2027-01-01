@@ -1,4 +1,4 @@
-import { oralCancer } from './pricing/serviceTopics.js'
+import { oralCancer, oropharyngealCancer } from './pricing/serviceTopics.js'
 import { joinSpreadLists, spreadConflict, spreadFindings, type Spread } from './metastaticSites.js'
 
 // These are assertions in the intake, never conclusions from generated text.
@@ -27,7 +27,7 @@ const conditions = {
   chordoma: /脊索瘤|\bchordoma\b/i,
   chondrosarcoma: /软骨肉瘤|\bchondrosarcoma\b/i,
   oral_cancer: oralCancer,
-  oropharynx: /口咽(?:部)?(?:鳞状细胞|鳞)?癌|\boropharyngeal (?:cancer|carcinoma)\b/i,
+  oropharynx: oropharyngealCancer,
   b_all:
     /B(?:细胞|系)?急性淋巴细胞白血病|急性B(?:淋巴细胞|细胞)白血病|\b(?:B-ALL|B[- ]cell acute lymphoblastic leuka?emia)\b/i,
   end_stage_hip_oa:
@@ -48,7 +48,7 @@ const conditions = {
 // The intake and the fee request must recognise the same named procedures,
 // including questions that never use the generic words "surgery" or "手术".
 export const surgicalProcedure =
-  /手术|保乳|(?:叶|段|根治|肿瘤|肿物|肿块|胰十二指肠|乳房|乳腺|甲状腺|前列腺|肺|全胃|胃|肝|结肠|直肠|胆囊|子宫|卵巢|肾|膀胱)切除|切除术|(?:髋|膝|关节)置换|\b(?:surgery|surgical resection|operation|resection|[a-z]+ectomy|whipple|arthroplasty|breast[- ]conservation|(?:knee|hip) replacement)\b/i
+  /手术|开刀|换(?:一个|一侧|双侧|单侧|[左右]侧?)?(?:膝盖|膝关节|髋关节)|保乳|(?:叶|段|根治|肿瘤|肿物|肿块|胰十二指肠|乳房|乳腺|甲状腺|前列腺|肺|全胃|胃|肝|结肠|直肠|胆囊|子宫|卵巢|肾|膀胱)切除|切除术|(?:髋|膝|关节)置换|\b(?:surgery|surgical resection|operation|resection|[a-z]+ectomy|whipple|arthroplasty|breast[- ]conservation|(?:knee|hip) replacement)\b/i
 const treatments = {
   surgery: surgicalProcedure,
   transplant: /移植|\btransplant(?:ation)?\b/i,
@@ -65,13 +65,13 @@ type Treatment = keyof typeof treatments
 const family =
   /家族(?:史|病史|中?有)|家人有|(?:母亲|父亲|爸爸|妈妈|家属|祖母|祖父|姐姐|哥哥|妹妹|弟弟)(?:曾|患|有|确诊|被诊断)|\b(?:family history of|(?:mother|father|brother|sister|grandmother|grandfather) (?:had|has|was diagnosed))\b/i
 const denied =
-  /(?:否认|从未|并非|不是|未(?:曾|经|见|患|发现|接受|做过?|行|治疗|用药|手术|化疗|放疗)|排除了|已(?:经)?排除|没有|不伴|无(?!痛|创|法|症状|需|关|效|菌|明显不适))|\b(?:no|without|denies|negative for|never|has not|have not|not yet|not treated|hasn.t|haven.t|ruled out)\b/i
+  /(?:否认|从未|没(?:有)?(?:做过?|动过?|接受过?|进行过?|用过|开过刀)|并非|不是|未(?:曾|经|见|患|发现|接受|做过?|行|治疗|用药|手术|化疗|放疗)|排除了|已(?:经)?排除|没有|不伴|无(?!痛|创|法|症状|需|关|效|菌|明显不适))|\b(?:no|without|denies|negative for|never|has not|have not|not yet|not treated|hasn.t|haven.t|ruled out)\b/i
 const ask =
   /(?:希望|想|咨询|打算|能否|是否|计划|拟(?:行|接受|做|来华|来中国)|准备(?:来华|来中国)|(?<!不|未|暂不)考虑(?:来华|来中国|手术|做|接受|行)|请问|建议行|评估能否|需要咨询)|\b(?:wish|want|ask|considering|seeking|plan(?:ned|ning)?|could|would|can I|can we|interested|advised|recommended|wants|wishes|plans|hopes?|consider)\b/i
 // Refusing or excluding a service says nothing about having received it
 // previously. Do not treat the verb "want" in a refusal as consent.
 export const declinedTreatment =
-  /拒绝|不考虑|不接受|不希望|不打算|不想|不(?:宜|能|适合)手术|\b(?:declin(?:e[sd]?|ing)|(?:do(?:es)? not|do(?:es)?n['’]t|would not|wouldn['’]t) (?:want|like|wish|plan)|not (?:considering|eligible for|interested in|planning))\b/i
+  /拒绝|不考虑|不(?:安排|准备|做|动|开|实施|进行|计划)(?:任何|接受|做|动|开|接受任何)?(?:住院|开刀|刀|手术|治疗|化疗|放疗|移植|切除|置换|种植)|\b(?:not ready (?:for|to (?:have|undergo))|hold off on|postpone|defer) (?:an? |the )?(?:surgery|treatment|operation|therapy|procedure)\b|不接受|不希望|不打算|不想|不(?:宜|能|适合)手术|\b(?:declin(?:e[sd]?|ing)|(?:do(?:es)? not|do(?:es)?n['’]t|would not|wouldn['’]t) (?:want|like|wish|plan)|not (?:considering|eligible for|interested in|planning))\b/i
 const previous =
   /(?:已(?:经)?(?:做|接受|完成|行|切除|用过|手术|放疗|化疗)|既往(?:曾|有|行|接受|做)|做过|术后(?:至今|已|\d)|曾接受|曾经(?:行|接受|做过)|曾行|曾做|已进行|既往做过)|\b(?:had|underwent|received|completed|prior|previous|previously|status post|history of|(?:was|were) (?:performed|completed)|(?:months?|years?) ago)\b/i
 const uncertain =
@@ -96,7 +96,7 @@ const markersIn = (sentence: string) => {
   )
   return [
     ...text.matchAll(
-      /(?<![a-z])(?:HER-?2\s*(?:IHC|免疫组化)?\s*[:：]?\s*[0-3]\s*\+|(?:ALK|EGFR|HER-?2|ER|PR|PD-L1|KRAS|BRAF|Ki-?67|ECOG)(?![a-z])\s*(?:融合|重排|突变|TPS)?\s*[:：]?\s*(?:阳性|阴性|[-‐‑ ]?(?:positive|negative)\b|[+-](?![a-z0-9])|\d{1,3}(?:\.\d+)?\s*%|[A-Z]\d{2,4}[A-Z]|\d{1,2}外显子缺失|exon \d{1,2} del(?:etion)?|[0-5]\b))/gi,
+      /(?<![a-z])(?:HER-?2\s*(?:IHC|免疫组化)?\s*[:：]?\s*[0-3]\s*\+|(?:ALK|EGFR|HER-?2|ER|PR|P16|PD-L1|KRAS|BRAF|Ki-?67|ECOG)(?![a-z])\s*(?:融合|重排|突变|TPS)?\s*[:：]?\s*(?:阳性|阴性|[-‐‑ ]?(?:positive|negative)\b|[+-](?![a-z0-9])|\d{1,3}(?:\.\d+)?\s*%|[A-Z]\d{2,4}[A-Z]|\d{1,2}外显子缺失|exon \d{1,2} del(?:etion)?|[0-5]\b))/gi,
     ),
   ].map((m) => m[0].trim())
 }
@@ -146,7 +146,7 @@ export function markerValue(marker: string) {
   if (intensity) return { key: 'HER2IHC', value: intensity[1] + '+' }
   const match = marker
     .toUpperCase()
-    .match(/^(ALK|EGFR|HER-?2|ER|PR|PD-L1|KRAS|BRAF|KI-?67|ECOG)\s*(?:融合|重排|突变|TPS)?\s*:?\s*(.*)/u)
+    .match(/^(ALK|EGFR|HER-?2|ER|PR|P16|PD-L1|KRAS|BRAF|KI-?67|ECOG)\s*(?:融合|重排|突变|TPS)?\s*:?\s*(.*)/u)
   if (!match) return
   const value = match[2].replace(/\s+/g, '')
   const polarity = /^(?:阳性|[-‐‑]?POSITIVE|\+)$/.test(value)
@@ -392,6 +392,24 @@ export function partnerInquiry(text: string) {
   return current.join(' ')
 }
 
+// A radiological impression is a possibility. "Considering treatment
+// for ..." is a decision, not a statement that the diagnosis is uncertain.
+function possibleFinding(before:string,after:string) {
+  if(/^(?:的)?(?:治疗|手术|放疗|化疗|切除|用药|就诊)/.test(after))return false
+  return /(?<!不|未|没|无需|暂不)(?:考虑|倾向于?|可能是|疑为|疑有)(?:是|为|有|可能为)?(?:[低中高级别分化早晚期左右双侧叶区部性原发继转移浸润]+)?$/.test(before)
+    || /\b(?:suspicious for|suggestive of|may (?:be|represent)|could (?:be|represent)|concerning for|favou?rs?) (?:an? )?(?:(?:low|high)[ -]grade )?$/i.test(before)
+}
+
+// Missing uploads alone say nothing about whether a specimen exists.
+// A negative biopsy history does not cancel tissue from earlier surgery.
+export function lacksSpecimen(text:string) {
+  const s=text.normalize('NFKC')
+  const absent=/(?:未|未曾|没|没有|从未|不曾)(?:做过?|行过?|接受过?|进行过?|做过任何|取过)?(?:组织|穿刺|病理)?活检|(?:没有|无|未取得)(?:组织标本|病理切片|病理标本)|(?:活检|组织取样)(?:还没|尚未|未曾|未)(?:做|进行)|\b(?:no|never|not yet|has(?:n't| not)|have(?:n't| not)|without|not had) (?:yet )?(?:had |undergone |a |an |any |prior |previous |tissue |needle |core |diagnostic ){0,6}(?:biops(?:y|ies)|tissue samples?|pathology slides?)\b|\bbiopsy (?:has )?(?:not (?:yet )?been (?:done|performed)|hasn't been done)/i
+  if(!absent.test(s))return false
+  return !s.split(/[。！？?!；;,，\n]/u).some(c=>!absent.test(c) &&
+    /(?:已有|带有|有|保留|可提供|已做|做过|术后|有过)(?:外院|原始|既往|术后|穿刺|手术)?(?:病理(?:结果|切片|标本|报告)?|组织标本|活检)|(?:术后病理|活检)(?:证实|显示|确诊|结果|阳性)|\b(?:(?:have|had|brought|available|my|prior|previous|postoperative) (?:an? |the |my |prior |previous |surgical )?(?:pathology (?:slides?|specimens?|report)|biopsy)|biopsy (?:showed|confirmed|found|says|revealed))\b/i.test(c))
+}
+
 export function caseFacts(text: string) {
   const positive: Condition[] = [],
     denials: Condition[] = [],
@@ -438,7 +456,7 @@ export function caseFacts(text: string) {
       const before = c.slice(0, hit)
       const after = c.slice(hit + (c.match(conditions[key])?.[0].length ?? 0))
       if (
-        uncertain.test(before) ||
+        uncertain.test(before) || possibleFinding(before,after) ||
         /^\s*(?:待排|尚未确诊|可能性|(?:不能|无法|未能|尚未)(?:完全)?排除|(?:cannot|could not|can.t|has not) (?:yet )?(?:be|been) (?:ruled out|excluded))/i.test(
           after,
         )
@@ -536,6 +554,7 @@ export function caseFacts(text: string) {
     ...(treatmentSites.length ? { treatmentSites } : {}),
     prior: distinct(prior),
     notReceived: distinct(notReceived),
+    ...(lacksSpecimen(source)&&!prior.includes('surgery')?{noSpecimen:true}:{}),
     requested: distinct(planned),
     conflictingHistory: conflict,
     distantMetastases:

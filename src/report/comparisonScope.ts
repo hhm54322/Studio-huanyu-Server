@@ -138,7 +138,17 @@ export function budgetScope(b: EstimateScope): 'planning'|'consultation'|'treatm
 export function scoringService(b:EstimateScope, enquiry=false) {
   const visit = evaluationOnly(b.standard)
   const assessment = enquiry || visit || (!!b.medical?.length && budgetScope(b)!=='treatment')
-  return {assessment,standard:assessment && !visit ? '专科初诊与资料复核' : b.standard}
+  let standard=assessment && !visit ? '专科初诊与资料复核' : b.standard
+  // A generic course heading can have one unambiguous delivery technique
+  // in the actual price line. Never infer delivery from planning or extras.
+  if(!assessment && /放疗|放射治疗|外照射|radiotherapy|radiation therapy/i.test(standard)
+    && !/IMRT|调强|IMPT|SBRT|SABR|proton|carbon[ -]?ion|质子|重离子/i.test(standard)){
+    const delivered=b.medical?.some(r=>r.cny&&
+      /调强(?:适形)?(?:放疗|放射治疗|照射)(?:全程|疗程|实施|费)|IMRT\s*(?:照射|实施|全疗程)|(?:IMRT\)?|intensity[ -]modulated radiotherapy) (?:delivery|sessions?|fractions?|course)|course of IMRT\b/i.test(r.item)&&
+      !/(?:不含|不包括|未含|除外|另计|exclud(?:es?|ing)|without|not including)|(?:仅|only )?(?:计划设计|plan only|planning only)/i.test(r.item))
+    if(delivered)standard+=' (IMRT)'
+  }
+  return {assessment,standard}
 }
 
 export function consultationBudget(b: EstimateScope) {

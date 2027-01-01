@@ -1,3 +1,4 @@
+import type { Budget } from './patientContext.js'
 type Line = { item: string; note: string; cny: number[] | null; billing?: string }
 const excluded =
   /(?:不(?:包含|包括|含|计|一定)|未(?:包含|包括|含|计)|并非|除外|另(?:外|计|收|算)|可能|如果|若|是否|视情况|部分医院|\b(?:not|no|excluding|excludes?|excluded|separat\w*|extra|may|if|might|could|whether|optional(?:ly)?|sometimes|without)\b)/i
@@ -38,7 +39,7 @@ function members(note: string) {
 }
 
 function inclusionGraph(lines: Line[]) {
-  const sets = new Map(lines.map((row) => [row, members(row.note)]))
+  const sets = new Map(lines.map((row) => [row, members([row.item,row.note].join('\n'))]))
   const parents = new Map<Line, Line[]>()
   for (const row of lines) {
     if (!row.cny || extra.test(row.item + ' ' + row.note)) continue
@@ -117,6 +118,50 @@ export function reconcileInclusions(lines: Line[], lang: string) {
   }
   for (let i = lines.length - 1; i >= 0; i--) if (remove.has(lines[i])) lines.splice(i, 1)
   return ambiguous.size > 0 || remove.size > 0
+}
+
+// Some price lists describe two mutually exclusive billing arrangements
+// on the same page: an episode, and components billed only outside it.
+// A per-image or per-visit figure is never an extra course total.
+const packageLabel=/套餐|整项|全程|全疗程|一次住院|打包|一揽子|\b(?:package|bundle|course|complete episode|single admission)\b/i
+const invoicedCondition=/(?:仅当|仅在|如|若|当)(?:医院|机构|院方|门诊|诊所|该院|套餐|包价|本院|当地医院|原方案|疗程|手术费)?[^，,。；;]{0,37}(?:另行计费|另收费|单列收费|分开计费|单独(?:收|计)费|不包[含括]|未(?:包)?含)|\b(?:if|when|where) (?:the |a |your )?(?:hospital|centre|center|clinic|provider|facility|package|bundle|plan|course) (?:bills?|invoices?|prices?|charges?|lists?) [^,.;]{0,70}(?:separately|outside the (?:course|package))|\b(?:when|if|where) (?:(?:the |a |your )?(?:hospital|clinic|provider|facility|centre|center|package|course|fee|bundle) (?:(?:does not|doesn['’]t) (?:include|cover)|excludes?)|(?:it is |they are )?(?:not included in|billed separately|charged separately))\b/i
+const billUnit=/^(?:(?:charged|billed|applies|payable|pay|costs?)\b|(?:only )?(?:when|where|if)\b|per (?:session|image|visit|unit)|仅|按|如|若|当|每)/i
+const serviceNames=[
+  /靶区(?:勾画|勾勒)|target (?:delineation|contouring)/i,
+  /放疗计划设计|radiotherapy treatment planning|radiation treatment planning/i,
+  /放疗期间.{0,6}(?:复查|复诊)|on[- ]treatment (?:radiotherapy |clinic )*reviews?/i,
+  /计划验证|plan verification/i,
+  /影像引导放疗|图像引导放疗|\bIGRT\b|image.guided (?:radiation therapy|radiotherapy)/i
+]
+
+export function reconcilePackageFees(b:Pick<Budget,'medical'|'standardNote'|'extras'>,lang:string) {
+  if((lang!=='en'&&lang!=='zh')||b.medical?.length<2)return false
+  const condition=(r:Line)=>billUnit.test(r.note?.trim()||'')&&invoicedCondition.test(r.note)&&
+    !/[。；;]|\.\s+\p{Lu}/u.test(r.note.trim().replace(/[.。]$/,''))
+  const bases=b.medical.filter(r=>r.cny && r.billing!=='conditional'&&r.billing!=='included'&&
+    !condition(r)&&packageLabel.test(r.item)&&
+    (positive.test(r.item)||/套餐|整项|全程|全疗程|打包|\b(?:package|bundle|full|complete)\b/i.test(r.item+' '+r.note)))
+  if(bases.length!==1)return false
+  const base=bases[0]
+  const covered=[base.item,base.note,b.standardNote].join('\n')
+    .split(/[。；;.!?\n]/).filter(s=>positive.test(s)&&!excluded.test(s)).join(' ')
+  let changed=false
+  b.medical=b.medical.filter(row=>{
+    if(row===base||!condition(row)||row.billing==='historical'||!row.item||/升级|再次|第二疗程|\b(?:upgrade|second course)\b/i.test(row.item))return true
+    const included=members(covered).has(normalized(row.item)) ||
+      serviceNames.some(re=>re.test(row.item)&&re.test(covered)&&!extra.test(row.item))
+    if(!included){
+      const extras=b.extras??=[]
+      if(!extras.some(x=>x.item===row.item)){
+        // A draft accepts 16 optional rows, the normalized report allows
+        // space for reclassified items from the original medical rows.
+        extras.push({...row,cny:null,billing:'conditional'})
+      }
+    }
+    changed=true
+    return false
+  })
+  return changed
 }
 
 // A range spanning two admission channels is not a single self-pay case.

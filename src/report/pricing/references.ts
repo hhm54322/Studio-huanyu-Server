@@ -1,4 +1,4 @@
-import { paediatricRequest } from './serviceTopics.js'
+import { oropharyngealCancer, paediatricRequest } from './serviceTopics.js'
 import { metabolicReferral, specialtySubject } from '../clinicalIntent.js'
 import { evidence } from './catalog.js'
 import {courseBulletinCopy, courseSources, type CourseSource} from './courseSources.js'
@@ -288,7 +288,8 @@ const monitors = {
   pkuHead: {
     url: 'https://www.bjcancer.org.cn/Html/Departments/Main/DoctorTeam_1233.html',
     match: (s: string) =>
-      particle(s) && /鼻咽|头颈|口咽|head.{0,8}neck|nasopharyn|oropharyn/i.test(s),
+      (particle(s) || /放疗|放射治疗|radiotherapy|radiation therapy|\bIMRT\b/i.test(s)) &&
+      (oropharyngealCancer.test(s)||/鼻咽|头颈|口咽|head.{0,8}neck|nasopharyn|oropharyn/i.test(s)),
     verify: ['放射治疗科-北京大学肿瘤医院', '孙艳职称：副教授主任医师', '擅长：头颈和食道肿瘤'],
     zh: '北京大学肿瘤医院放射治疗科 · 孙艳，头颈肿瘤，仅供放疗评估，未核实粒子治疗服务或出诊',
     en: 'Peking University Cancer Hospital · Sun Yan, head and neck tumours. Radiotherapy review only. Particle services and appointments unconfirmed',
@@ -427,6 +428,15 @@ const monitors = {
     ],
     zh: '国家医保局 2024 年公开资料，种植体系统 548–1855 元，牙冠 100–656 元。单项耗材，不能直接推算整颌价格',
     en: 'NHSA 2024 procurement ranges in CNY, 548–1,855 per implant system and 100–656 per crown. Do not extrapolate to an arch.',
+  },
+  headNeckExternalTime: {
+    timing:{kinds:['course','cadence'],accepts:(s:string,d:string)=>/外照射|调强放疗|调强放射治疗|external[ -]beam|IMRT|conventional (?:radiation|radiotherapy)/i.test(s)
+      && !/术后|术前|再照射|姑息|质子|重离子|同步放化疗|SABR|SBRT|IMPT|postoperative|preoperative|proton|carbon[ -]?ion|re[ -]?irradiation|hypofraction|palliat/i.test(d+' '+s)} as const,
+    url:'https://flipbooks.leedsth.nhs.uk/LN000246.pdf',pages:[5],
+    match:(s:string)=>oropharyngealCancer.test(s) && /外照射|放射治疗|放疗|IMRT|radiotherapy|radiation therapy|external[ -]beam/i.test(s),
+    verify:['Radiotherapytotheheadandneckisusuallygivenoverfourtosevenweeks','Treatmentisusuallygivendaily,MondaytoFriday'],
+    zh:'利兹教学医院的头颈部放疗患者资料介绍，照射一般为4至7周，通常工作日每天一次。仅为照射阶段的一般参考，不能代替个人处方或在华行程。',
+    en:'Leeds Teaching Hospitals describes a usual head and neck radiotherapy course of 4–7 weeks, generally once each weekday. This refers to treatment, not an individual prescription or length of stay.',
   },
   npcExternalTime: {
     timing:{kinds:['course','cadence'], accepts:(s:string,d:string)=>imrt.test(s)&&primary(d+' '+s)} as const,
@@ -1163,6 +1173,8 @@ export async function archivedVisitReferences(
     for (const id of monitorIds) {
       const service = clinicalService(id)
       const paper = clinicalResource(id)
+      if(timeScope(id,intent,standard)?.length)ids.add(id)
+      if(id==='pkuHead'&&matchesReference(id,intent+' '+standard))ids.add(id)
       if(paper?.match(intent+' '+standard))ids.add(id)
       if (service ? service.indication(intent) && service.procedure(standard)
         : (isConsultationDepartment(id) || isVisitListing(id) || isProfile(id) || isScheduleExample(id))

@@ -129,7 +129,7 @@ export function attachEvidence(report: Report, raw: Evidence, request = '', dise
       const study=clinicalResource(r.id)
       if(study)return study.match(intake+' '+scoring.standard)
       const service=clinicalService(r.id)
-      if(service)return service.indication(intake) && service.procedure(b.standard)
+      if(service)return service.indication(intake) && service.procedure(scoring.standard)
       if (isVisitListing(r.id) || isConsultationDepartment(r.id) || r.id === 'lungMdtCN')
         return scoring.assessment && matchesReference(r.id, intake)
       if (

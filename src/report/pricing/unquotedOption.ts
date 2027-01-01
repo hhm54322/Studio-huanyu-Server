@@ -1,4 +1,5 @@
 import type { GeneratedReport } from '../types.js'
+import { consultationOption } from '../serviceScope.js'
 import { hasParticleReference } from './courseBudget.js'
 
 // An amount may be withdrawn after the draft (scope, channel, age of a
@@ -7,6 +8,9 @@ import { hasParticleReference } from './courseBudget.js'
 type Care = GeneratedReport['aning']
 
 function questionFor(option: string, note: string, zh: boolean) {
+  if(consultationOption(option))
+    return zh?'请先确认一次门诊的诊查费、是否包含已有资料复核，以及补查和复诊是否另收费。'
+      :'Ask what one consultation costs, whether it includes review of existing records and what tests or follow-up visits would cost separately.'
   if (/机器人|robot(?:ic)?[- ]assist/i.test(option)) {
     if (/髋|膝|置换|hip|knee|joint replacement/i.test(option))
       return zh
@@ -121,6 +125,10 @@ export function alignUnquotedOption(a: Care, lang: 'zh' | 'en') {
       )
       .replace(/^(?:Budget|Scenario) assumes/i, 'This option involves')
   if (itemReference && hasParticleReference(a, lang)) return
+  if(consultationOption(b.alternative)&&/用药周期|每周期|照射次数|每次照射|(?:number of|per|each) (?:cycles?|fractions?|session)|administration and tests/i.test(note)){
+    b.alternativeNote=questionFor(b.alternative,note,zh)
+    return
+  }
   const stale =
     /金额暂缺|总价暂缺|按[^。；]{0,28}(?<!再)估算|(?:同口径|可比)(?:仅)?含|(?:这项|费用|自费|独立|术式|情景|^)(?:估算|预算)(?:，|；|。|含|包含|$)|加价项|(?:self-pay|add-on|separate|self-funded) (?:estimate|scenario) for|the estimate includes|only the added check costs are listed/i
   if (itemReference || mismatch || stale.test(note)) b.alternativeNote = questionFor(b.alternative, note, zh)

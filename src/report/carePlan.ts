@@ -506,7 +506,15 @@ export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,reques
       'Se quiser conferir o custo de “'+item+'” ou comparar orientações, diga qual decisão precisa tomar. Podemos esclarecer se uma análise profissional ajudaria.',
       'Jika ingin memeriksa biaya “'+item+'” atau membandingkan saran dokter, jelaskan keputusan yang perlu Anda ambil agar manfaat penilaian profesional dapat dinilai.',
       'Jika anda mahu menyemak kos “'+item+'” atau membandingkan nasihat doktor, nyatakan keputusan yang perlu dibuat untuk menilai manfaat laporan profesional.')
-  if(unsound(t.costFactors))delete t.costFactors
+  // A general statement about what providers "usually include" is not
+  // evidence of what this particular budget covers. The itemised plan
+  // owns inclusions, this section only explains what could change cost.
+  if(t.costFactors&&(lang==='zh'||lang==='en')){
+    t.costFactors=t.costFactors.split(/(?<=[。！？])|(?<=[.!?])\s+/u).filter(line=>
+      !/(?:一般|通常|往往)(?:会|已)?(?:包括|包含|涵盖|覆盖|含有)|\b(?:generally|typically|usually|often) (?:includes?|covers?|comprises?|comes? with|(?:are |is )?included)\b/i.test(line)
+    ).join(lang==='zh'?'':' ').trim()
+  }
+  if(!t.costFactors || unsound(t.costFactors))delete t.costFactors
   if(unsound(t.quoteNote)||t.quoteNote===t.costFactors||
       (!review && /(?:本次|此处|这里|预算|明细)(?:估算|费用)?(?:只|仅)(?:含|做|列|为|涉及|涵盖|覆盖|包括)?(?:评估|初诊|门诊|咨询)|(?:covers?|includes?) only (?:an? |the )?(?:consultation|initial visit|assessment)/i.test(t.quoteNote || '')) ||
       (b.medical?.some(r=>r.cny) && /仅列服务范围|只说明服务范围|only (?:lists?|describes?) the (?:service )?scope/i.test(t.quoteNote || '')))t.quoteNote=tx('确认方案后，可请医院在书面报价中分别写清包含项目、另收条件和自付金额。',

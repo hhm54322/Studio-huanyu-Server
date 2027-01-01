@@ -1,7 +1,7 @@
 import { splitVisitTreatment } from './pricing/visitTreatment.js'
 import { separatePathCharges, separateDeclaredAlternative } from './pricing/exclusivePaths.js'
 import { priceConsultationBeforeSurgery } from './pricing/initialConsultation.js'
-import { reconcileInclusions } from './includedServices.js'
+import { reconcileInclusions, reconcilePackageFees } from './includedServices.js'
 import { splitCellConditions } from './pricing/conditionalServices.js'
 import {reconcileStages} from './pricing/stageBudget.js'
 import { alignOptionalCopy, deferredVisitItem, dependentVisit, markDeferredTherapy } from './pricing/visitItems.js'
@@ -166,7 +166,8 @@ export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evi
     b.alternativeCny=null
     zeroBased=true
   }
-  const inclusionsChanged=reconcileInclusions(b.medical,locale)
+  const packageChanged=reconcilePackageFees(b,locale)
+  const inclusionsChanged=reconcileInclusions(b.medical,locale)||packageChanged
   alignBundleScope(b, locale as keyof typeof billing)
   if (b.extras) {
     const draft = {medical:b.medical,extras:b.extras,standardNote:b.standardNote || ''}

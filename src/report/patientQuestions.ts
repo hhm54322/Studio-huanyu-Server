@@ -15,17 +15,17 @@ const topics = [
   ],
   [
     'visits',
-    /几次来|来[华中](?:国)?几次|分次|往返|跑几趟|去几趟|一次.{0,7}(?:做完|完成|解决)|how many (?:trips|visits)|separate trips|multiple visits|quantas viagens|berapa kali/i,
+    /几次来|来[华中](?:国)?几次|分次|往返|跑几趟|去几趟|再来一趟|一次.{0,7}(?:做完|完成|解决)|how many (?:trips|visits)|separate trips|multiple visits|(?:fly|come|travel|go) back (?:to china|again|to finish)|another trip|quantas viagens|berapa kali/i,
     '是否还要再来，由谁根据什么决定',
   ],
   [
     'stay',
-    /停留|待多久|住多久|一直等|在(?:华|中国).{0,6}(?:多久|多长|几天)|多长时间|how long|length of stay|berapa lama|quanto tempo/i,
+    /停留|待多久|住多久|留几天|请假|[天周]假|假期|只能待|一直等|在(?:华|中国).{0,6}(?:多久|多长|几天)|多长时间|how long|length of stay|\boff work\b|\b(?:days?|weeks?) off\b|only stay|berapa lama|quanto tempo/i,
     '在华停留要预留哪些环节，哪一步后才能确定返程日期',
   ],
   [
     'cost',
-    /费[用钱]|预算|报价|花费|价[钱格]|多少钱|费用|cost|price|budget|biaya|harga|quanto custa|orçamento/i,
+    /费[用钱]|预算|报价|花费|价[钱格]|多少钱|花多少|要准备多少|cost|price|budget|how much|biaya|harga|quanto custa|orçamento/i,
     '说明本次预算包含的服务和影响花费的条件',
   ],
   [
@@ -114,10 +114,11 @@ const subjects = [
 ]
 // Shared by the writer, retries and the final review. The patient-facing
 // figures come from the reconciled bill and itinerary, after editorial review.
-export function faqTask(locale:string) {
+export function faqTask(locale:string, itineraryProvided=false) {
+  const last=itineraryProvided?'':'、哪些环节影响返程'
   return locale==='zh'
-    ? 'faq仅返回指定的七个主题键，每个主题一组question和answer。包含项只问这笔钱覆盖哪些服务，下一题再问出现什么变化会增加开支。每个主题只回答一次。用患者口吻提问，每个问题只问一件事，直接回答，不向患者反问偏好。先回答已有外文资料是否需要翻译，不假定患者不会中文。其余问题依次说明预算包括的具体服务、哪些变化可能另收费、如何按病情选院、方案的适用条件、回国复查、哪些环节影响返程。已含服务不能再列为加项。不预设合作、行程或接诊。保留有依据的医学名称和编号。金额、日期和时长由费用明细和行程提供，文案不要自行填写。'
-    : 'Use the seven named keys in faq, one question and answer per key. Ask about covered services in one question and what could change the bill in the next. Ask one question at a time in the patient’s voice and answer it directly. Do not ask the reader to choose a topic. Cover language support, specific services in the estimate, potential extra charges, choosing a centre, suitability of an option, follow-up back home and what affects the return date. Do not count covered care as extra or assume a partnership, acceptance or travel plans. Keep supported clinical identifiers. Leave amounts, dates and durations to the bill and itinerary.'
+    ? 'faq 只返回 requiredJSON.faq 中列出的主题键，每个键仅含 question 和 answer 两个非空字符串。用患者口吻提问，每个问题只问一件事，直接回答，不向患者反问偏好。依次说明外文资料是否需要翻译、预算包括的具体服务、哪些变化可能另收费、如何按病情选院、方案的适用条件、回国复查'+last+'。technology只谈医生判断这项方案是否适合所依据的事实，不重复价格、假期或返程问题。覆盖范围和额外费用分开写，已含服务不能再列为加项。不预设合作、行程或接诊。保留有依据的医学名称和编号。金额、日期和时长由费用明细和行程提供。'
+    : 'Use only the topic keys listed in requiredJSON.faq. Give each exactly two nonempty strings, question and answer. Use the patient’s voice and answer directly. Do not ask the reader to choose a topic. Cover language support, specific services in the estimate, potential extra charges, choosing a centre, suitability and follow-up back home'+(itineraryProvided?'':' and what affects the return date')+'. For technology, ask which clinical findings affect suitability and explain how. Leave the time off work and travel question to the itinerary. Do not count covered care as extra or assume a partnership, acceptance or travel plans. Keep supported clinical identifiers. Leave amounts, dates and durations to the bill and itinerary.'
 }
 
 export function asksForAmount(question:string) {
@@ -133,8 +134,17 @@ export function asksReader(question:string) {
 export function asksAboutStay(question:string) {
   return /(?:停留|逗留|在(?:华|国内|中国)(?:要|需要)?(?:待|住|留)?|住院|行程|预留).{0,7}(?:几天|多长|多久|多少天|几周)|how (?:many days|long).{0,30}(?:in china|stay|visit|hospital|travel)/i.test(question)
 }
+// A clinical choice can be expressed without saying "treatment" or
+// "suitable". Match meaningful terms from the current service, never a
+// currency, a bare number or a word such as "patient" or "China".
+function refersToService(text:string,scope:string) {
+  if(!scope)return false
+  const words=(s:string)=>s.normalize('NFKC').toLowerCase().match(/\b[a-z]{5,}\b|[\p{Script=Han}]{2,}/gu)??[]
+  const terms=new Set(words(scope).filter(t=>!/^(?:about|after|again|before|china|price|costs|including|without|please|would|could|should|patient|medical|international|hospital|first|visit|there|which|other|another|weeks|months|travel|single|total|stage|费用|价格|患者|中国|医院|病情|预算)$/.test(t)))
+  return words(text).some(t=>terms.has(t))
+}
 
-export function faqIssue(index: number, question: string, answer: string) {
+export function faqIssue(index: number, question: string, answer: string,scope='') {
   if (!question || !answer || !topicsForFaq[index]) return
   const prompt =
     '问题与回答都围绕' +
@@ -142,7 +152,7 @@ export function faqIssue(index: number, question: string, answer: string) {
     '。先正面回答问题，再交代患者要确认的具体事项，不给未经确认的数值。'
   if (
     asksReader(question) || (index===4 && asksAboutStay(question)) ||
-    !topicsForFaq[index].test(question + answer) ||
+    (!topicsForFaq[index].test(question + answer) && !(index===4 && refersToService(question+' '+answer,scope))) ||
     /^[^。]{0,22}[?？]$/.test(answer) ||
     /^(?:待核实|待确认|视情况而定|请咨询医院|问医生|需进一步评估|需要确认)[。！]?$/.test(answer)
   )
@@ -219,7 +229,7 @@ export function englishFaqIssue(index: number, question: string, answer: string,
   if (!subject || !question || !answer) return
   if (
     asksReader(question) || (index===4 && asksAboutStay(question)) ||
-    !englishTopics[index].test(question + ' ' + answer) ||
+    (!englishTopics[index].test(question + ' ' + answer) && !(index===4 && refersToService(question+' '+answer,scope))) ||
     (index === 0 && !englishTopics[index].test(answer)) ||
     unsupportedFaqNumber(answer,scope,intake) || /[?]$/.test(answer) || unsupportedFaqNumber(question,scope,intake)
   )
