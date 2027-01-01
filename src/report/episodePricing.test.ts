@@ -14,7 +14,7 @@ import { episodeSources, localEpisode, radiationRows, readEpisodeSource, refresh
 import { pharmacyBill, readPharmacy, refreshPharmacy } from './pricing/pharmacy.js'
 import { alignQuantity, extendedCharge, unresolvedRate } from './pricing/quantity.js'
 import { detachUnsupported, incompatibleEstimate } from './pricing/rangeBasis.js'
-import { insuredAmount } from './pricing/selfPay.js'
+import { insuredAmount, selfPayWording } from './pricing/selfPay.js'
 import { requestedTests, selectTests } from './pricing/examScope.js'
 
 const cn='我确诊了鼻咽癌，想来中国接受常规调强放疗，整个疗程大概多少钱？'
@@ -146,6 +146,31 @@ test('a line with another provider, currency or clinic cannot be silently added 
      {...line('Third','Independent quote.'),currency:'USD'}] as (Record<string,unknown>)[]}
   normalizeBudgetDraft(same,undefined,'en',true)
   assert.deepEqual(same.medical.map(v=>v.cny),[[500,29000],[500,29000],null])
+})
+test('coverage and gift programmes do not drive the gross drug budget; keep travel insurance untouched',()=>{
+  assert.equal(selfPayWording('药价随厂家、规格、赠药和医保政策变化。','zh'),'药价随厂家、规格和实际用量变化。')
+  assert.equal(selfPayWording('Drug prices vary with strength and insurance coverage.','en'),
+    'Drug prices vary with strength and the quantity needed.')
+  for(const [text,locale] of [['Actual costs depend on entry requirements and insurance coverage.','en'],
+    ['本次自费，不含特需服务或医保报销。','zh'],['Does my insurance cover the medication?','en']])
+    assert.equal(selfPayWording(text,locale),text)
+})
+test('an alternative imaging technique is not the upper endpoint of a different exam',()=>{
+  for(const [name,note] of [
+    ['分期检查（CT或 PET-CT）','PET-CT显著抬高上限。'],
+    ['全身影像评估','常规胸腹CT或PET-CT按一种计，PET-CT取上限。'],
+    ['头颈部增强 MRI','增强扫描与造影剂另计。'],
+    ['Contrast-enhanced MRI','Excludes the contrast-enhanced scan.'],
+    ['CT or MRI','The high end assumes an MRI.'],
+  ]){
+    const b=make('Follow-up visit',line('Visit','One session.'),line(name,note))
+    assert(detachUnsupported(b,'en'),note)
+    assert.equal(b.medical[1].cny,null)
+    assert.deepEqual(b.medical[0].cny,[500,29000])
+  }
+  for(const [name,note] of [['增强CT','按一个部位，造影剂另计。'],['PET-CT','One scan at the high end of a quoted price list.'],
+    ['Contrast-enhanced CT','The contrast agent is billed separately.']])
+    assert(!detachUnsupported(make('Imaging',line(name,note)),'en'))
 })
 test('one institutional list and a separate clinical frequency, no regional maximum as an invoice',()=>scratch(()=>{
   for(const [request,lang] of [[cn,'zh'],[en,'en']] as const){

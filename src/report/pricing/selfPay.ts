@@ -16,6 +16,28 @@ export function dependentDiscount(value:string) {
   return /赠药(?:后|政策|影响|减免|方案)|援助后|慈善(?:赠药|援助)(?:减免|后|价)|折后价|优惠后|扣除(?:赠药|援助|折扣)|(?:after|net of|with|depends? on|includes?) (?:a |any )?(?:discounts?|(?:free|donated) (?:packs?|medication|doses?)|(?:patient |drug )?assistance(?: programs?)?)/i.test(gross)
 }
 
+// A price explanation must use the same gross, self-pay assumption as
+// the ledger. Retain explicit exclusions and genuine insurance questions.
+export function selfPayWording(value:string,locale:string) {
+  if(locale==='zh'){
+    if(!/赠药|医保|费用援助|慈善补贴|援助政策|购药补助/.test(value))return value
+    return value
+      .replace(/((?:药价|药品价格|药费|费用|价格)(?:会|可能)?(?:因|随|根据|取决于))([^。；，\n]{1,62})[、和与及](?:赠药|慈善补贴|费用援助|购药补助)(?:政策)?(?:和|及|与|、)?(?:医保|商保)?(?:报销|政策|情况)?(?=变化|而|浮动|[。，；]|$)/g,
+        '$1$2和实际用量')
+      .replace(/((?:实际|最终)(?:费用|金额)?以[^。；\n]{1,80}?)、医保(?:或商保|与商保)?(?:身份|政策|类型)(?=[、，]|为准)/g,'$1')
+      .replace(/是否适合病情(?:及|与|和)医保范围/g,'是否适合你的病情、需要自己承担多少费用')
+      .replace(/(?:，以及|、以及|、)医保(?:或|与)商保情况(?=。|$)/g,'')
+      .replace(/^(慢病|既往病史)(?:与|及)医保资料$/,'$1与用药记录')
+  }
+  if(locale==='en'&&/\b(?:drug|medication|prescription|medicine|tablet|vial|doses?|packs?)s?\b/i.test(value)&&
+     !/entry requirements|travel insurance|visa\b/i.test(value)&&
+     /\b(?:free (?:doses?|packs?)|assistance program|insurance status|insurance coverage)\b/i.test(value)){
+    return value.replace(/((?:costs?|prices?|drug fees?) (?:can |may )?(?:depend on|vary with) [^.;\n]{1,80}?)(?:,? and |, )(?:your )?(?:free (?:packs?|doses?)|insurance (?:status|coverage)|(?:patient )?assistance programs?)(?=[.,;]|$)/gi,
+      '$1 and the quantity needed')
+  }
+  return value
+}
+
 const specialClinic = /国际(?:医疗|诊疗|门诊|医院|病房|专科|部|中心)|特需|私立|外宾(?:门诊|病房)|商保直付|医保报销|医保结算|\bVIP\b|\bprivate(?! insurance)\b|\binternational(?:[- ]+(?:medical|patient|healthcare|outpatient|inpatient|care|specialist|health)){0,3}[- ]+(?:clinic|department|service|ward|centre|center|unit|outpatient|inpatient|channel|wing|hospital|rate|fee)s?\b|clínica particular|serviço privado|(?:departamento|serviço|clínica|hospital|consulta) internacional|(?:klinik|saluran|jabatan|wad|hospital) antarabangsa|(?:klinik|jalur|layanan|rumah sakit) internasional/iu
 const excludedClinic = /(?:不含|不走|不选|不包括|不涉及|不去|非)(?:医院)?(?:国际(?:医疗部|部|门诊)|特需(?:门诊)?|私立医院)|(?:not (?:at |in )?|excluding |without )(?:the |an? )?(?:international (?:clinic|department|wing|ward)|private (?:clinic|hospital))/giu
 

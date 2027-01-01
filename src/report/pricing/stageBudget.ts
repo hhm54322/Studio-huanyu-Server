@@ -166,7 +166,8 @@ function subtotalNotice(b:Episode,lang:Language) {
 function partialTreatment(b:Episode,lang:Language,need:string){
   const missing=b.medical.filter(row=>!row.cny)
   if(!missing.length || !b.medical.some(r=>r.cny) || missing.some(r=>r.billing==='included' || r.billing==='conditional' || r.billing==='bundlable'))return false
-  if(!/治疗|手术|放疗|放化疗|imrt|surgery|therapy|treatment|cirurgia|terapia|tratamento|operasi|terapi|pembedahan|rawatan/i.test(b.standard))return false
+  const treatment=/治疗|手术|放疗|放化疗|imrt|surgery|therapy|treatment|cirurgia|terapia|tratamento|operasi|terapi|pembedahan|rawatan/i.test(b.standard)
+  if(!treatment&&!missing.some(r=>/影像|扫描|磁共振|MRI|CT|imaging|scan/i.test(r.item)))return false
   // Plan inclusions can reflect all proposed care. The note immediately
   // above the subtotal must instead describe the services actually priced.
   const original=b.standardNote || ''
@@ -205,7 +206,7 @@ function partialTreatment(b:Episode,lang:Language,need:string){
     b.alternativeNote=lang==='zh'?'确认药名、规格、用量及治疗次数后，可以向医院核对这项方案的自费预算。':
       'Ask for the self-pay estimate after the team confirms the medicine, strength, amount and number of treatments.'
   }
-  return assessmentBudget(b,lang,need)||updated||previous!==b.alternativeCny
+  return treatment&&assessmentBudget(b,lang,need)||updated||previous!==b.alternativeCny
 }
 
 function assessmentBudget(b:Episode,lang:Language,need:string) {

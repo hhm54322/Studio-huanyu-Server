@@ -118,9 +118,9 @@ export function courseLookups(raw: unknown, complaint?:string|null){
   const b=r?.aning?.budget
   const refs:CourseSource[]=[]
   if(!r || !b?.standard || !Array.isArray(b.medical))return {refs,beijing:false}
-  if(proton.test(b.alternative) || heavy.test(b.alternative))refs.push('nhsaProton')
-  if(!b.medical.some(x=>beam.test(x.item)))return {refs,beijing:false}
   const interest=complaint || r.need || ''
+  if(proton.test(b.alternative)||heavy.test(b.alternative)||proton.test(interest)&&heavy.test(interest))refs.push('nhsaProton')
+  if(!b.medical.some(x=>beam.test(x.item)))return {refs,beijing:false}
   const beijing=imrt.test(b.standard) && (legacy.test(b.standard+' '+b.standardNote) ||
     b.medical.some(row=>beam.test(row.item) && legacy.test(row.note)) ||
     b.medical.some(row=>beam.test(row.item) && (!row.cny || separateBasic(row))) || r.aning.pricing?.budgetBasis?.source==='bj')
@@ -316,6 +316,22 @@ export function hasParticleReference(a:GeneratedReport['aning'],lang:Language) {
   if(p && h)return name===particleCourseTitle[lang] && note===particleCopy[lang][1]
   const t=singleGuidance[lang]
   return (p || h) && note===t[h?1:0]+t[2]
+}
+
+// During initial work-up the plan and the scans can still be open. Answer
+// an explicit comparison request separately from the consultation bill.
+export function particleQuestion(a:GeneratedReport['aning'],lang:'zh'|'en',request:string) {
+  const b=a.budget
+  if(!b.guide?.faq?.[2]||a.alert||!proton.test(request)||!heavy.test(request)||
+    !/费用|预算|价格|多少钱|cost|price|budget/i.test(request)||
+    /只(?:问|想|估|看).{0,5}(?:检查|评估)|仅(?:需|想|问)?评估|只问初诊|assessment only|consultation only|不(?:做|要|问|考虑|适合)|decline|excluding|without/i.test(request)||
+    !/会诊|评估|意见|assessment|consultation|opinion/i.test(b.standard)||
+    !b.medical.some(r=>!r.cny&&/影像|磁共振|MRI|CT|imaging|scan/i.test(r.item))||
+    !a.pricing?.references?.some(r=>r.id==='nhsaProton'&&currentReference(r,courseSourceUrl('nhsaProton',r.url)))||
+    special(request+' '+offered(b.standard+' '+b.standardNote))||incompatible.test(request)||
+    hasOtherSite(withoutGenericRequest(request))||namedInstitution.test(b.standard)||hasParticleReference(a,lang))return
+  b.guide.faq[2]=[lang==='zh'?'如果适合做粒子放疗，疗程费大概多少？':
+    'If particle therapy is suitable, what could one course cost?',particleCopy[lang][1]]
 }
 
 export function separateParticleOptions(b:Episode, lang:Language, e:EpisodeEvidence|undefined, need:string){

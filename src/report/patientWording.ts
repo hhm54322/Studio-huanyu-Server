@@ -1,4 +1,5 @@
 import { clinicalDetails, surgicalQuestion } from './clinicalDetails.js'
+import { selfPayWording } from './pricing/selfPay.js'
 import { specialtyQuestion } from './clinicalIntent.js'
 import { alignCostCaption, patientChargeName, patientCostText, patientEstimate } from './patientCostText.js'
 import { alignPlanExplanation } from './patientComparison.js'
@@ -471,7 +472,8 @@ export function patientWording(report:GeneratedReport, locale:string) {
       const text=locale==='zh' ? priceConditions(comparisonWording(sentences.replace(/覆盖义疹/g,'覆盖义齿').replace(/不在表内(?=若涉及)/g,'不在表内。')),field) : sentences
       const stripped=contingentCosts(withoutInstructions(readerContext(text.replace(processPrefix,''),locale)),locale)
       const plain=stripped===v&&!derived.test(v) ? v : plainText(clinicalTerms(stripped,locale,dental),locale)
-      const clean=patientCostText(plain,field,locale)
+      const pricedText=patientCostText(plain,field,locale)
+      const clean=parent==='living'?pricedText:selfPayWording(pricedText,locale)
       const caption=locale==='en' ? patientEstimate(clean,field)
         : locale==='zh' ? serviceTitle(clean,field) : clean
       // Resolve the service and the remaining question before polishing the
@@ -510,6 +512,11 @@ export function patientWording(report:GeneratedReport, locale:string) {
     // Only the final page and PDF supply the lead-in. Earlier validation
     // still needs the conditional so it cannot mistake an offer for a requirement.
     if (team) {
+      for(const material of team.preparation??[]){
+        if(locale==='zh' && /慢病与用药记录|既往病史与用药记录/.test(material.title)&&
+          /便于费用沟通|了解医保/.test(material.description))
+          material.description='如有慢性病，请带上用药清单和近期检查结果。'
+      }
       if (locale==='zh') {
         team.optional=(team.optional || '').replace(/^(?:有则提供|如有(?:则|请)?提供)[：:，, ]*(?=[\p{L}\d])/u,'')
         team.background=(team.background || '').replace(/^(?:需了解的个人情况|直接影响本次判断的病史信息)[：:]\s*(?=\S)/u,'')

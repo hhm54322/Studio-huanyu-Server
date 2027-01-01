@@ -75,7 +75,22 @@ const pooled=/(?:汇总|合并|拼接|综合|最低价取自|根据|取自|参�
 const nonBill=/(?:按|采用|取|根据)(?:医院|省级)?(?:药品|耗材)?(?:采购价|中标价|进货价|挂网价|住院押金|预交金|预缴金|预付款|预交款|起步价)(?:测算|计|估|定价|为准|作|作为)?|(?:^|[。；.])\s*(?:仅为|仅有|只含)?(?:住院押金|预交金|预缴金|采购价|中标价|挂网价)(?:$|[。；，])|\b(?:calculated|based|estimated) (?:from|on|using) (?:an? |the )?(?:deposit|advance payment|procurement price|starting price|tender price)/iu
 function notComparable(item:string,note:string){
   const text=[item,note].join(' ').replace(/(?:不(?:含|按|采用|以|涉及)|未(?:计入|按)|不代表|并非|非)(?:住院)?(?:押金|预付款|采购价|挂网价|中标价)|(?:不|未)(?:汇总|合并|拼接|综合|取自|参考)(?:多地|不同(?:医院|机构|地区)|多家医院)/gu,'')
-  return pooled.test(text)||combined(text)||nonBill.test(text)||conflictingProcedures(item,note)
+  return pooled.test(text)||combined(text)||nonBill.test(text)||conflictingProcedures(item,note)||conflictingImaging(item,note)
+}
+// A contrast scan can exclude the contrast agent. An explicit exclusion
+// of the scan itself is a different service. Similarly, diagnostic
+// alternatives cannot each contribute one endpoint of a single quote.
+function conflictingImaging(item:string,note:string){
+  const scan=/MRI|CT|超声|造影|磁共振|影像|扫描|scan|imaging|ultrasound/i
+  if(!scan.test(item))return false
+  if(/增强|contrast[- ]enhanced|with (?:IV )?contrast/i.test(item)&&
+     /增强(?:扫描|检查|成像|拍片)(?:与造影剂|和对比剂)?(?:费)?另(?:计|算|收)|不含增强(?:扫描|检查|成像)|(?:excludes?|without) (?:the )?contrast[- ]enhanced scan|enhanced (?:scan|imaging) (?:is )?(?:extra|separate)/i.test(note))return true
+  const s=item+' '+note
+  const other=s.replace(/PET[\s\-/]*CT/gi,' ')
+  const choices=Number(other!==s)+[/(?<![a-z-])CT(?![a-z])|computed tomography/i,/MRI|磁共振/i,/骨扫描|bone scan/i,/超声|ultrasound/i]
+    .filter(p=>p.test(other)).length
+  return choices>1&&/(?:或|二选一|按一种|\bor\b)/i.test(s)&&
+    /(?:取|拉高|抬高|按|计入)(?:价格|费用)?(?:上限|下限|高值|低值)|(?:upper|lower|high|low) (?:end|bound) (?:assumes|is for|covers)|at the (?:higher|lower) end/i.test(note)
 }
 // Extent of resection or number of treated sites defines a different
 // service. Variations in duration or monitoring for one chosen operation
@@ -106,12 +121,25 @@ export function detachUnsupported(b:Draft,lang:string) {
   if(!rows.length&&!alternative)return false
   const why=lang==='zh'?'请接诊医院按本次所需项目和数量列明全额自费费用。':
     'Ask the hospital for a self-pay estimate covering the services and quantities you need.'
+  const imaging=rows.some(r=>conflictingImaging(r.item,r.note))
   for(const r of rows){
     r.cny=null
-    r.note=conflictingProcedures(r.item,r.note)?lang==='zh'
+    r.note=conflictingImaging(r.item,r.note)?lang==='zh'
+      ?'先由医生核对已有影像，再按需检查的部位、扫描方式和是否使用造影剂核算。'
+      :'The specialist can review your scans first. Costs depend on the body area, imaging method and whether contrast is needed.'
+      :conflictingProcedures(r.item,r.note)?lang==='zh'
       ?'先由专科医生确定治疗范围，再请医院按选定的方案列出各项费用。'
       :'Ask the specialist to confirm the extent of treatment, then request an itemised estimate for the chosen procedure.'
       :why
+  }
+  if(imaging&&/会诊|评估|意见|second opinion|assessment/i.test(b.standard)){
+    // The submitted price cannot include a pre-treatment intervention.
+    // Keep the review and its unresolved diagnostics; later treatment
+    // must not be represented as a required fee of a second opinion.
+    for(const r of b.medical)if(/(?:放疗|化疗|手术|治疗)前.{0,15}(?:治疗|牙科处理)|(?:pre[- ]treatment|before radiation).{0,20}dental treatment/i.test(r.item)){
+      r.cny=null
+      r.note=lang==='zh'?'如后续治疗需要，专科医生会再说明处理项目和费用。':'Your specialist can check whether this is needed before further treatment and what it would cost.'
+    }
   }
   if(alternative){b.alternativeCny=null;b.alternativeNote=why}
   return true

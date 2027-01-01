@@ -482,6 +482,10 @@ function alignSubtotal(b: Budget, lang: Language) {
         )
   const items = names(excluded)
   const summary = zh ? '医疗费小计不含' + items + '。' : 'The medical subtotal excludes ' + items + '.'
+  if(excluded.some(s=>/影像|扫描|MRI|磁共振|PET[- ]?CT|imaging|scan/i.test(s))){
+    b.costAdvice=zh?'先带上已有影像。确认需要补查的部位和检查方式后，我们可以帮你核对扫描费和造影剂费。':
+      'Bring your existing scans. Once the specialist identifies the imaging needed, we can check the scan and contrast fees.'
+  }
   if (
     excluded.some((line) =>
       /化疗药物|免疫治疗药物|靶向药|内分泌(?:治疗)?(?:起始)?(?:用药|药)|chemotherapy drug|(?:immunotherapy|endocrine|hormone|targeted) (?:medication|drug)/i.test(line),
