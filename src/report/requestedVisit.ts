@@ -1,5 +1,5 @@
 import { assessmentRequested, interventionCharge, operationService, visitCharge } from './serviceScope.js'
-import { budgetScope, evaluationOnly, requestedOpinion } from './comparisonScope.js'
+import { budgetScope, evaluationOnly, opinionService, requestedOpinion } from './comparisonScope.js'
 import { triageOnly, type Budget } from './patientContext.js'
 import { recoverPurpose } from './clinicalPurpose.js'
 import { clearUnsupportedOffer, outsideService } from './patientComparison.js'
@@ -9,7 +9,6 @@ import type { ArchiveIntake } from './archiveReadiness.js'
 // If both services were estimated independently but the writer picked the
 // wrong visit, keep the complete quote for the requested visit. Never infer
 // a consultation cost from an admission, an add-on, or a different hospital.
-const opinion=/第二(?:医疗|诊疗|诊断)?意见|second[ -](?:medical )?opinion/i
 const workup=/查体|化验|检查|检测|影像|扫描|磁共振|核磁|超声|成像|心电图|血常规|阅片|\b(?:[a-z-]+ (?:test|scan)s?|MRI|CT|X-ray|ultrasound|imaging|ECG|bloodwork)\b/i
 const later=/术中|术后|术前|病房|住院|出院|康复|麻醉|用药|并发症|活检|手术费|放疗|化疗|预交金|病理切片|implant|surg(?:ery|ical)|post[- ]?op|pre[- ]?op|intraoperative|admission|inpatient|biopsy|ana?esthe|rehabilitation|complication|after treatment/i
 
@@ -18,7 +17,7 @@ export function selectRequestedVisit(b:Budget,lang:'zh'|'en',request:string,care
       !b.alternativeCny?.[0]||!b.alternativeNote||!evaluationOnly(b.alternative)||!visitCharge(b.alternative)||
       !b.medical.some(row=>interventionCharge(row.item)))return false
   const note=b.alternativeNote, title=b.alternative
-  if(requestedOpinion(request,careNeed)&&!opinion.test(title))return false
+  if(requestedOpinion(request,careNeed)&&!opinionService.test(title))return false
   const zh=lang==='zh'
   const checks=(b.extras??[]).filter(x=>workup.test(x.item)&&!later.test(x.item)&&!interventionCharge(x.item))
   // A check previously listed under an admission is not a tariff for a

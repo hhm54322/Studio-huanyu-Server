@@ -1,7 +1,8 @@
 import type { Budget } from './patientContext.js'
 import { visitStage } from './patientContext.js'
 import { definiteLargest } from './patientCostText.js'
-import { patientQuestions } from './patientQuestions.js'
+import { asksForRemoteReview, patientQuestions, reviewBeforeTravel } from './patientQuestions.js'
+import { implantReturnVisit } from './implantSite.js'
 import { impliesPrerequisite, unfinishedSentence } from './guideCards.js'
 import { recoverPurpose } from './clinicalPurpose.js'
 import { quotedTime, unsuitableAdvice } from './guideReview.js'
@@ -18,10 +19,17 @@ export function openingFromPlan(raw:unknown,b:Budget,lang:'zh'|'en',overview?:st
   const unsafe=(s:string)=>unsuitableAdvice(s)||quotedTime.test(s)||impliesPrerequisite(s)||unfinishedSentence(s,lang)||
     (lang==='en'?/\p{Script=Han}/u.test(s):!/\p{Script=Han}/u.test(s))
   for(const text of [b.message,overview]){
-    if(!text)continue
+    if(!text || repeatsService(text,b.standard))continue
     const clinical=recoverPurpose({...b,message:text},lang,unsafe)
     if(clinical)return clinical
   }
+}
+
+// A billed service title is not an answer, even if it contains a verb
+// such as "reviewing" or has had a full stop appended to it.
+export function repeatsService(text:string,standard:string){
+  const key=(s:string)=>s.trim().replace(/[。.!！]+$/,'').replace(/\s+/g,' ').toLowerCase()
+  return !!standard && key(text.split('\n')[0])===key(standard)
 }
 
 // Remove only a complete repeated ending. Two different sentences can
@@ -42,14 +50,27 @@ const timing = /停留|返程|离院|回国|住多久|\b(?:stay|fly|return|go ho
 // actual charge scope, retaining the difference between a bill and a subtotal.
 export function budgetPriority(b: Budget, locale: 'zh'|'en', request: string) {
   const questions = patientQuestions(request).slice(0, 2).map(q => q.name)
-  if (!questions.includes('cost') || questions.some(q=>q!=='cost' && q!=='stay') ||
+  if (!questions.includes('cost') || questions.some(q=>q!=='cost' && q!=='stay' && q!=='visits') ||
       !b.medical?.some(row => row.cny) || !b.standard) return
   const {cost,time} = visitAdvice(b,locale)
+  if(questions.includes('visits')){
+    const zh=locale==='zh'
+    const steps=visitStage(b)==='implant'
+      ? implantReturnVisit(locale)
+      : zh?'请医生列出必须到院的步骤和能在当地完成的复查，再判断是否需要再来中国。'
+        :'Ask which steps require you to attend and which checks can be done locally before planning a return trip.'
+    const fee=cost || (zh?'先按本次所列项目估算医疗费用。':'Use the listed medical services to plan your budget.')
+    return [fee,steps].join(zh?'':' ')
+  }
+  if (!questions.includes('stay') && asksForRemoteReview(request)){
+    const review=reviewBeforeTravel(locale)
+    return [review,cost].filter(Boolean).join(locale==='zh'?'':' ')
+  }
   if (!questions.includes('stay')) return cost
   if (cost) return cost + (locale === 'zh' ? '' : ' ') + time
 }
 
-function visitAdvice(b: Budget, locale: 'zh'|'en') {
+export function visitAdvice(b: Budget, locale: 'zh'|'en') {
   const zh = locale === 'zh'
   const stage = visitStage(b)
   const review = stage === 'consultation' || stage === 'planning'

@@ -149,6 +149,15 @@ test('draft amounts decode a second JSON array envelope without changing units o
   assert.deepEqual(valid.alternativeCny,[220,330.7])
   assert.deepEqual(valid.living,v.living)
   assert.equal(valid.extras[0].cny,null)
+  const wrapped={...v,alternativeCny:[[4000,6000]],medical:[{...v.medical[0],cny:[[125.5,245.5]]}]}
+  normalizeBudgetDraft(wrapped)
+  assert.deepEqual(estimate.parse(wrapped).alternativeCny,[4000,6000])
+  assert.deepEqual(estimate.parse(wrapped).medical[0].cny,[125.5,245.5])
+  for(const broken of [[100],[100,null],[100,250,290],[[100,200],[300,400]]]){
+    const draft={...v,alternativeCny:broken}
+    normalizeBudgetDraft(draft)
+    assert(!estimate.safeParse(draft).success)
+  }
   for (const cny of ['[80,90', '[120,100]', '2-3万', 'USD [12,20]', '3,000', '[100,200,300]',
     '[100,null]', '[00,20]', '[]', '[0,100]', '[55.007,60]', '[1e3,2e4]', '[100, 200] / month',
     '[1,200,2,400]','[99999999999999999,99999999999999999]','[-1,100]','["40","50"]']) {

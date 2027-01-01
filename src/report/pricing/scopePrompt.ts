@@ -1,6 +1,6 @@
 import { surgicalProcedure } from '../caseFacts.js'
 import { oralCancer } from './serviceTopics.js'
-import { hip } from './projects.js'
+import { cart, hip } from './projects.js'
 import { complexImplant, complexImplantScope } from '../dentalKnowledge.js'
 import { positiveRequests, treatmentBudgetRequested } from '../serviceScope.js'
 
@@ -8,7 +8,6 @@ const gastric = /胃癌|胃恶性肿瘤|(?:gastric|stomach) (?:cancer|carcinoma|
 const cataract = /白内障|cataract|catarata|katarak/i
 const operation = /手术|切除|植入|置换|超声乳化|外科治疗|\b(?:surgery|operation|removal|extraction|resection|replacement|implantation|phacoemulsification|gastrectomy|cirurgia|facoemulsificação|operasi|pembedahan|fakoemulsifikasi)\b/i
 const eye = /眼科|视力|眼底|ophthalm|eye exam|visual acuity|oftalm|mata|visão/i
-const cart = /CAR[\s‑–-]?T\b/i
 export const modulatedRadiation = /调强放疗|调强放射治疗|\bIMRT\b|intensity.modulated (?:radio|radiation)/i
 
 // These are billing constraints, never a menu of treatments. A diagnosis,
@@ -37,10 +36,10 @@ export function pathwayContext(query:string, assessmentOnly = false, dual = fals
   if (!oralTumour && /鼎植|dingzhi/i.test(service)) hints.push('福民和罗湖分别核对，单颌套餐不能据其他门店报价认定除外项。')
   if (!oralTumour && /种植|植骨|植体|(?:dental |arch )?implants?\b|all[ -]?on[ -]?[46]|implan gigi|implante dent/i.test(service) &&
       /牙|颌|齿|种植|口腔|dental|teeth|tooth|arch|all[ -]?on|gigi|dent/i.test(service))
-    hints.push('按牙位、颗数或颌区分种植服务，标明修复阶段。影像、临时修复、调改及复查依套餐含项核对。需要植骨时区分范围、术式和材料。')
+    hints.push('按牙位、颗数或颌区分种植服务，分清手术、植体、基台、临时牙与最终修复的包含范围和复诊安排。不要把已明确包含的服务再列成加收费或未知项。缺牙区明确无余牙时，不要假定需要拔牙。即刻修复要看初期稳定性，不能把临时牙当作最终牙。固定桥与覆盖义齿按摘戴、清洁和维护比较，植体数须按设计核定，范围有重叠时不能断言哪种更少。')
   if (cart.test(service)) hints.push(
     '保留已知亚型与既往治疗线数。核对本次是否涵盖单采、清淋、制剂、回输和住院。桥接、并发症处置及重症监护仅在实际需要时发生，和常规监测分开。',
-    '制剂和院内服务按各自覆盖范围填写。制剂价格已涵盖的厂内制备和放行质检只属于该制剂。指定中心时，缺少该中心适用产品及自费依据则制剂cny为null。厂商标价、医保标准、单采或生产费不能代替制剂自费价格。',
+    '没有同一中心的完整套餐时，制剂和院内医疗服务分行，医疗服务只计不含制剂的收费。制剂含厂内制备和放行质检。缺少适用制剂自费依据则制剂cny为null，不能把整包金额留作服务费，不能拿厂商标价、医保标准、单采或生产费代替。',
   )
   if (hip.test(service)) hints.push('初次单侧全髋置换如套餐除外假体，单列整套标准假体。升级差价限同院同一方案。区分翻修、住院康复与出院后康复。')
   if (cataract.test(service) && operation.test(service))

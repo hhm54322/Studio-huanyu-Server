@@ -4,6 +4,8 @@ import { clinicalNames } from './clinicalNames.js'
 import type { GeneratedReport } from './types.js'
 import { institutionalTeams } from './institutionalTeams.js'
 import { verifiedProcedures } from './pricing/clinicalAvailability.js'
+import { clinicalServices } from './pricing/serviceEvidence.js'
+import { profileSource } from './pricing/references.js'
 import { consultationDepartments } from './pricing/internationalVisits.js'
 import { departmental } from './pricing/departmentProfiles.js'
 import type { Evidence } from './pricing/catalog.js'
@@ -102,6 +104,51 @@ test('verified hospital services resolve the requested treatment in either langu
       assert.equal(get(disease, stale), undefined)
     }
   }
+})
+
+test('a service match uses only the exact hospital, procedure and age group, including bilingual narratives',()=>{
+  for(const [id,locale,disease,method,unit,other] of [
+    ['btBypass','zh','冠心病','冠脉搭桥手术','心脏外科','冠脉支架植入术'],
+    ['pumchLumbar','en','Lumbar spinal stenosis','Endoscopic lumbar decompression','Orthopaedics','Lumbar decompression with fusion'],
+    ['btLens','zh','右眼白内障','白内障超声乳化手术','眼科中心','飞秒激光白内障手术'],
+    ['btTrunkImrt','en','Breast cancer','IMRT radiotherapy','Radiation oncology','Proton IMPT'],
+    ['szHeadNeckImrt','zh','口咽癌','调强放疗','放射治疗科','重离子放疗'],
+    ['btGlioma','en','Glioma','Brain tumour resection','Neurosurgery','Radiotherapy'],
+  ] as const){
+    const reference=snapshot(id,clinicalServices[id],540)
+    const evidence={flags:[],references:[reference]} as unknown as Evidence
+    const get=(method:string,dob?:string)=>institutionalTeams(disease,service(disease,method),locale,
+      disease,evidence,[],dob)
+    const site=get(method)?.hospitals[0]
+    assert.equal(site?.level,unit,id)
+    assert.equal(site?.fee,'')
+    assert.equal(site?.wait,'')
+    assert.equal(get(other),undefined)
+    assert.equal(get(method,(new Date().getFullYear()-8)+'-01-01'),undefined)
+    reference.summary='unrelated'
+    assert.equal(get(method),undefined)
+  }
+})
+
+test('a directory biography can match a specialty without borrowing a fee, wait or appointment',()=>{
+  const refs=(['tjuJoint','tjuSpine','pkuSpine','pkuHead'] as const).map(id=>snapshot(id,profileSource(id)))
+  const evidence={flags:[],references:refs} as unknown as Evidence
+  const find=(subject:string,plan:string,dob?:string)=>institutionalTeams(subject,service(subject,plan),'en',subject,evidence,[],dob)
+  const spine=find('Lumbar spinal stenosis','Lumbar decompression surgery')
+  assert.deepEqual(spine?.hospitals.map(h=>h.name),['天津市天津医院','北京大学人民医院'])
+  for(const h of spine!.hospitals){
+    assert(!h.fee && !h.wait && /spine|spinal/i.test(h.reason))
+    assert.notEqual(h.tech,h.reason)
+    assert.doesNotMatch(h.reason,/travel|fly|flight|days?|guaranteed|¥|CNY/i)
+  }
+  assert.notEqual(spine!.hospitals[0].fit,spine!.hospitals[1].fit)
+  assert.equal(find('Lumbar spinal stenosis','Lumbar decompression surgery',(new Date().getFullYear()-6)+'-01-01'),undefined)
+  assert.equal(find('Spinal metastases','Lumbar decompression surgery'),undefined)
+  assert.equal(find('Lung cancer','Hip replacement surgery'),undefined)
+  assert.equal(find('Hip arthritis','Total hip replacement')?.hospitals[0].name,'天津市天津医院')
+  assert.equal(find('Head and neck cancer','Proton therapy'),undefined)
+  for(const ref of refs)ref.url='https://invalid.example'
+  assert.equal(find('Lumbar spinal stenosis','Lumbar decompression surgery'),undefined)
 })
 
 test('a confirmed provider profile only supports its exact department, never a second priced procedure', () => {

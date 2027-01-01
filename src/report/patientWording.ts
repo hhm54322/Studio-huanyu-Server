@@ -1,10 +1,11 @@
-import { surgicalQuestion } from './clinicalDetails.js'
+import { clinicalDetails, surgicalQuestion } from './clinicalDetails.js'
+import { specialtyQuestion } from './clinicalIntent.js'
 import { alignCostCaption, patientChargeName, patientCostText, patientEstimate } from './patientCostText.js'
 import { alignPlanExplanation } from './patientComparison.js'
 import { comparisonWording, withoutInstructions } from './editorial.js'
 import { hospitalInChinese, shanghaiCentre, shanghaiHospital } from './pricing/centreIdentity.js'
 import { copyMetadata } from './reportCopy.js'
-import { patientCopy, patientLanguage, type PatientLanguage, type Budget } from './patientContext.js'
+import { patientCopy, patientLanguage, visitStage, type PatientLanguage, type Budget } from './patientContext.js'
 import type { GeneratedReport } from './types.js'
 import { compatibleOptions, lowerArchOnly } from './implantSite.js'
 
@@ -489,6 +490,23 @@ export function patientWording(report:GeneratedReport, locale:string) {
   if(b) {
     b.disease=caseLabel(b.disease,locale)
     const team=report.aning?.team
+    // Correcting an unrelated department or localising two older labels
+    // can collapse a distinct technique and referral into the same line.
+    // Preserve the referral. Explain the clinical focus only, without
+    // attributing a procedure or an appointment to that institution.
+    if((locale==='zh'||locale==='en') && b.standard && b.medical?.length){
+      for(const h of clinics??[]){
+        if(!h.tech || h.tech.trim()!==h.reason?.trim())continue
+        const unit=h.doctors?.[0]?.department || h.profile || ''
+        const stage=visitStage(b)
+        const clinical=specialtyQuestion(unit,b.standard,locale) ||
+          clinicalDetails(b.standard,stage,locale,b.disease)?.tech ||
+          (stage==='surgery' && surgicalQuestion(b.standard,b.disease,locale))
+        h.tech=clinical && clinical!==h.reason ? clinical : locale==='zh'
+          ? '可请医生说明现有结果能回答什么，哪些发现会改变下一步建议。'
+          : 'Ask what your current results can establish and which findings would change the next step.'
+      }
+    }
     // Only the final page and PDF supply the lead-in. Earlier validation
     // still needs the conditional so it cannot mistake an offer for a requirement.
     if (team) {

@@ -15,6 +15,7 @@ test('actions and purposes survive translated field names without guessing missi
 })
 test('hospital intake terms do not block a clinical pathway or replace useful materials', () => {
   assert.equal(Object.hasOwn(pathwayShape(), 'requiredRecords'), false)
+  assert.equal(Object.hasOwn(pathwayShape(), 'optional'), false)
   const optional = {optional: '既有病理报告'}
   for (const requiredRecords of ['受理需带齐病理、影像和分期资料', 'You must upload all reports first.', {value:{}}])
     assert.deepEqual(pathwayFields({...optional,requiredRecords}), optional)
@@ -42,6 +43,13 @@ test('team decisions stay with the clinical team while patient actions keep thei
 
 const pathway=team.pick({preparation:true,background:true,optional:true,upgrade:true})
 const cards=Array.from({length:5},(_,i)=>({title:'Record '+(i+1),description:'Review at the clinic'}))
+test('alternate complete card shapes stay within their own clinical role',()=>{
+  const roles=cards.map(({title,description})=>({role:title,duty:description}))
+  const preparation=cards.map(({title,description})=>({record:title,purpose:description}))
+  assert.deepEqual(pathwayFields({roles,preparation}),{roles:cards,preparation:cards})
+  const ambiguous={roles:[...roles.slice(1),{...roles[0],description:'other'}],preparation:roles}
+  assert.deepEqual(pathwayFields(ambiguous),ambiguous)
+})
 test('equivalent checklist forms preserve all five material cards and any additional records',()=>{
   const raw={
     preparation:[...cards,{title:'Previous summary',purpose:'Check response to earlier treatment'}],

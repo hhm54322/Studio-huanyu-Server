@@ -1,7 +1,8 @@
 import { caseFacts, conflictsWithLesionSite, declinedTreatment, surgicalProcedure } from './caseFacts.js'
 import { insuredAmount } from './pricing/selfPay.js'
+import { asksForRemoteReview, priceTerms, selfPayQuestion } from './patientQuestions.js'
 import { conditionalCharge } from './pricing/visitItems.js'
-import { lowerArchOnly, upperImplantService, upperProcedure } from './implantSite.js'
+import { implantPlacement, lowerArchOnly, upperImplantService, upperProcedure, edentulousSite, extraction } from './implantSite.js'
 import type { z } from 'zod'
 import type { estimate } from './aningBudget.js'
 import type { Evidence } from './pricing/catalog.js'
@@ -189,13 +190,13 @@ export function conflictingProcedures(rows: Estimate['medical']) {
 const excludedPrice = /(?:不要|不问|无需|不需要|不含|不考虑|不估|不包括|不想了解|不打算).{0,14}(?:治疗|手术|疗程|放疗|药品)|\b(?:not|no|without|exclude|excluding|do not|don't|não|sem|jangan|tidak|tanpa|bukan)\b[^,.?!;]{0,58}\b(?:surgery|procedure|treatment|therapy|radiation|operation|cirurgia|tratamento|operasi|pembedahan|rawatan|pengobatan|terapi)\b/i
 const reviewOnly = /(?:仅|只)(?:想|需|做|咨询|考虑|了解|要|先){0,3}(?:复核|检查|评估|咨询(?=费|医生|多少钱|价格|[。？、；，\s]|$)|初诊|会诊)|(?:evaluation|assessment|consultation|review)[ -]only|only (?:an? )?(?:evaluation|assessment|consultation|review)|(?:apenas|somente) (?:a )?(?:consulta|avaliação)|(?:consulta|avaliação) apenas|hanya (?:untuk )?(?:konsultasi|evaluasi|penilaian)|(?:evaluasi|penilaian|konsultasi) (?:saja|sahaja)/i
 const visit = /门诊|会诊|初诊|咨询|评估|复核|consultation|second opinion|review|assessment|evaluation|avaliação|consulta|konsultasi|evaluasi|penilaian/i
-const price = /费用|预算|价格|报价|多少钱|花费|收费|(?:花|付|准备)多少(?:钱)?|(?:手术|治疗|住院|放疗|化疗|药)费|how much|\b(?:cost|price|quote|budget|estimate)s?\b|custa|custo|orçamento|estimativa|preço|biaya|kos|anggaran|harga/i
 const treatment = /细胞回输|细胞产品|细胞制剂|CAR[ ‐‑-]?T\b|infusão|infus (?:sel|CAR)|手术|治疗|疗程|置换|输注|种植|放疗|化疗|减压术|\b(?:surgery|operation|treatment(?! planning)|therapy|decompression)\b|radiotherapy|chemotherapy|immunotherapy|cirurgia|tratamento|operasi|pembedahan|rawatan|pengobatan|terapi/i
 const historical = /术后|没(?:有)?(?:动|做|接受|进行)过?(?:手术|治疗|放疗|化疗|活检)|曾(?:经)?(?:做|行|接受|完成)|做过|已(?:经)?(?:接受|行|做|完成)|既往(?:曾|有|行|接受|做|手术|治疗)|(?:尚未|未曾?|从未|没(?:有)?)(?:接受|进行|做|行)?(?:手术|治疗|放疗|化疗)|(?:手术|治疗|放疗|化疗)后|\b(?:I|she|he|we|they|patient) (?:have |has |had )?(?:already )?(?:had|underwent|received|completed)\b|(?:prior|previous|already (?:had|underwent)|last year|(?:was|were) (?:performed|completed)|(?:months?|years?) ago|sebelumnya|sebelum ini)\b|(?:after|após) (?:surgery|treatment|radiotherapy|chemotherapy|cirurgia|tratamento)/i
 const purposeOnly = /(?:consultation|opinion|review|assessment|evaluation) (?:about|for|of|to discuss|on whether) [^,.;]{0,40}(?:therapy|treatment|surgery|an? [a-z]+ectomy|[a-z]+ectomy|resection|whipple|transplant|replacement)|(?:治疗|手术|切除术?|置换术?)(?:前|的)?(?:评估|复核|会诊)(?:费|价格)|(?:avaliação|consulta) (?:sobre|para) (?:a |o )?(?:cirurgia|tratamento)|(?:konsultasi|penilaian|evaluasi) (?:untuk|tentang) (?:operasi|pembedahan|rawatan|pengobatan)/i
+const priceQuestion=(s:string)=>priceTerms.test(s)||selfPayQuestion.test(s)
 function pricesTreatment(clause: string) {
   const procedure = clause.replace(purposeOnly, '').replace(/(?:opinion|assessment|consultation|avaliação|consulta|penilaian|konsultasi|evaluasi) (?:on|for|about|para|sobre|untuk|tentang) CAR[ ‐‑-]?T\b/gi, '')
-  return treatment.test(procedure) || surgicalProcedure.test(procedure) || /修复|移植|全程|\b(?:implant|transplant|radiation|radiotherapy|IMRT|SBRT)\b/i.test(procedure)
+  return treatment.test(procedure) || surgicalProcedure.test(procedure) || implantPlacement.test(procedure) || /修复|移植|全程|\b(?:transplant|radiation|radiotherapy|IMRT|SBRT)\b/i.test(procedure)
 }
 export function positiveRequests(text: string) {
   const proposed=/术后/.test(text) && caseFacts(text).requested.includes('surgery')
@@ -215,8 +216,8 @@ export function positiveRequests(text: string) {
 export function separateVisitAndTreatment(text: string) {
   const request = text.normalize('NFKC').replace(/\s+/g, ' ')
   const split = /分开|分别|分列|两种(?:情况|情景|方案)|单独估|separate(?:ly)?|separad[ao]s?|à parte|terpisah|pisahkan|berasingan|asingkan/i
-  if (!visit.test(request) || !price.test(request) || !split.test(request)) return false
-  return positiveRequests(request).some(s => pricesTreatment(s) && (price.test(s) ||
+  if (!visit.test(request) || !priceQuestion(request) || !split.test(request)) return false
+  return positiveRequests(request).some(s => pricesTreatment(s) && (priceQuestion(s) ||
     (split.test(s) && visit.test(s) && !/交通|生活费|travel|transport|acomodação|penginapan/i.test(s))))
 }
 
@@ -224,12 +225,12 @@ export function separateVisitAndTreatment(text: string) {
 // the intended service and its price question across sentence boundaries.
 // "How much is a consultation about surgery?" still means just a visit.
 function proposedTreatmentBudget(text:string) {
-  if(!price.test(text) || reviewOnly.test(text))return false
+  if(!priceQuestion(text) || reviewOnly.test(text))return false
   const explicit=/治疗费用|治疗预算|手术(?:费|要花)|用药费用|整个疗程|治疗全程|(?:costs?|price|estimate|budget)\s+(?:of|for)\s+(?:the |my )?(?:treatment|surgery|procedure|operation|therapy|full course)|(?:surgery|treatment|procedure|operation|therapy|full course)\s+(?:costs?|price|budget|estimate)\b/i
   const admission=/住院(?:时长|几天|多久|及|和|费|天数)|预计住院|\b(?:hospital stay|inpatient stay|hospital days|days in (?:the )?hospital|length of stay|admission costs?)\b/i
   const parts=positiveRequests(text)
   if(!parts.some(s=>explicit.test(s)||admission.test(s)))return false
-  if(!parts.some(s=>price.test(s) && !/(?:consultation|travel|lodging|hotel|assessment|visit)[ -](?:fee|cost|price)|(?:cost|price) of (?:a |the )?(?:consultation|visit|assessment)|(?:评估|初诊|复诊|咨询|旅行|住宿)(?:费|价格)/i.test(s)))return false
+  if(!parts.some(s=>priceQuestion(s) && !/(?:consultation|travel|lodging|hotel|assessment|visit)[ -](?:fee|cost|price)|(?:cost|price) of (?:a |the )?(?:consultation|visit|assessment)|(?:评估|初诊|复诊|咨询|旅行|住宿)(?:费|价格)/i.test(s)))return false
   const exclusion=/(?:不含|不包括|不计入|不要|不询问|不用估|不考虑)(?:手术|治疗|疗程|住院)|\b(?:no|not including|exclude|excluding|without|do not include|don't include) (?:the )?(?:surgery|procedure|treatment|hospitalisation|hospitalization|admission)\b/i
   if(exclusion.test(text))return false
   const history=caseFacts(text)
@@ -241,7 +242,7 @@ function proposedTreatmentBudget(text:string) {
 // not turn the other clinical context into a surgical budget.
 // Price the object of the question. Prior treatment, a recommendation
 // or a deferred intervention in another clause isn't a request for its fee.
-const visitGoal=/咨询|带片|看诊|就诊|问诊|面诊|初诊|门诊|看门诊|挂号|复诊|复查|补查|评估|阅片|读片|看片|复核|第二(?:诊疗)?意见|(?:听|听听|征求|问)(?:一?个|下|一下|另一位医生的?|医生的?)?(?:意见|看法|建议)|\b(?:appointments?|consultations?|outpatient|second[ -]opinion|another opinion|(?:scan|imaging|records?|specialist|medical) review|review of (?:the |my |our )?(?:scans?|records?|imaging|results)|assessments?|evaluations?)\b/i
+const visitGoal=/咨询|带片|看诊|就诊|问诊|面诊|初诊|门诊|看门诊|挂号|复诊|复查|补查|评估|阅片|读片|看片|复核|第二(?:诊疗)?意见|(?:听|听听|征求|问)(?:一?个|下|一下|另一位医生的?|医生的?)?(?:意见|看法|建议)|\b(?:appointments?|consultations?|outpatient|(?:this|that|first|initial|specialist) visit|second[ -]opinion|another opinion|(?:scan|imaging|records?|specialist|medical) review|review of (?:the |my |our )?(?:scans?|records?|imaging|results)|assessments?|evaluations?)\b/i
 const limitedVisit=/(?:只|仅|光|单)(?:是|想|需|要|先|来|问|算|看|做|付|考虑|了解|这次|这一?趟|这回|本次|去中国|来华|一次|医生的?|专科|带片子?){0,6}(?:看诊|就诊|问诊|面诊|初诊|门诊|医生|看病|复核|复诊|复查|评估|挂号|看片|阅片|咨询(?=和|及|[。？、；，\s]|费|多少钱|$)|会诊|听.{0,6}意见)|\b(?:only|just) (?:(?:want|need|seeking|after|paying for|to get|to have|looking for|a|an|the|this|my|first|specialist|outpatient|second|another|scan|records?|medical) ){0,6}(?:opinion|appointment|visit|assessment|evaluation|review|consultation)\b/i
 
 function visitFeeContext(text:string) {
@@ -249,14 +250,14 @@ function visitFeeContext(text:string) {
   const requests=positiveRequests(text)
   // An explicit second cost question still counts even when surgery is
   // not being booked today. Don't pair a refusal with a different price.
-  if(requests.some(s=>pricesTreatment(s)&&price.test(s)&&!purposeOnly.test(s)&&
+  if(requests.some(s=>pricesTreatment(s)&&priceQuestion(s)&&!purposeOnly.test(s)&&
     !/(?:判断|是否|需不需要|要不要|考虑要不要|whether|decide if|do I need)\s*(?:要|需要|做|动|接受|i need |to have )?(?:手术|治疗|开刀|放疗|surgery|treatment)/i.test(s)))return false
   if(limitedVisit.test(text))return true
   const deferred=text.split(/[，,。！？!?;；.\n]/u).some(s=>pricesTreatment(s) &&
     (declinedTreatment.test(s)||excludedPrice.test(s)||/\b(?:no|not scheduling|not booking) (?:any |an? )?(?:surgery|procedure|operation|treatment)\b/i.test(s)))
   if(deferred)return true
-  return requests.some(s=>price.test(s) && visitGoal.test(s) && !pricesTreatment(s) &&
-    /看诊|面诊|门诊|复核|阅片|会诊|初诊|补查|检查|appointment|consultation|imaging|review|opinion|test/i.test(s)) &&
+  return requests.some(s=>priceQuestion(s) && visitGoal.test(s) && !pricesTreatment(s) &&
+    /挂号|看诊|问诊|面诊|门诊|复核|阅片|会诊|初诊|补查|检查|第二(?:诊疗)?意见|appointment|consultation|\bvisit\b|assessment|evaluation|imaging|review|opinion|test/i.test(s)) &&
     !requests.some(s=>pricesTreatment(s)&&/(?:打算|准备|想做|计划|考虑做|plan to|would like|want to|going to)/i.test(s))
 }
 
@@ -264,13 +265,17 @@ function asksForVisitFee(text: string) {
   const visitFee = /(?:初诊|复诊|复查|复核|门诊|会诊|问诊|咨询|评估)(?:一次|本身|的)?(?:大概|大约|要|收|需|花)?(?:多少钱|收费|费|价格|预算)|(?:费用|预算|收费)(?:只|仅)(?:算|考虑|含|包含)?(?:初诊|评估|问诊)|\b(?:appointment|visit|consultation|review|assessment|follow[- ]?up)(?: itself)? (?:fees?|costs?|prices?)\b|\b(?:cost|price|budget|fee)s? (?:of|for) (?:an? |that |the |my )?(?:(?:follow[- ]?up|first|initial|specialist) )?(?:appointment|visit|consultation|assessment|review)\b/i
   if (!visitFee.test(text)) return false
   const distinct = text.replace(new RegExp(visitFee, 'gi'), ' ')
-  return !price.test(distinct) && !/(?:及|和|与|加|、|\+)(?:初诊|门诊|会诊|评估)|(?:初诊|门诊|会诊|评估)(?:及|和|与|加|、|\+)|\b(?:and|plus) (?:a |the )?(?:consultation|surgery|treatment|operation|radiotherapy|[a-z]+ectomy)\b/i.test(text)
+  if(priceQuestion(distinct))return false
+  // Test conjunctions at the quoted service. A list of treatments in the
+  // history cannot expand a later, independently worded appointment fee.
+  const combinedVisit=/(?:及|和|与|加|、|\+)(?:初诊|门诊|会诊|评估)|(?:初诊|门诊|会诊|评估)(?:及|和|与|加|、|\+)|\b(?:and|plus) (?:a |the )?(?:consultation|surgery|treatment|operation|radiotherapy|[a-z]+ectomy)\b/i
+  return !text.split(/[.。！？!?;；\n]/).some(s=>visitFee.test(s) && combinedVisit.test(s))
 }
 
 export function assessmentRequested(text: string) {
   if (separateVisitAndTreatment(text) || proposedTreatmentBudget(text)) return false
   return visitFeeContext(text) || reviewOnly.test(text) || asksForVisitFee(text) || (visit.test(text) && (excludedPrice.test(text) || purposeOnly.test(text)) &&
-    !positiveRequests(text).some(s => pricesTreatment(s) && price.test(s)))
+    !positiveRequests(text).some(s => pricesTreatment(s) && priceQuestion(s)))
 }
 export const dualInstruction =
   '分别说明治疗费用和一次门诊费用，治疗仅在医生评估适合后才考虑。' +
@@ -281,7 +286,65 @@ export const dualInstruction =
 export function treatmentBudgetRequested(text: string) {
   if (separateVisitAndTreatment(text) || proposedTreatmentBudget(text)) return true
   if (assessmentRequested(text)) return false
-  return price.test(text) && positiveRequests(text).some(pricesTreatment)
+  return priceQuestion(text) && positiveRequests(text).some(pricesTreatment)
+}
+
+// A question about submitting records before travelling is not an order
+// for a written opinion, a video appointment or a radiology re-read. Only
+// select one treatment budget when the object of *every* price question
+// is explicit. Leave separate, combined and ambiguous requests intact.
+export function recordsBeforeTreatment(text:string,careNeed?:string|null){
+  if(!asksForRemoteReview(text)||careNeed==='second_opinion'||!treatmentBudgetRequested(text)||
+     separateVisitAndTreatment(text))return false
+  if(/书面|正式意见|第二(?:诊疗|医疗)?意见|视频|远程会诊|多学科|报告费|阅片费|诊查费|报价单|比较|对比|分别|[两二多2](?:种|个|套)(?:治疗|手术|方案)|或是|\b(?:written|formal|second[- ]opinion|video|teleconsultation|multidisciplinary|compare|versus|both|separately|instead of|two options)\b/iu.test(text))return false
+  const clauses=text.normalize('NFKC').split(/[。!?；;！？\n]|[.](?=\s|$)|,\s*(?=(?:(?:出发|过去|行|来华)(?:之)?前)?(?:我想|能不能|可不可以|能否|请问|can (?:I|we)|could (?:I|we)))/iu)
+  const priced=clauses.filter(s=>priceQuestion(s)||/多少钱|要钱|计费|付费|收钱|另付|另外付|单独付|多少元|免费|\b(?:pay|free|billed|how expensive)\b/iu.test(s))
+  return priced.length>0&&priced.every(s=>(pricesTreatment(s)||hospitalStay.test(s))&&
+    !/查片|看(?:片|报告)|寄送|传片|发给|发过去|邮寄|寄去|上传|行前|复核|看片|意见|阅片|问诊|初诊|门诊|咨询|会诊|挂号|远程|线上|在线|还是|或者|\b(?:send|upload|share|review|opinion|consultation|appointment|outpatient|online|remote|telemedicine|virtual|report|versus|or)\b/iu.test(s))
+}
+export function preTravelOption(lang:'zh'|'en'){
+  const zh=lang==='zh'
+  const note=zh?'行前可以先问接诊科室能否看现有资料。若需另约正式会诊，请先确认形式和费用。':
+    'Ask whether the clinic can check your existing records before travel. If a separate consultation is needed, confirm the format and fee before booking.'
+  return {singlePlan:true,alternative:zh?'评估后再决定治疗方案':'Decide on treatment after assessment',
+    alternativeCny:null,alternativeBasis:'variable' as const,alternativeNote:note,alternativeDescription:note,
+    planComparison:zh?'可先列出手头的报告、影像和日期，了解哪些能沿用。是否需要来院和治疗，要结合专科评估再决定。':
+      'List the reports and images you have, with dates, to check which can be used. A specialist can advise whether to travel and what care to consider.'}
+}
+
+// A disease or procedure mentioned anywhere is not necessarily the
+// object of a price question. Scope only a package lookup, never veto
+// the report when the requested service is unclear.
+const completeBill=/全程|整个(?:治疗|疗程)|一共|总(?:共|费用|价|花费)|套餐|打包|从.{1,18}(?:到|至).{1,14}|\b(?:in total|overall|package|all[- ]in|entire|full (?:price|cost|treatment|course)|from .{1,35} (?:through|to) )\b/iu
+const itemCharge=/(?:初诊|门诊|评估|住院|复诊|复查|药物?|制剂|材料|耗材|检查|麻醉|护理|挂号|入院手续|手术费|术后康复)(?:的|怎么|大概|要|需要|大约|要花|是多少钱|花|另收|只收|单独){0,3}(?:费用?|多少钱|价格|收费|花费|预算)|\b(?:dose|product|drug|material|implant fixture|test|consultation|assessment|evaluation|follow[- ]?up|admission|hospital stay|anaesthesia|anesthesia|scan|screening|medication|deposit)s?\b/iu
+export function asksForWholeService(request:string,procedure:RegExp,component?:RegExp) {
+  if(!priceQuestion(request)||assessmentRequested(request)||separateVisitAndTreatment(request))return false
+  // Ignore previous procedures, exclusions and refusals. A question
+  // about eligibility alongside an explicit full-course budget is valid.
+  const sentences=request.split(/[。!！?？;；\n]|[.](?:\s|$)/u)
+  const declined=/(?:已经|曾经|之前|以前|不|不想|不愿|不打算|无需|拒绝)(?:再|去|考虑|接受|选择|做|用|进行){0,3}\s*$|\b(?:not|never|don[’']t|decline|declined|without|previously|after|had|received|underwent|completed)\s+(?:(?:want|have|receive|consider|undergo|further|to|more|a|the)\s+)*$/iu
+  const active=sentences.filter(s=>{
+    const match=s.match(procedure)
+    if(!match||match.index===undefined)return false
+    return !declined.test(s.slice(0,match.index))&&
+      !/^\s*(?:已经|早就)?(?:做过|结束后|治疗后复查|治疗后复发|已完成)/iu.test(s.slice(match.index+match[0].length))
+  })
+  if(!active.length)return false
+  return sentences.some(s=>{
+    if(!priceQuestion(s))return false
+    // "Treatment including admission" and "the admission fee" have
+    // different scopes even when both are called the total price.
+    const subject=s.split(/(?:包括|包含|含有|\b(?:including|inclusive of|with)\b)/iu)[0]
+    // A quote for a part of a treatment is not an episode price. Look at
+    // the object of the question, not the membership list of a package.
+    if(component){
+      const target=subject.split(/[，,]|(?:单独|单问|只算|只问|想知道|只装)/u).at(-1)??subject
+      if(component.test(target)&&(!procedure.test(target)||/(?:单独|单问|仅|只|另付|单价)|\b(?:alone|individually|separately|on (?:its|their) own|only|just)\b/iu.test(s)))return false
+    }
+    if(itemCharge.test(subject)||/(?:复查|复诊|随访|康复)(?:要|会|需|还|得|再|花)*多少/iu.test(subject))return false
+    if(completeBill.test(s))return true
+    return active.includes(s)||!pricesTreatment(s)||/治疗费|治疗.{0,4}多少钱|\btreatment (?:cost|budget|price)/iu.test(s)
+  })
 }
 
 // Look at the billable items as well as the title. A treatment name can
@@ -305,8 +368,11 @@ export function scopeInstruction(complaint: string) {
   return limits + treatment
 }
 export function implantSiteInstruction(complaint: string) {
-  if(!lowerArchOnly(complaint))return ''
+  const remaining=edentulousSite(complaint)?
+    '所问部位已经没有天然牙，未提残根。预算与加收说明不列拔牙，不假设还有牙要拔。':''
+  if(!lowerArchOnly(complaint))return remaining
   return (
+    remaining+
     '本次目标是下颌牙位。所有章节只写该部位可能涉及的服务，排除项、额外费用和建议也不要列上颌专属项目（窦提升、穿颧、穿翼等）。' +
     (/all[ -]?on[ -]?4/i.test(complaint)
       ? '如比较完整治疗，基准统一按单颌四枚植体及固定修复的假设估算，不得混用4到6枚或其他植体数量，不适用时另行评估。'
@@ -474,6 +540,9 @@ export function sectionConflict(key: string, value: unknown, complaint: string, 
   }
   if (key === 'budget' && conflictingProcedures((value as Estimate).medical))
     return '互斥术式混入基准费用。仅保留一套基准手术，其他术式放在备选，不能合计'
+  if(key==='budget'&&edentulousSite(complaint,(value as Estimate).standard)&&
+    (value as Estimate).medical.some(r=>r.cny&&extraction.test(r.item)&&!/不含|不包括|exclud|without/i.test(r.item)))
+    return '所问部位已无天然牙。请重新核对本次种植和修复的收费，不能把拔牙费计入整项。'
   if (key === 'budget' && assessmentRequested(complaint)) {
     const b = value as Estimate
     if (b.medical.some(row => interventionCharge(row.item)) ||

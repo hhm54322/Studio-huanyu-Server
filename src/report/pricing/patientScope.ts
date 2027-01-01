@@ -53,6 +53,25 @@ const replaced =
 const currency =
   /[¥￥$€£]|\b(?:CNY|RMB|USD|SGD|GBP|JPY)\s*[\d.,]+|\d\s*万?\s*(?:元(?!素)|人民币|美元|美金|CNY|USD|RMB)/i
 
+// When the short reminder already lists these same unpriced conditions,
+// expand it in place. Never use a substring to drop a charge or to infer
+// coverage. Keep separate qualifications, quantities and extra sentences.
+function expandConditions(text:string,labels:string[],list:string,lang:string){
+  if(!list||labels.length<2||labels.some(s=>/[。；;.!?？！]/u.test(s)))return
+  const zh=lang==='zh'
+  const short=zh?text.match(/^([^。，；！？]{3,76}?)(?:按需|需|可能)?(?:另计|另收费|另行收费)[。]?$/u)?.[1]:
+    lang==='en'?text.match(/^([^.;!?]{6,155}?) (?:may cost extra|cost extra|are charged separately|are billed separately)[.]?$/iu)?.[1]:undefined
+  if(!short)return
+  const parts=short.split(zh?/、/u:/,\s*(?:and )?|\s+and\s+/iu)
+  const norm=(s:string)=>key(s).replace(/[和及与]/gu,'')
+  if(parts.length!==labels.length||!parts.every((part,i)=>{
+    const name=norm(part)
+    return name.length>=(zh?3:5)&&norm(labels[i]).includes(name)
+  }))return
+  return zh?'如需'+list+'，请先确认另付的费用。':
+    'If you need '+list+', ask about the additional cost before booking.'
+}
+
 // Shorten lists of unpriced possibilities only. Keep unmatched procedures
 // verbatim. These labels may never be used to identify a price or compute a sum.
 function optionalLabels(items: string[], lang: string) {
@@ -277,7 +296,9 @@ export function patientScope(data: Data | undefined, locale: string, request = '
       type: labels.some((item) => /或|\bor\b|\bou\b|\batau\b/i.test(item)) ? 'conjunction' : 'disjunction',
       style: 'long',
     }).format(labels)
-    if (list) statements.unshift(groupedConditions(labels, locale) ?? t.condition.replace('{items}', () => list))
+    const expanded=expandConditions(notes[2],labels,list,locale)
+    if(expanded)notes[2]=expanded
+    else if (list) statements.unshift(groupedConditions(labels, locale) ?? t.condition.replace('{items}', () => list))
     const statement = statements.join(locale === 'zh' ? '' : ' ')
     if (locale === 'zh' && notes[2] && !/[。！？]$/.test(notes[2]))
       notes[2] = notes[2].replace(/[，；、]+$/, '') + '。'

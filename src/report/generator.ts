@@ -435,7 +435,6 @@ const buildPersonalization = (input: ReportSubmissionInput, match: DiseaseMatch)
   const hasUrgentSignal = !!currentSymptoms(
     [input.basicInfo.chiefComplaint,input.basicInfo.careNeedOther].filter(Boolean).join('\n'),match.key,
   )
-  const hasPain = includesAny(text, ['疼', '痛', 'pain'])
   const hasSurgery = includesAny(text, ['手术', '切除', '微创', '搭桥', '拔除', '拔牙', 'surgery', 'resection', 'bypass'])
   const oral = match.key==='dental' ? dentalVisit(complaint) : undefined
   const hasCancer = includesAny(text, ['癌', '恶性肿瘤', '化疗', '放疗', 'cancer', 'malignancy', 'chemotherapy', 'radiotherapy'])
@@ -445,21 +444,6 @@ const buildPersonalization = (input: ReportSubmissionInput, match: DiseaseMatch)
   const consultOnly = input.basicInfo.expectedTreatmentTime === 'consult_only'
   const specialtyRules = getSpecialtyRules(match.key)
 
-  const materialsByDisease: Record<string, string[]> = {
-    pancreatic_cancer:['腹部增强 CT 或 MRI 原始影像','病理报告（如已有）','最近化验和既往治疗记录'],
-    dental: ['口腔全景片或CBCT', '根尖片/牙周检查记录', '明确疼痛牙位、冷热刺激痛和夜间痛情况', '既往补牙/根管/拔牙/种植记录', '药物过敏史和正在使用药物'],
-    breast_cancer: ['病理报告和免疫组化', '乳腺超声/钼靶/MRI', '分期检查资料', '既往手术、化疗、放疗和内分泌治疗记录'],
-    lung_cancer: ['胸部CT原始影像', '病理报告', '基因检测/PD-L1结果', '分期检查资料', '既往治疗和用药记录'],
-    liver_cancer: ['肝脏增强MRI/CT', 'AFP等肿瘤标志物', '肝功能和凝血功能', '乙肝/丙肝病毒学资料', '既往介入/消融/系统治疗记录'],
-    nasopharyngeal_cancer: ['鼻咽镜和病理报告', '头颈部MRI', 'EBV DNA', '分期资料', '既往放化疗记录'],
-    cardiology_cardiothoracic: ['心电图', '心脏超声', '冠脉CTA或造影', '心功能指标', '当前用药和既往介入/手术记录'],
-    cardiovascular_tumor: ['心脏超声', '增强CT/MRI', '肿瘤位置和范围资料', '心功能评估', '既往病理或穿刺结果'],
-    neurosurgery: ['头颅/脊髓MRI原始影像', 'CTA/MRA或功能影像', '神经功能评估', '发作频率和症状变化记录', '既往手术/放疗资料'],
-    spine_surgery: ['脊柱MRI/CT', '疼痛和麻木范围', '肌力和反射检查', '大小便功能情况', '既往保守治疗和手术记录'],
-    endocrinology_metabolism: ['近期血糖/糖化血红蛋白或相关指标趋势', '甲状腺/激素/代谢检查', '并发症筛查资料', '当前用药和剂量', '生活方式和体重变化记录'],
-    premium_checkup: ['年龄、家族史和既往病史', '既往体检异常结果', '重点关注器官或疾病风险', '用药和过敏史', '是否需要胃肠镜/影像/肿瘤早筛'],
-    other: ['既往检查报告', '近期影像或化验资料', '症状出现时间和变化', '既往诊断与治疗记录', '当前最想解决的问题'],
-  }
 
   const decisionByDisease: Record<string, string[]> = {
     dental: oral?.goals ?? [],
@@ -476,7 +460,6 @@ const buildPersonalization = (input: ReportSubmissionInput, match: DiseaseMatch)
     consultOnly ? '现在只咨询方案。说明能先了解的选择及后续决定条件，不安排出行。' :
       expectedTreatmentTimeLabel ? '期望就诊时间为' + expectedTreatmentTimeLabel + '，只作计划参考，不代表已有预约。' : '',
     match.secondaryDirections?.length ? '结合主诉区分相关方向，不把其他专科关键词当作并发症或新诊断。' : '',
-    hasPain ? '说明本次就诊如何帮助查找疼痛来源、有哪些选择和复诊条件。' : '',
     hasSurgery ? '区分既往手术和当前所问的手术，解释判断是否需要手术的条件。' : '',
     hasCancer ? '涉及恶性疾病时，说明哪些已有结果或未知条件会改变选择，不预设确诊或分期。' : '',
     hasCheckup ? '根据用户关注的风险说明筛查选择。' : '',
@@ -486,7 +469,9 @@ const buildPersonalization = (input: ReportSubmissionInput, match: DiseaseMatch)
   return {
     mismatch: match.mismatch,
     urgentRisk: hasUrgentSignal,
-    availableMaterials: unique(oral?.materials || materialsByDisease[match.key] || materialsByDisease.other).slice(0, 6),
+    // A directory label establishes neither a symptom nor a past test.
+    // Only give record prompts for a specific request, never a specialty menu.
+    availableMaterials: oral?.materials ?? [],
     planPriorities,
     specialtyRules: unique([...specialtyRules, ...(oral?.rules ?? [])]),
   }

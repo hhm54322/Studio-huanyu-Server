@@ -9,8 +9,8 @@ export const referringPage = 'https://www.suhhealth.com/featureDetail/2223/'
 const centre = 'https://cartcelltherapychina.com/'
 export const internationalCourse = {
   url:centre+'costs',
-  // Available only for a separately requested site card. Never use these
-  // numbers as the drug tariff or the charge for another patient's episode.
+  // Selected by indication, institution and episode, never by drug name
+  // alone. The general term matcher cannot attach a price to another centre.
   match:(_text:string)=>false,
   verify:['SinoUnitedHealth','2+21','Packagetotal','Pricesasof'],
   zh:'上海曜影医院国际患者 CAR-T 套餐。含制剂和两次住院医疗服务，须经个案评估。',
@@ -47,6 +47,44 @@ export function reviewedPackage(record:Source){
   if(record.id==='shSinoCourse' && record.url===internationalCourse.url && offer &&
      record.summary===internationalCourse.zh && record.summaryEn===internationalCourse.en &&
      validOffer(offer,record.checkedAt) && record.digest===offerDigest(offer))return offer
+}
+
+// A published package is indivisible. Match the original institution,
+// currency, both items and both endpoints again before exempting the
+// product from the unverified-drug check. A partial or tampered match
+// cannot be used to price even one component at a different hospital.
+export const courseSource='shSinoCourse'
+export function courseLabels(locale:'zh'|'en'){
+  return locale==='zh' ? {
+    centre:'上海曜影医院',
+    service:'上海曜影医院国际患者 CAR-T 治疗套餐',
+    product:'CAR-T 细胞制剂（一人份）',
+    admission:'细胞采集、回输及观察（两次住院医疗服务）',
+  } : {
+    centre:'Shanghai SinoUnited Hospital',
+    service:'Shanghai SinoUnited Hospital CAR-T package for international patients',
+    product:'CAR-T cell product for one patient',
+    admission:'Collection, infusion and monitoring across both hospital stays',
+  }
+}
+export function hasCourseReceipt(
+  b:{standard:string;medical:{item:string;cny:readonly number[]|null;billing?:string}[]},
+  e:Pick<Evidence,'references'|'budgetBasis'>|undefined,
+  locale?:string,
+){
+  if(!locale)locale=b.standard===courseLabels('zh').service?'zh':'en'
+  if(locale!=='zh'&&locale!=='en')return false
+  if(e?.budgetBasis?.kind!=='posted'||e.budgetBasis.source!==courseSource)return false
+  const [ref,duplicate]=(e.references||[]).filter(x=>x.id===courseSource)
+  if(!ref||duplicate||ref.digest!==e.budgetBasis.digest)return false
+  const quote=reviewedPackage(ref)
+  const names=courseLabels(locale)
+  if(!quote||b.standard!==names.service||b.medical.length!==2||b.medical.some(r=>r.billing!=='separate'))return false
+  const product=b.medical.find(r=>r.item===names.product)?.cny
+  const visits=b.medical.find(r=>r.item===names.admission)?.cny
+  return !!(product&&visits&&product.length===2&&visits.length===2&&
+    quote.total.every((v,i)=>product[i]===quote.product[i]&&visits[i]===quote.admissions&&
+      v===product[i]+visits[i]))
 }
 // Parse amounts in document order. They are usable only after the caller
 // validates the entire surrounding text, including all five field labels.

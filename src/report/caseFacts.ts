@@ -103,6 +103,32 @@ const markersIn = (sentence: string) => {
 const tnmPattern = /(?:[cyp]{0,2}T(?:[0-4x][a-d]?|is))\s*N[0-3x][a-c]?\s*M[01x](?:[a-c][12]?)?/gi
 const tnmKey = (value: string) => value.replace(/\s+/g, '').toUpperCase()
 
+// Some complete clinical identifiers span more than one number. Compare
+// both endpoints in order, never authorise either number in isolation.
+// This is a temporary copy for the numeric check, not a rewrite of a finding.
+const level=/(?<![a-z0-9])([CTLS])(\d{1,2})\s*[-‐‑–—/]\s*([CTLS]?)(\d{1,2})(?![a-z0-9%％]|\.\d)/gi
+const gleason=/(?<![a-z0-9])(?:gleason(?:\s*(?:score|pattern|评分|分级))?|格[里利]森(?:评分|分级)?)\s*[:：]?\s*([1-5])\s*\+\s*([1-5])(?![a-z0-9%％]|\.\d)/gi
+export function withoutReportedPairs(text:string,intake:string){
+  if(!/\d/.test(text))return text
+  const source=intake.normalize('NFKC')
+  let checked=text.normalize('NFKC')
+  for(const pattern of [level,gleason]){
+    const key=(parts:string[])=>pattern===level
+      ? (parts[0]+parts[1]+'/'+(parts[2]||parts[0])+parts[3]).toUpperCase()
+      : parts[0]+'+'+parts[1]
+    if(!checked.match(pattern))continue
+    const seen=new Set([...source.matchAll(pattern)].map(m=>key(m.slice(1))))
+    checked=checked.replace(pattern,(_match,...args)=>{
+      const before=checked.slice(0,args.at(-2))
+      const amount=/(?:[¥￥$€£]|CNY|RMB|USD|费用|价格|剂量|dosage|cost|price)\s*[:：]?\s*$/i.test(before)
+      // An unmatched pair must not subsequently pass as two standalone
+      // identifiers just because both were mentioned elsewhere.
+      return !amount&&seen.has(key(args))?' ':' 0 '
+    })
+  }
+  return checked
+}
+
 // Remove only a complete, explicitly reported staging code from a temporary
 // copy for numeric validation. Never authorize a new prefix, stage or suffix.
 export function withoutReportedTNM(text: string, intake: string) {
@@ -455,6 +481,14 @@ export function caseFacts(text: string) {
       const hit = c.search(conditions[key])
       const before = c.slice(0, hit)
       const after = c.slice(hit + (c.match(conditions[key])?.[0].length ?? 0))
+      // In "without a confirmed ... subtype" it is the classification
+      // that is missing. It supplies no new positive or negative diagnosis.
+      if (/^\s*(?:的?(?:病理|临床)?(?:分期|分型|分级|亚型)|(?:clinical |pathologic(?:al)? )?(?:subtype|stage|grade|classification)\b)/i.test(after) &&
+          /(?:没有|尚未|还未|未能|未|无)(?:明确|确定|确认|查明|了解)?的?\s*$|\b(?:no|without|not have|do(?:es)?n['’]t have) (?:a )?(?:(?:confirmed|clear|known|established|definite|documented) )?$/i.test(before))continue
+      if (/\b(?:do(?:es)? not|do(?:es)?n['’]t) have (?:a |an )?$/i.test(before)) {
+        denials.push(key)
+        continue
+      }
       if (
         uncertain.test(before) || possibleFinding(before,after) ||
         /^\s*(?:待排|尚未确诊|可能性|(?:不能|无法|未能|尚未)(?:完全)?排除|(?:cannot|could not|can.t|has not) (?:yet )?(?:be|been) (?:ruled out|excluded))/i.test(

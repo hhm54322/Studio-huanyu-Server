@@ -6,7 +6,7 @@ import { consultationFocus } from './knowledgeScope.js'
 import { alignTopicEnquiry } from './selectionOnly.js'
 import type { ArchiveIntake } from './archiveReadiness.js'
 import { safetyAdvice } from './clinicalPurpose.js'
-import { alignCarePlan } from './carePlan.js'
+import { alignCarePlan, alignDecisionFacts } from './carePlan.js'
 import { applyScreeningMenu } from './screening.js'
 import { alignComparison } from './patientComparison.js'
 import { alignProviders } from './providerGuidance.js'
@@ -15,6 +15,9 @@ import { completeGuide } from './guideReview.js'
 import { syncBillingSummary } from './billingNotes.js'
 import { showVisitAtClinic } from './pricing/visitExample.js'
 import { explainPair } from './pricing/consultationPair.js'
+import { explainPublishedCourse } from './pricing/publishedCourse.js'
+import { describeService } from './pricing/serviceGuide.js'
+import { edentulousSite, extraction } from './implantSite.js'
 import { alignTravelParty } from './pricing/living.js'
 import { answerTravelWindow } from './travelAvailability.js'
 import { alignVisitRecords } from './visitRecords.js'
@@ -29,6 +32,8 @@ export function applyPatientContent(report: GeneratedReport, locale: string, vol
   if (patientLanguage(locale) && !triageOnly(report.aning.budget)) {
     const b=report.aning.budget
     if(locale==='zh'||locale==='en')alignVisitRecords(report,locale,request||'')
+    if((locale==='zh'||locale==='en')&&!report.aning.alert)
+      alignDecisionFacts(report.aning,locale,request||'',input?.hasRecords)
     const safety=safetyAdvice(b.message,locale)
     const enquiry=alignTopicEnquiry(report,locale,input)
     // A broad label from an initial assessment must not erase the requested
@@ -64,6 +69,15 @@ export function applyPatientContent(report: GeneratedReport, locale: string, vol
       // The archive refresh may only contain appointment references. Keep
       // the checked clinical sources saved with the plan, preferring updates.
       answerTravelWindow(report,locale,request||'',[...references,...(report.aning.pricing?.references??[])])
+      explainPublishedCourse(report.aning,locale)
+      describeService(report,locale)
+      if(edentulousSite(request||'',b.standard)){
+        for(const role of report.aning.team.roles??[]){
+          if(extraction.test(role.description)&&/拔牙|种植|口腔外科|implant|oral surg/iu.test(role.title+' '+role.description)){
+            role.description=locale==='zh'?'评估骨量，规划植体的位置和手术步骤。':'Review bone support and plan implant placement and surgical steps.'
+          }
+        }
+      }
     }
     if(executive)applyScreeningMenu(report,locale,request,input?.dateOfBirth,input)
     if(safety&&!b.message?.toLowerCase().includes(safety.toLowerCase().slice(0,-1)))b.message+='\n'+safety

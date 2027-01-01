@@ -6,7 +6,7 @@ import { applyVisitExample } from './pricing/visitExample.js'
 import { addComparisonVisit, resetForeignQuotes } from './pricing/comparisonVisit.js'
 import { applyPatientContent } from './patientContent.js'
 import { restoreAssessment, restoreBilledAssessment } from './archiveAssessment.js'
-import { refreshPair } from './pricing/consultationPair.js'
+import { refreshPair,restoreDiscussion } from './pricing/consultationPair.js'
 import { clearUnsupportedOffer } from './patientComparison.js'
 import { cleanReportCopy } from './reportCopy.js'
 import { patientLanguage, type PatientLanguage } from './patientContext.js'
@@ -31,9 +31,11 @@ import { benchmarkInDate } from './pricing/references.js'
 export { needsVisitReferences } from './visitCalendar.js'
 import { total } from './aningBudget.js'
 import { contradictoryRoute, budgetScope, evaluationOnly } from './comparisonScope.js'
-import { excludesPricedItem, excludesIntervention, interventionCharge, consultationOnly, treatmentLabel, visitCharge } from './serviceScope.js'
+import { excludesPricedItem, excludesIntervention, interventionCharge, consultationOnly, treatmentLabel, visitCharge,recordsBeforeTreatment,preTravelOption } from './serviceScope.js'
 import { alignImplantOptions } from './implantSite.js'
 import { restoreRequestedVisit } from './requestedVisit.js'
+import { restoreCourseQuote } from './pricing/publishedCourse.js'
+import { restoreServiceBudget } from './pricing/serviceGuide.js'
 import { reportTerms } from './reportTerms.js'
 import { archiveTerm } from './archiveTerms.js'
 
@@ -124,7 +126,7 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: Pat
   if (b.medical.some(r => r.cny && /基台与固定修复/.test(r.item))) {
     b.standardNote = b.standardNote.replace(/仅评估不含治疗，(?=治疗情景含)/, '')
   }
-  alignImplantOptions(b,[need,b.standard,b.disease].filter(Boolean).join('\n'))
+  alignImplantOptions(b,need)
   discardHospitalQuotes(a.team)
   // The table owns optional units. Retire saved copies and sums derived
   // from the former assumption that every optional row was additive.
@@ -292,7 +294,32 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
   // itemised visit can be checked against the archived service title.
   const rateRequest=request || (restoredVisit && evaluationOnly(recordedService) ? recordedService : '')
   reconcileCharges(report, excluded, locale, a.pricing?.flags.includes(archiveVisit) ? withoutGenericRequest(rateRequest) : rateRequest, extra)
-  refreshPair(a,extra,locale)
+  // Resolve the actual billed stage first. Some early records appended
+  // treatment rows to an explicitly assessment-only charge description.
+  restoreCourseQuote(report,locale,extra,request,input)
+  restoreServiceBudget(report,locale,request,input)
+  // Re-open old unbound estimates using the same intent as a new draft.
+  // An inquiry about whether the clinic can accept records must not
+  // change into an unsolicited purchase of a video or written opinion.
+  if((locale==='zh'||locale==='en') && !a.alert && !a.pricing?.budgetBasis?.source && !b.singlePlan &&
+     b.alternativeBasis==='independent' && budgetScope(b)==='treatment' &&
+     /远程|在线|线上|视频|\b(?:remote|virtual|online|video|teleconsultation)\b/i.test(b.alternative) &&
+     !/医院|诊所|中心|收费单|票据|\b(?:hospital|clinic|invoice|provider quote)\b/iu.test(
+       b.alternative+' '+(b.alternativeNote||'').replace(/(?:不同|各家)医院|(?:different|various) (?:clinics|hospitals)/gi,'')) &&
+     recordsBeforeTreatment(request,input?.careNeed)){
+    const previous=b.alternative
+    Object.assign(b,preTravelOption(locale))
+    for(const [i,row]of a.world.routes.entries()){
+      if(row.method!==previous && i!==1)continue
+      clearUnsupportedOffer(row)
+      delete row.visitQuote
+      row.method=b.alternative
+      row.tech=b.alternativeNote
+    }
+    a.world.interpretation=a.world.interpretation.map(s=>s.includes(previous)?b.alternativeNote:s)
+  }
+  const appointment=restoreDiscussion(report,locale,extra,input)
+  refreshPair(a,appointment?[appointment]:extra,locale)
   reconcileRoutePrices(a,reportExchange(a.pricing?.exchange))
   if(a.pricing?.consultationPair){
     for(const [i,row] of a.world.routes.slice(0,2).entries()){

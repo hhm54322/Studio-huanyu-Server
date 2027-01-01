@@ -643,6 +643,12 @@ const monitors = {
   },
 }
 export type Monitor = keyof typeof monitors
+// Public biographies and department pages identify a clinical contact.
+// Their scope is narrower than the treatment and fee catalogues.
+export function profileSource(id:'pkuHead'|'pkuSpine'|'tjuSpine'|'tjuJoint'){
+  const {url,zh,en}=monitors[id]
+  return {url,zh,en}
+}
 export const retiredRefs: Monitor[] = ['cms', 'nhs', 'qdLatest']
 export const monitorIds = (Object.keys(monitors) as Monitor[]).filter(
   (id) => !retiredRefs.includes(id),
@@ -675,6 +681,17 @@ export function referenceVersion(v:Ref){
   return JSON.stringify([v.id,v.url,v.summary,v.summaryEn,v.planningDays,v.stagingDays,
     v.id==='xhVision'?v.digest:undefined,v.visitRates,v.visitPairs,
     v.visitSheets?.map(s=>[s.profile,s.url])])
+}
+
+export async function storedCourse(){
+  if(process.env.REPORT_PRICE_LOOKUP==='false')return
+  return (await store.get('shSinoCourse'))??undefined
+}
+// Only the currently published schedule can price both channels of a visit.
+// A clinic example is not general cost evidence for all cases of a disease.
+export function storedVisit(id:keyof typeof internationalVisits){
+  if(process.env.REPORT_PRICE_LOOKUP==='false'||!isVisitListing(id))return
+  return store.local(id)??undefined
 }
 async function qdData(form: string) {
   const data = await publicDocument('https://qd3y.cn/API/Handler.ashx', undefined, 'utf8', form)

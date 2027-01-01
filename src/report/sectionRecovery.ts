@@ -2,6 +2,36 @@
 // or a fragment from a different response must never enter the budget.
 type Fields = Record<string, unknown>
 type FetchGroup = (shape: Fields, context: Fields) => Promise<string | null | undefined>
+
+// Accept a complete JSON object, including an API that serialised the
+// object twice. No completion of missing brackets, digits or verdicts.
+export function sectionObject(raw: string | null | undefined): Fields | undefined {
+  if (typeof raw !== 'string') return
+  const clean = raw.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, '')
+  try {
+    let value: unknown = JSON.parse(clean)
+    if (typeof value === 'string') value = JSON.parse(value)
+    if (object(value)) return value
+  } catch { /* Keep incomplete responses out of structured facts. */ }
+}
+
+// Unwrap exactly one payload at a time. Error statuses, sibling responses
+// and competing envelopes cannot be interpreted as a review or price.
+export function unwrapSection(value: Fields, wrappers: readonly string[]): Fields {
+  let body=value
+  for(let i=0;i<3;i++){
+    const content=Object.entries(body).filter(([key,v])=>{
+      const k=canonicalKey(key)
+      return !(k==='success' && v===true || k==='code' && (v===200 || v===0) ||
+        k==='status' && typeof v==='string' && /^(?:ok|success)$/i.test(v.trim()))
+    })
+    if(content.length!==1)break
+    const [key,nested]=content[0]
+    if(!object(nested) || !wrappers.some(k=>canonicalKey(k)===canonicalKey(key)))break
+    body=nested
+  }
+  return body
+}
 const scopeKeys = new Set([
   'disease',
   'standard',
@@ -28,15 +58,17 @@ export async function recoverBudget(shape: Fields, previous: Fields, get: FetchG
       ),
     )
     const content = await get(Object.fromEntries(fields.map((k) => [k, shape[k]])), context)
-    if (!content) return
-    let parsed
-    try {
-      parsed = JSON.parse(content.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ''))
-    } catch {
-      return
+    const parsed=sectionObject(content)
+    if (!parsed) {
+      // Retain only previously completed fields. The ordinary schema will
+      // request the absent groups and re-check the complete bill, including
+      // its stage, units, exclusions and patient history.
+      return Array.isArray(assembled.medical) && assembled.medical.length &&
+        typeof assembled.standard==='string' && assembled.standard.trim()
+        ? JSON.stringify(assembled) : undefined
     }
-    if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') return
-    for (const key of fields) if (Object.hasOwn(parsed, key)) assembled[key] = parsed[key]
+    const normalized=sectionFields(parsed,shape,['budget','requiredShape','result','data'])
+    for (const key of fields) if (Object.hasOwn(normalized, key)) assembled[key] = normalized[key]
     if (fields.includes('medical') && !Array.isArray(assembled.medical)) return
   }
   return JSON.stringify(assembled)
@@ -75,11 +107,9 @@ function matchShape(value: unknown, shape: unknown, depth: number): unknown {
 
 export function sectionFields(value: unknown, shape: Fields, wrappers: readonly string[]): Fields {
   if (!object(value)) return {}
-  const entries = Object.entries(value)
-  const [key, content] = entries[0] ?? []
-  const wrapper = entries.length === 1 && object(content) &&
-    wrappers.some(name => canonicalKey(name) === canonicalKey(key)) &&
-    !Object.hasOwn(shape, key)
-  const fields = matchShape(wrapper ? content : value, shape, 0)
+  const names=new Set(Object.keys(shape).map(canonicalKey))
+  const body=unwrapSection(value,wrappers.filter(key=>!names.has(canonicalKey(key))))
+  if (body.success === false || typeof body.status==='string' && /^(?:fail(?:ed|ure)?|error|incomplete)$/i.test(body.status.trim()))return {}
+  const fields = matchShape(body, shape, 0)
   return object(fields) ? fields : {}
 }

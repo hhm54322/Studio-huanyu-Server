@@ -452,4 +452,11 @@ test('section field spelling can vary without borrowing a price from another fie
   assert.equal(conflict.alternativeCny,undefined)
   assert.equal(conflict.standardNote,'unchanged')
   assert.equal((sectionFields({other:{medical:[]}},shape,['data']) as Record<string,unknown>).medical,undefined)
+  const bill={medical:[{item:'Consultation',CNY:[300,500]}]}
+  const enveloped={success:true,data:{status:'OK',required_shape:bill}}
+  const keys=['data','result','requiredShape']
+  assert.deepEqual(JSON.parse(JSON.stringify(sectionFields(enveloped,shape,keys))),
+    {medical:[{item:'Consultation',cny:[300,500]}]})
+  for(const extra of [{success:false},{code:500},{result:bill},{alternativeCny:[20,100]}])
+    assert.equal(sectionFields({...enveloped,...extra},shape,keys).medical,undefined)
 })

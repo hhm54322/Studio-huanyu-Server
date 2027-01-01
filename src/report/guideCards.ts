@@ -1,3 +1,5 @@
+import { asksForRemoteReview } from './patientQuestions.js'
+
 // Use named fields on the wire so missing or shuffled cards cannot change the
 // meaning of the fixed display order. The public report contract stays intact.
 export const cardFields = {
@@ -120,24 +122,30 @@ export function recordInvitation(text: string, locale: string) {
 export function impliesPrerequisite(text: string) {
   if (/\b(?:you must|you (?:will )?need to|you have to|please)\s+(?:first\s+)?(?:finish|complete|obtain|submit|upload|collect)\b[^.;!?\n]{0,55}\b(?:tests?|scans?|imaging|records?|documents?|reports?)\b[^.;!?\n]{0,20}\bbefore\b[^.;!?\n]{0,24}\b(?:contact(?:ing)? us|enquir(?:ing|y)|initial (?:consultation|enquiry)|first (?:visit|consultation)|ask(?:ing)? us)\b/i.test(text))
     return true
-  const instructions = text
-    .split(/[。；，！？\n]/)
+  const sentences = text.split(/[。；！？\n]/).map(line=>line.split('，')
     .filter(
       (s) =>
         !/(?:无须|不必|无需|未必|不用|不要求|不需要|不一定要|不一定需|不一定得|可以不|不要|没必要).{0,22}(?:带齐|备齐|补齐|准备齐全|完成|做完|拍完)/.test(
           s,
         ),
-    )
+    ))
+  const instructions=sentences.flat()
   if (
     instructions.some((s) =>
       /(?:把|将|先|须|第一步|首要|出发前|来华前).{0,64}(?:带齐|备齐|补齐|准备齐全)/.test(s),
     )
   )
     return true
-  if(/(?:先|须|要)(?:把|将)?(?:在当地)?.{0,12}(?:影像|检查|切片|病理|化验|资料).{0,6}(?:做完|完成|补全|拍完|备齐|交齐|上传).{0,8}(?:再|才|方可).{0,6}(?:咨询|来华|挂号|初诊|预约|联系)/.test(instructions.join('，')))return true
-  return /先(?:按清单)?(?:在当地)?(?:备齐|补齐|完成).{0,16}(?:影像|检查|切片|分期|病理).{0,8}(?:再|后)/.test(
-    instructions.join('，'),
-  )
+  // Staging before a treatment decision need not be a prerequisite
+  // for the first visit. Read the target of the requirement in its sentence.
+  const beforeContact=/(?:再|后|才|方可).{0,16}(?:来华|赴华|去中国|出发|咨询|初诊|就诊|联系|挂号|预约|受理|申请)|才行/
+  const testFirst=/(?:先|必须|须|需要|要)(?:按清单)?(?:在当地)?(?:备齐|补齐|完成|做完).{0,20}(?:影像|检查|切片|分期|病理)|(?:先|须|要)(?:把|将)?(?:在当地)?.{0,12}(?:影像|检查|切片|病理|化验|资料).{0,6}(?:做完|完成|补全|拍完|备齐|交齐|上传)/
+  return sentences.some(parts=>{
+    const line=parts.join('，')
+    const condition=testFirst.exec(line)
+    return !!condition && (beforeContact.test(line.slice(condition.index+condition[0].length)) ||
+      /(?:来华前|出发前|联系前|预约前|初诊前)/.test(line.slice(0,condition.index)))
+  })
 }
 
 export function includesInternalKey(text: string) {
@@ -200,8 +208,21 @@ export function directsRecordTransfer(text:string){
 
 // Keep the first contact useful without assuming eligibility to send
 // records. The independent reviewer still receives the complete step.
-export function alignContactStep(step:{title:string;description:string},locale:string) {
-  if((locale!=='zh'&&locale!=='en') || !directsRecordTransfer(step.title+'。'+step.description) &&
+export function promisesRecordReview(text:string){
+  return text.split(/[。；.!?！？;]/).some(s=>
+    !/(?:能否|是否).{0,16}(?:发给|接收|寄送|复核|接受|提供|先看|阅片)|可以吗|先问|不提供|不接受|无法|若|如果|需.{0,6}确认|ask (?:if|whether|how)|check (?:if|whether|with)|if (?:the|a|your) (?:clinic|hospital|team)|(?:cannot|does not|may not) (?:offer|review|provide)/i.test(s) &&
+    /(?:把|将|请|先|可|发来|提交|上传).{0,22}(?:片子|原片|影像|报告|资料|检查结果|病历|病理).{0,18}(?:发给|传给|交给|上传|发来|预审|先看|提前看|医生看|远程评估)|(?:能|会|可以|安排|提供).{0,12}(?:行前|提前|线上|远程|视频)(?:看|复核|诊疗|评估|会诊|阅片)|\b(?:send|upload|forward|share) (?:the |your |my |any |existing )?(?:records|scans|images|reports|files|MRI)\b.{0,58}(?:doctor|hospital|clinic|review|opinion)|\b(?:will|can) (?:review|assess|check).{0,50}(?:remotely|in advance|before (?:you )?(?:come|travel|arrive))/i.test(s))
+}
+export function alignContactStep(step:{title:string;description:string},locale:string,request='') {
+  if(locale!=='zh'&&locale!=='en')return false
+  if(asksForRemoteReview(request) || promisesRecordReview(step.title+'。'+step.description)){
+    const zh=locale==='zh'
+    step.title=zh?'确认行前能否复核资料':'Check options for a review before travel'
+    step.description=zh?'先问科室是否接受行前复核。如能受理，再确认资料格式、提交渠道和答复时间。如需到院，先约好门诊再安排出行。':
+      'Ask whether the clinic accepts records for review before travel. If so, check the format, secure submission method and response time. If you need to attend, confirm the visit before booking travel.'
+    return true
+  }
+  if(!directsRecordTransfer(step.title+'。'+step.description) &&
      !/预算假设|budget assumptions?/i.test(step.description))return false
   const zh=locale==='zh'
   step.title=zh?'联系门诊':'Contact the clinic'

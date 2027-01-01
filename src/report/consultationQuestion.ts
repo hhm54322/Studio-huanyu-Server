@@ -38,6 +38,9 @@ export function consultationQuestion(topic: string, request: string, lang: Patie
   if (/乳腺|乳房|breast/i.test(topic) && /肿块|结节|lump|nodule/i.test(request) && !/确诊|diagnosed/i.test(request)) return choose(
     '如有乳腺超声或其他影像，可先请乳腺专科看看哪些发现需要进一步检查。单凭肿块不能判断性质。',
     'A lump alone does not establish a diagnosis. If you have a scan report, ask the breast specialist which findings warrant further assessment.')
+  if (review && /报告|检查结果|影像|片子|病历|资料|病理|\b(?:reports?|test results?|records?|imaging|images?|scans?|MRI|CT|biopsy|pathology)\b/iu.test(request)) return choose(
+    '如有检查结果或原来的治疗建议，可带去面诊。请专科医生解释哪些发现支持目前的选择、哪些会改变建议，以及是否值得另约复核。',
+    'You can bring any results or prior advice to the appointment. Ask which findings support the options under discussion, what could change the recommendation and whether a separate review would help.')
   if (review) return choose(
     '可以先把原来的治疗建议和你最犹豫的一点告诉我们，请中国医生说明哪些判断一致、哪些地方有不同选择，以及原因。',
     'Share the original recommendation and the part you are unsure about. Ask the specialist in China where the two opinions agree, what alternatives exist and why.')

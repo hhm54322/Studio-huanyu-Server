@@ -29,6 +29,9 @@ test('one structured pipeline for every intake, including package prices, urgenc
   let scopeMode: 'off' | 'fix' | 'repeat' = 'off'
   let scopeRepairs = 0
   let missingGuideLines = 0
+  let dropEditorialCopy = false
+  let rejectedBudget = false
+  const recoveredGroups: string[][]=[]
   const guideRetries: number[] = []
   const prompts: {system:string; facts:Record<string,any>}[]=[]
   t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
@@ -39,6 +42,11 @@ test('one structured pipeline for every intake, including package prices, urgenc
     if (facts.context) uploadStatus = facts.context.uploadStatus
     if(facts.reviewLines) return Response.json({choices:[{message:{content:'{"edits":[]}'}}]})
     if(facts.requiredJSON){
+      if(dropEditorialCopy){
+        assert(!facts.fields.includes('uncertainty'))
+        assert(!facts.fields.includes('timeline'))
+        return Response.json({choices:[{message:{content:'{}'}}]})
+      }
       const rows=(n:number)=>repeat(n,i=>['问题'+'甲乙丙丁戊己庚'[i],'解答'])
       const guide={courseTitle:'检查周期',captions:['检查范围','行程安排','提前预约门诊','分步评估'],
         opening:facts.facts.score==null?(facts.facts.urgent?'在中国，牙体牙髓科可结合检查和牙片判断牙根是否受累、患牙能否保留。':'先核实专科能否接诊。'):'可行性评分为'+facts.facts.score+'分',priority:exerciseSurgicalConflict?'本次预算含手术和麻醉，住院天数会影响费用。在华停留需预留术前评估、住院和复查时间，医生评估恢复情况后才能决定返程日期。':facts.facts.urgent?'牙髓是否感染会影响补牙还是根管治疗的选择。':'先咨询',next:facts.facts.urgent ? '现在可咨询国内专科医生，了解保牙的费用和复诊次数。' : '先确认手头材料能否用于付费专业版，核对费用并匹配医院。',uncertainty:'还需面诊',
@@ -57,6 +65,12 @@ test('one structured pipeline for every intake, including package prices, urgenc
     }
     let result
     if (facts.requiredShape) {
+      if(rejectedBudget){
+        rejectedBudget=false
+        return Response.json({choices:[{message:{content:'{"medical":[{"item":"诊查费","cny":[3,4'}}]})
+      }
+      if(dropEditorialCopy && facts.correctionContext)
+        recoveredGroups.push(Object.keys(facts.requiredShape))
       result = {
         disease:facts.disease, message:'先评估',next:'核实资料',uncertainty:'需面诊',
         schedule:{trips:[[3,3]],arrival:null,treatmentDays:[1,1],continuous:true},stay:'三天',stayDays:3,firstVisit:'按预约',course:'门诊',standard:'检查',standardNote:'含检查',standardDescription:'说明检查目的',
@@ -121,6 +135,10 @@ test('one structured pipeline for every intake, including package prices, urgenc
         if(!fieldPatches++)return Response.json({choices:[{finish_reason:'length',message:{content:'{"preparation":['}}]})
         result={requiredPathway:{preparation:repeat(5,()=>task),background:'相关病史',upgrade:'核对专科方向',family:'不得覆盖'}}
       }
+    }
+    if (dropEditorialCopy && result && 'timeline' in result && 'preparation' in result) {
+      result.preparation[0]={title:'1. 近期3次影像报告',description:'帮助比较变化。'}
+      result.timeline[1]={time:'初诊时',title:'到院看诊',description:'已经安排7天后手术。'}
     }
     if (missingDuration && result && 'timeline' in result) {
       if (facts.correctionContext) {
@@ -193,6 +211,23 @@ test('one structured pipeline for every intake, including package prices, urgenc
   const reopened=freeView(paidByPatient,'zh') as typeof paidByPatient
   assert.doesNotMatch(JSON.stringify(reopened),/具体保单|语言障碍|不会中文|中文沟通有障碍|直付网络|Coverage results|Direct Pay/)
   assert.deepEqual(reopened.aning.budget.medical,opened.aning.budget.medical)
+  // Damage the price payload and drop the editorial response in the same
+  // submission. All clinical and price checks still have to run, including
+  // independent review of the assembled guide. There is no second POST.
+  const start=prompts.length
+  rejectedBudget=dropEditorialCopy=true
+  const assembled=(await generateReport(selfPay,'QA')).aning
+  dropEditorialCopy=false
+  assert(!rejectedBudget)
+  assert(recoveredGroups.length>=2)
+  assert.equal(recoveredGroups.filter(g=>g.includes('medical')).length,1)
+  assert.deepEqual(assembled.budget.medical,paidByPatient.aning.budget.medical)
+  assert(assembled.budget.uncertainty)
+  assert.equal(assembled.budget.guide?.faq.length,7)
+  assert.equal(assembled.team.timeline.length,4)
+  assert.doesNotMatch(JSON.stringify(assembled.team.timeline),/近期3次|7天后/)
+  assert(prompts.slice(start).some(p=>p.facts.reviewLines?.length))
+  assert(!prompts.slice(start).some(p=>p.facts.requiredJSON && p.facts.round))
   scopeMode='fix'
   const corrected = aningSchema.parse((await generateReport(input('dental'),'QA')).aning)
   assert.equal(scopeRepairs,1)
@@ -205,7 +240,9 @@ test('one structured pipeline for every intake, including package prices, urgenc
   incompleteNotes=3
   const fixedNotes=aningSchema.parse((await generateReport(input('dental'),'QA')).aning)
   assert.equal(incompleteNotes,0)
-  assert.ok(fixedNotes.budget.reminders.includes('交通费另算。'))
+  assert.equal(fixedNotes.budget.reminders.length,3)
+  assert.match(fixedNotes.budget.reminders.join(' '),/交通费另算|机票和在华食宿另作预算/)
+  assert.deepEqual(fixedNotes.budget.medical[0].cny,[1000,1500])
   assert.equal(fixedNotes.budget.medical.length,1)
   missingDuration=true
   const repaired=aningSchema.parse((await generateReport(input('dental'),'QA')).aning)
@@ -281,6 +318,9 @@ test('one structured pipeline for every intake, including package prices, urgenc
       }
     } else if (facts.requiredPathway) {
       passes.add('pathway')
+      assert(!('support' in facts.requiredPathway))
+      assert.ok(facts.careScope?.service&&facts.careScope?.includes&&facts.careScope?.items.length)
+      assert(!JSON.stringify(facts.careScope).includes('"cny"'))
       if (facts.correctionContext) {
         passes.add('pathway repair')
         assert.deepEqual(Object.keys(facts.requiredPathway).sort(),[...facts.correctionContext.fields].sort())

@@ -28,6 +28,10 @@ export function total(items: Budget['medical']): Range {
 // a missing bound or a price from prose. The ledger still validates every pair.
 const encodedRange = /^\[\s*(?:0|[1-9]\d{0,10})(?:\.\d{1,2})?\s*,\s*(?:0|[1-9]\d{0,10})(?:\.\d{1,2})?\s*\]$/
 function draftAmount(value:unknown) {
+  // One accidental list wrapper around an intact pair is unambiguous.
+  // Never flatten two charges, make up a bound, or assign a unit to prose.
+  if(Array.isArray(value)&&value.length===1&&Array.isArray(value[0])&&
+     value[0].length===2&&value[0].every(n=>typeof n==='number'&&Number.isFinite(n)))return value[0]
   if (typeof value !== 'string' || value.length > 72) return value
   const s = value.trim()
   return s === 'null' || encodedRange.test(s) ? JSON.parse(s) : value
@@ -185,17 +189,19 @@ export function finalizeEstimate(x: Estimate, locale: string, evidence?: Pick<Ev
 // The scene is shared by the estimate and the comparison. An actual
 // hospital quote and an unnamed self-pay estimate have different evidence.
 export const scope =
-  '按本次就医阶段估算国际患者自费费用。未指定机构时，选一种与服务匹配的自费情景。门诊按一次问诊，住院按自费住院，注明服务范围。有合理依据就给预算范围。不得把门诊渠道写成住院计价依据。指定医院、院区、渠道或套餐时只用该处同项同范围且现行的收费依据。地点用于比较，不据此猜测住址或保险。上下限对应同一服务量、部位、规格和次数。以患者全额自费为准。公开服务价只用于对应的就诊渠道和项目，普通部不能套给国际部。不得跨院拼价、按比例猜测、用单项代替整项或套用医保支付标准、报销后个人自付额、采购价、押金、限价、起价和历史价。无法合理估算的数字用null，保留实际服务和影响费用的条件。'
+  '按本次就医阶段估算国际患者自费费用。未指定机构时，选一种与服务匹配的自费情景。门诊按一次问诊，住院按自费住院，注明服务范围。有合理依据就给预算范围。不得把门诊渠道写成住院计价依据。指定医院、院区、渠道或套餐时只用该处同项同范围且现行的收费依据。地点用于比较，不据此猜测住址或保险。同一项的上下限限定在同一家机构或同一种自费情景，接诊渠道、服务量、部位、规格、次数和包含项相同。普通部专家号、特需门诊、国际门诊分别估算，不能把不同渠道的最低和最高价合成区间。单次面谈咨询第二意见与书面意见、另约阅片或切片复核分开计费。以患者全额自费为准。公开服务价只用于对应的就诊渠道和项目，普通部不能套给国际部。不得跨院拼价、按比例猜测、用单项代替整项或套用医保支付标准、报销后个人自付额、采购价、押金、限价、起价和历史价。无法合理估算的数字用null，保留实际服务和影响费用的条件。'
 
 // A repair sees the same evidence and accounting rules as the draft. Only
 // describe fields the caller can return, so a prose edit cannot reprice a plan.
-export function budgetTask(fields?: string[], treatment=false, knownLiving=false) {
-  const need = (...keys:string[]) => !fields || keys.some(k=>fields.includes(k))
+export function budgetTask(fields?: string[], treatment=false, knownLiving=false,preTravel=false) {
+  const need = (...keys:string[]) => keys.some(k=>(!fields||fields.includes(k))&&
+    (!preTravel||(!k.startsWith('alternative')&&k!=='planComparison')))
   const plan = need('standard','standardNote','standardDescription','medical','course')
   const alternative = need('alternative','alternativeNote','alternativeDescription','alternativeBasis','alternativeCny')
   return [
     fields ? '只修复requiredShape指定的顶层键。其他服务、数量和金额保持不变。correctionContext中有误的草稿仅供参考。'
       : '只返回requiredShape给出的顶层键。示例说明字段含义，禁止照抄。',
+    (plan||alternative) && '标题只写科室或技术、服务类别和计费阶段，保留侧别与数量，不写长句或病史。具体适用条件在Description说明。Note说明本项包含和排除哪些服务。不要把可能增加费用的情形说成唯一原因。',
     treatment
       ? '按医生确认适用的治疗情景估算，不给出实施建议。standard、standardNote、course和medical必须指向同一治疗阶段。只报问诊或检查会遗漏患者询问的主要支出。'
       : '名称写本次就诊的具体服务。分清初诊、复阅原片、会诊、新检查和完整治疗。初诊讨论已有报告时只计该次诊查。计费单位不能决定临床方案。',
@@ -208,7 +214,9 @@ export function budgetTask(fields?: string[], treatment=false, knownLiving=false
     need('extras') && 'extras最多16项，只写符合原提问的按需服务及何时需要，金额固定null。保留院区、渠道、项目组合、范围、单位和数量，不拆成单项凑价，不假设套餐除外项。',
     need('medical','extras') && '同一服务只有一种计价方式。已给整程或整包金额时，其含项不可再逐行相加。只在院方拆开收费时才收的项目放extras。按次单价不能当疗程合计，计划验证与治疗时的影像引导要区分。',
     (need('extras') || alternative) && '升级差价须基于同一方案，只允许一个upgrade。替换项目和独立方案各有范围。',
-    need('planComparison','standard','alternative') && 'planComparison只比较上面两项实际服务。备选为初诊就说明面诊解决什么、何时才按治疗费估算，不要改为比较两种术式。两项都是治疗时，只解释影响选择的一个实际区别，如治疗部位、操作方式或后续安排。收费范围只写在各自Note和明细，比较句不承诺包含项目。用通俗的完整名称，术前选择和术后决定分开说。每种治疗的适用条件只写在各自的Description里，不合并成共同前提，不虚构一个仅做评估的方案。只有一种可选服务时写明下一步依据，不把以后再定费用当作第二方案。',
+    !preTravel && need('planComparison','standard','alternative') && 'planComparison只比较上面两项实际服务。备选为初诊就说明面诊解决什么、何时才按治疗费估算，不要改为比较两种术式。两项都是治疗时，只解释影响选择的一个实际区别，如治疗部位、操作方式或后续安排。收费范围只写在各自Note和明细，比较句不承诺包含项目。用通俗的完整名称，术前选择和术后决定分开说。每种治疗的适用条件只写在各自的Description里，不合并成共同前提，不虚构一个仅做评估的方案。只有一种可选服务时写明下一步依据，不把以后再定费用当作第二方案。',
+    need('standardNote','reminders','extras') && '区分住院期间与出院后的检查、药费和复查。若只在出院后另计，明细、提醒和问答都写出院后，不能省略时间或改成术后。尚未预约的服务不写成必需开支。',
+    treatment && plan && '患者明确问手术加住院的总医疗费时，按一次完整住院估算。统一核对手术、麻醉、常规耗材、床位护理和住院期间常规检查用药，整包内不拆加。入院前门诊和出院后开支按所问范围单列。已有明确报价时按其实际包含项，不自行增补。',
     need('alternativeNote','standardNote') && '有金额就说明包含与排除的服务。标题只能列金额已覆盖的项目。按实际身体部位、数量、疗程和自费渠道估算，排除项也必须与该部位相关。不要默认高端耗材或把不同档次、额外手术混入常规方案的上限。涉及药物需明确药名或类别及本次药量、月数或周期数。需另决定的术后治疗只在说明中提及。未计价就说影响费用的服务和数量。直接对患者说，不复述字段说明、推算方式或写作要求。',
     need('alternativeCny') && '只在明确独立完整范围时估算alternativeCny，单纯升级差价或未确定检查组合用null。含用药的备选必须在本项写明按多少周期或几个月计价，不能借用主项或复查的时长。',
     alternative && '按患者已知病种、部位、侧别和治疗史选择，不得假设肿瘤在别的部位或另一个分期来凑备选。可比较一次专科初诊时，标题只写专科与初诊。区分讨论已有报告和病理会诊、原片重读、MDT、新检查、制订治疗计划，另计项目不能写成已包含。标题、说明和金额必须对应同一范围。',

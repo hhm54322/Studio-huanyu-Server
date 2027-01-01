@@ -1,11 +1,11 @@
 import { total } from './aningBudget.js'
-import { asksAboutStay, asksForAmount, asksReader, faqIssue, englishFaqIssue } from './patientQuestions.js'
+import { asksAboutStay, asksForAmount, asksReader, assumesPriorTests, faqIssue, englishFaqIssue, replyMatchesTopic, unsupportedNarrativeNumber } from './patientQuestions.js'
 import { coreTreatment, operationService } from './serviceScope.js'
 import { bookkeepingInstruction, definiteLargest, patientChargeName } from './patientCostText.js'
 import { addedToVisit, interventionAtVisit } from './visitStageCheck.js'
 import { editorial } from './editorial.js'
 import { guide } from './patientGuide.js'
-import { inferredDuration, unfinishedSentence } from './guideCards.js'
+import { inferredDuration, unfinishedSentence, withoutBilledQuantity } from './guideCards.js'
 import { patientCopy, phaseCopy, triageOnly, visitStage, type Budget, type PatientLanguage, type ReportContent } from './patientContext.js'
 
 type Card = [string,string]
@@ -60,7 +60,7 @@ export function serviceCards(lang:PatientLanguage):string[]{
   ]
 }
 
-function familyCards(lang:PatientLanguage): Card[] {
+export function familyCards(lang:PatientLanguage): Card[] {
   const tx=patientCopy(lang)
   return [
     [tx('帮忙记住关键问题','Keep track of questions','Anote as dúvidas','Catat pertanyaan','Catat soalan'),
@@ -219,7 +219,8 @@ export function alignGuideQuestions(a:ReportContent,faq:Card[],lang:'zh'|'en',in
   const defaults=answers(a,lang)
   const scope=[b.disease,b.standard,...b.medical.map(m=>m.item)].join(' ')
   for (const [i,[question,reply]] of faq.entries()) {
-    const problem=zh?faqIssue(i,question,reply,scope):englishFaqIssue(i,question,reply,scope+' '+intake,intake)
+    const problem=!replyMatchesTopic(i,reply,lang,scope,question) ||
+      (zh?faqIssue(i,question,reply,scope):englishFaqIssue(i,question,reply,scope+' '+intake,intake))
     if(i===4 && (problem || asksForAmount(question) || [question,reply].some(s=>inferredDuration(s)||quotedTime.test(s)||unfinishedSentence(s,lang)))){
       faq[i]=decisionCard(a,lang,intake)
       continue
@@ -240,12 +241,36 @@ export function alignGuideQuestions(a:ReportContent,faq:Card[],lang:'zh'|'en',in
   }
 }
 
+// Eligibility for an operation and the surgical approach are separate
+// decisions. A failed indication alone cannot select a more invasive method.
+// For lumbar disc surgery see NICE NG59, 1.3.8 and WFNS recommendations.
+export function distinguishApproach(a:ReportContent,lang:'zh'|'en'){
+  const {team:t,budget:b}=a
+  if(!t || !b?.standard || visitStage(b)!=='surgery')return
+  const conflates=(s:string)=>/(?:手术指征|手术适应证|保守(?:治疗)?(?:效果|无效|失败)|症状(?:相符|一致|对应)|indication for surgery|surgery is indicated|conservative (?:treatment|care) (?:fails|did not help)|findings match)[^。.!?]{0,85}(?:否则|不然|反之|otherwise|if not)[^。.!?]{0,44}(?:开放(?:手术|术式)?|开刀|开腹|开胸|改做手术|open surgery|open procedure|open approach)/i.test(s)
+  const old=b.guide?.faq?.[4]
+  const mixed=conflates(t.advancedAnswer||'')
+  if(!mixed && !conflates(old?.[1]||''))return
+  const zh=lang==='zh'
+  const lumbar=/腰椎|腰间盘|lumbar/i.test(b.disease+' '+b.standard) &&
+    /椎间盘突出|腰间盘突出|disc (?:herniation|prolapse)|herniated (?:lumbar )?disc/i.test(b.disease+' '+b.standard)
+  const question=zh?'医生怎样判断要不要手术、哪种术式合适？':'How does the surgeon decide if I need surgery and which approach fits?'
+  const answer=lumbar
+    ? zh?'先看影像中的神经受压能否解释症状、查体结果和非手术治疗的效果。若有手术指征，医生再根据突出的位置、范围和神经受压情况比较不同术式的利弊。'
+      :'The surgeon first checks whether the scan explains your symptoms, examines you and reviews how non-surgical care has worked. If surgery is indicated, the location and extent of the disc problem help guide the approach.'
+    : zh?'先请专科医生比较手术和其他治疗的预期获益与风险。若适合手术，再结合病变位置、范围和身体状况讨论哪种术式更合适。'
+      :'First ask the specialist to weigh the expected benefits and risks of surgery against other options. If surgery is appropriate, the location and extent of the problem and your overall health help guide the approach.'
+  if(mixed){t.advancedQuestion=question;t.advancedAnswer=answer}
+  if(old&&conflates(old[1]))b.guide!.faq[4]=[question,answer]
+}
+
 // Reuse the clinical decision already available from the pathway or the
 // indication attached to this plan. Never keep half of a mismatched pair.
 export function decisionCard(a:ReportContent,lang:'zh'|'en',intake=''):Card{
   const b=a.budget, t=a.team, zh=lang==='zh'
   const scope=[b.disease,b.standard,...b.medical.map(m=>m.item)].join(' ')
   const clean=(s:string)=>!!s && !unsuitableAdvice(s) && !moneyInText.test(s) &&
+    !assumesPriorTests(s,intake) && !unsupportedNarrativeNumber(s,scope+' '+intake,intake) &&
     !quotedTime.test(s) && !inferredDuration(s) && !unfinishedSentence(s,lang) &&
     (zh ? /\p{Script=Han}/u.test(s) : !/\p{Script=Han}/u.test(s))
   const primary:Card=[patientQuestion(t.advancedQuestion||'',lang),t.advancedAnswer||'']
@@ -268,6 +293,18 @@ export function decisionCard(a:ReportContent,lang:'zh'|'en',intake=''):Card{
       :'The specialist will weigh the extent of the condition, previous care, expected benefits, risks and recovery needs with you.']
 }
 
+function estimateScope(a:ReportContent,lang:'zh'|'en'):Card{
+  const zh=lang==='zh'
+  const all=a.budget.medical,priced=all.filter(r=>r.cny)
+  return [zh?'怎样按这份估算准备费用？':'How should I use this cost estimate?',
+    !priced.length ? zh?'请接诊科室按本次服务逐项说明收费和计费次数，再安排就诊。'
+      :'Ask the clinic for the cost and number of visits for each service before booking.'
+    : priced.length<all.length ? zh?'医疗费小计只含表中已列价的服务，其他项目需按实际安排另行核对。'
+      :'The medical subtotal covers only items with prices. Check the remaining fees with the clinic.'
+    :zh?'医疗费用按费用表中的就诊项目计算。住宿、交通和餐饮需另外准备。'
+      :'The medical estimate covers the care listed in the cost breakdown. Allow separately for accommodation, transport and meals.']
+}
+
 // Use the same question and answer as the saved report. This runs before
 // clinical review, which checks the entire assembled set, including repairs.
 export function planAnswer(a:ReportContent,lang:'zh'|'en',i:number,intake=''):Card|undefined {
@@ -275,8 +312,12 @@ export function planAnswer(a:ReportContent,lang:'zh'|'en',i:number,intake=''):Ca
   const pair:Card|undefined=i===1 && a.budget.standardNote
     ? [lang==='zh'?'本次医疗费估算包含哪些服务？':'What services does this medical estimate cover?',a.budget.standardNote]
     : answers(a,lang)[i]
+  const b=a.budget,scope=[b.disease,b.standard,...b.medical.map(m=>m.item),intake].join(' ')
+  const names=b.medical.filter(r=>r.cny).map(r=>r.item)
   if(pair?.every(s=>s && !unsuitableAdvice(s) && !moneyInText.test(s) && !quotedTime.test(s)
+    && !assumesPriorTests(s,intake) && !unsupportedNarrativeNumber(withoutBilledQuantity(s,names),scope,intake)
     && !unfinishedSentence(s,lang) && (lang==='zh'?/\p{Script=Han}/u.test(s):!/\p{Script=Han}/u.test(s))))return pair
+  if(i===1)return estimateScope(a,lang)
 }
 
 // Booking support, priced services, exceptions, clinical suitability and
@@ -290,9 +331,11 @@ export function questionsFromPlan(a:ReportContent,lang:'zh'|'en',intake:string,t
   const stage=visitStage(b),visit=stage==='consultation'||stage==='planning'
   const prepared=answers(a,lang)
   const scope=[b.disease,b.standard,...b.medical.map(m=>m.item)].join(' ')
+  const charged=b.medical.filter(r=>r.cny).map(r=>r.item)
   function usable(i:number,pair:Card){
     const [question,answer]=pair
     if(!guide.shape.faq.element.safeParse(pair).success || pair.some(s=>unsuitableAdvice(s)||
+      assumesPriorTests(s,intake)||unsupportedNarrativeNumber(withoutBilledQuantity(s,charged),scope+' '+intake,intake)||
       moneyInText.test(s)||quotedTime.test(s)||inferredDuration(s)||unfinishedSentence(s,lang)||
       (zh?!/\p{Script=Han}/u.test(s):/\p{Script=Han}/u.test(s))))return false
     if(visit && (addedToVisit(answer)||interventionAtVisit(answer)))return false
@@ -308,25 +351,24 @@ export function questionsFromPlan(a:ReportContent,lang:'zh'|'en',intake:string,t
     costs.push([costQuestion,zh?'医疗费按'+names+'估算。食宿和交通单独列出。'
       :'This estimate covers '+names+'. Travel, meals and lodging are separate.'])
   }
-  costs.push([zh?'怎样按这份估算准备费用？':'How should I use this cost estimate?',
-    !billed.length ? zh?'请接诊科室按本次服务逐项说明收费和计费次数，再安排就诊。'
-      :'Ask the clinic for the cost and number of visits for each service before booking.'
-    : billed.length<b.medical.length ? zh?'医疗费小计只含表中已列价的服务，其他项目需按实际安排另行核对。'
-      :'The medical subtotal covers only items with prices. Check the remaining fees with the clinic.'
-    :zh?'医疗费用按费用表中的就诊项目计算。住宿、交通和餐饮需另外准备。'
-      :'The medical estimate covers the care listed in the cost breakdown. Allow separately for accommodation, transport and meals.'])
+  costs.push(estimateScope(a,lang))
   const extra:Card[]=[]
   if(b.costAdvice&&/另|额外|增加|费用|收费|开支|预算|extra|costs?|fees?|charg|price/i.test(b.costAdvice))
     extra.push([zh?'哪些情况会改变这次的费用？':'What might change my costs?',b.costAdvice])
   const selection:Card[]=[]
   if(t.teamOverview && /专科|门诊|医院|医生|科室|科[，。]|team|clinic|specialist|department|surgeon|hospital/i.test(t.teamOverview))
     selection.push([zh?'应该先找哪个专科？':'Which specialist should I start with?',t.teamOverview])
-  const check=t.timeline?.[3]?.description
-  const follow:Card[]=[]
-  if(check&&/随访|复查|复诊|回国|当地|follow[- ]?up|at home|local review/i.test(check))
-    follow.push([prepared[5][0],check])
+  // The last step owns travel and handover. The follow-up question
+  // answers who reviews results at home, without copying that same step.
+  const follow:Card=visit
+    ? zh?['回国后才能拿到结果怎么办？','离院前问清哪里可以查到报告、由谁解释结果，以及哪些情况需要复诊。带着书面意见和当地医生商量后续安排。']
+      :['What if some results are only available after I go home?', 'Ask how to obtain the reports, who will explain them and which findings would require another visit. Share the written opinion with your local doctor.']
+    : zh?['回国后怎样接着复查？','请接诊团队在小结里写明复查项目和时间，注明哪些可以在当地做、结果发给谁，以及什么情况需要尽快就医。']
+      :['How do I arrange follow-up once I am home?', 'Ask the team to list which checks you can have locally, when they are due, who should review the results and which changes call for prompt care.']
+  const recorded=new Set(t.timeline?.map(step=>step.description.trim()))
   const pairs=[prepared[0],use(1,costs),use(2,[...extra,prepared[2]]),
-    use(3,[...selection,prepared[3]]),decisionCard(a,lang,intake),use(5,[...follow,prepared[5]]),trip]
+    use(3,[...selection,prepared[3]]),decisionCard(a,lang,intake),
+    use(5,[follow,prepared[5]].filter(pair=>!recorded.has(pair[1].trim()))),trip]
   const parsed=guide.shape.faq.safeParse(pairs)
   if(parsed.success)return parsed.data
 }
@@ -453,28 +495,60 @@ export function companionAdvice(advice:string, lang:PatientLanguage, operation:b
   return [...keep.map(s=>s.replace(/[；;]$/,zh?'。':'.')),action].join(zh?'':' ')
 }
 
+// The pathway has already answered the individual daily-care question.
+// Use that answer only within this case. The companion can record the
+// clinical decision and arrange breaks without inventing another history.
+function takingVisitNotes(s:string){
+  // The object of the note matters. Tracking symptoms at home to show a
+  // clinician later is daily support, even if both actions mention a doctor.
+  const chart=/记下|记住|帮记|笔记|记录|写下|整理|\b(?:not(?:e|es|ing)|writ(?:e|ing) down|record(?:ing)?|jot(?:ting)? down|keep track)\b/iu
+  const advice=/医嘱|(?:医生|医师|专科|门诊|医护)(?:的|给出|提到|提出|提供|交代|所说|建议|意见|答复|解释)|问诊(?:时|中)|面诊(?:时|中)|就诊(?:时|中)|问题清单|\b(?:(?:doctor|clinician|specialist|surgeon)(?:['’]s|s['’]) (?:plan|answers?|advice|instructions?|comments?|recommendations?)|advice|recommendations?|questions?|during the (?:visit|consultation|appointment))\b/iu
+  const home=/交通|接送|陪同走动|饮食|餐食|住宿|日常|每日|每天|服药|用药时间|症状|疼痛|麻木|\b(?:daily|symptoms?|pain|meals?|transport|rides?|mobility|housing|accommodation|medication schedule)\b/iu
+  return !home.test(s) && s.split(/[，。；,;.!?]/u).some(clause=>chart.test(clause)&&advice.test(clause))
+}
+export function companionPlan(a:ReportContent,lang:'zh'|'en'){
+  const daily=a.team.family?.trim()
+  if(daily && daily.length<=335 && daily.length>=(lang==='zh'?12:35) &&
+    !unsuitableAdvice(daily) && !quotedTime.test(daily) && !moneyInText.test(daily) &&
+    !inferredDuration(daily) && !unfinishedSentence(daily,lang) &&
+    (lang==='zh'?/\p{Script=Han}/u.test(daily):!/\p{Script=Han}/u.test(daily))){
+    const cards=familyCards(lang)
+    // A single companion suggestion can describe help in the consulting
+    // room. Keep it in that card and leave practical assistance distinct.
+    if(takingVisitNotes(daily)){
+      cards[0][1]=daily
+      return cards
+    }
+    cards[1][1]=daily
+    if(a.budget?.standard){
+      const visit=['consultation','planning'].includes(visitStage(a.budget))
+      cards[0][1]=visit
+        ? lang==='zh'?'问诊时帮忙记下哪些问题已经有了答案、哪些还要等结果，离开前问清何时能再和医生沟通。'
+          :'During the visit, note which questions were answered and which depend on further results. Ask how to reach the team afterwards.'
+        : lang==='zh'?'帮忙记下医生认为哪种方案合适、理由是什么，再一起核对哪些步骤要在中国完成、哪些可以回家后安排。'
+          :'Write down which option the doctor recommends and why. Ask which steps would need to take place in China and which could be arranged closer to home.'
+    }
+    return cards
+  }
+}
+
 // The submitted row is an indivisible title/advice pair. A malformed
 // companion tip cannot discard two valid ones or shift their topics.
 export function companionCards(value:unknown,a:ReportContent,lang:'zh'|'en'){
   if(!Array.isArray(value)||value.length!==3)return value
   const pairs=value.map(row=>guide.shape.family.element.safeParse(row))
   if(!pairs.some(row=>row.success))return value
-  const fallback=familyCards(lang)
-  const daily=a.team.family
-  if(daily && daily.length<=335 && daily.length>=(lang==='zh'?12:35) &&
-    !unsuitableAdvice(daily) && !quotedTime.test(daily) && !moneyInText.test(daily) &&
-    !unfinishedSentence(daily,lang) && (lang==='zh'?/\p{Script=Han}/u.test(daily):!/\p{Script=Han}/u.test(daily)))
-    fallback[1][1]=daily
+  const fallback=companionPlan(a,lang) ?? familyCards(lang)
   return pairs.map((row,i)=>row.success?row.data:fallback[i])
 }
 
 // Preserve safe, personal wording and reconstruct only missing,
 // contradictory or unsubstantiated elements.
-export function completeGuide(a:ReportContent,lang:PatientLanguage) {
+// Build candidates without parsing a whole report or modifying approved
+// sections. The editor may only need one of these independent fields.
+export function guideDefaults(a:ReportContent,lang:PatientLanguage):Cards {
   const b=a.budget
-  if(!b || triageOnly(b) || a.team?.timeline?.length!==4 || !b.medical?.length || !b.stay)return
   const tx=patientCopy(lang)
-  const old=b.guide
   const faq=answers(a,lang)
   const family=familyCards(lang)
   const services=serviceCards(lang)
@@ -484,7 +558,7 @@ export function completeGuide(a:ReportContent,lang:PatientLanguage) {
     tx('阶段间隔参考','Interval between stages','Intervalo entre etapas','Jeda antartahap','Sela antara peringkat') :
     tx('治疗阶段参考','Treatment period','Período de tratamento','Masa pengobatan','Tempoh rawatan') :
     tx('就诊节奏','Care schedule','Etapas do atendimento','Tahap perawatan','Peringkat penjagaan')
-  const base:Cards={
+  return {
     courseTitle:cycle,
     captions:[
       b.medical.some(x=>!x.cny) ?
@@ -495,6 +569,17 @@ export function completeGuide(a:ReportContent,lang:PatientLanguage) {
       caption(a,lang),
     ],faq,family,serviceIntro:services,
   }
+}
+
+export function completeGuide(a:ReportContent,lang:PatientLanguage) {
+  const b=a.budget
+  if(!b || triageOnly(b) || a.team?.timeline?.length!==4 || !b.medical?.length || !b.stay)return
+  if(lang==='zh'||lang==='en')distinguishApproach(a,lang)
+  const tx=patientCopy(lang)
+  const old=b.guide
+  const period=b.schedule?.reference
+  const base=guideDefaults(a,lang)
+  const {faq,family,serviceIntro:services}=base
   const clean=(s:string|undefined,limit:number,min:number)=>!!s && s.length>=min && s.length<=limit &&
     !unsuitableAdvice(s) && !quotedTime.test(s) && !moneyInText.test(s)
   const enough=lang==='zh'?11:25
@@ -513,6 +598,7 @@ export function completeGuide(a:ReportContent,lang:PatientLanguage) {
     // Cost and timing answers must use the current items and schedule.
     // A saved "not included" answer is stale once a source supplies the fee.
     if(prev.some(wrongStage) || used.has(prev[0]) || used.has(prev[1]) ||
+       ((lang==='zh'||lang==='en') && !replyMatchesTopic(i,prev[1],lang,[b.standard,b.disease].join(' '),prev[0])) ||
        !clean(prev[0],100,5) || !clean(prev[1],380,enough) ||
        !concerns[i].test(prev[0]) || !/[？?]$/.test(prev[0]) ||
        (i===1 && (a.pricing?.visitExample || b.medical.some(row=>!row.cny) ||
@@ -524,6 +610,7 @@ export function completeGuide(a:ReportContent,lang:PatientLanguage) {
   }),family:family.map((p,i)=>{
     const prev=old?.family?.[i]
     if(!prev || prev.some(wrongStage) || !clean(prev[0],100,2) || !clean(prev[1],380,enough) || used.has(prev[1]) ||
+      (i===1 && prev[0]===p[0] && takingVisitNotes(prev[1])) ||
       (i===2 && !attendant.test(prev.join(' '))))return p
     used.add(prev[1])
     prev[1] = companionAdvice(prev[1], lang, operationService.test(b.standard))

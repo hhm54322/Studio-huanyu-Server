@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import type { ReviewReason } from './reviewProtocol.js'
 import { config } from '../config.js'
 import { recordMedicalCall, type KnowledgeStats } from './reportKnowledge.js'
 import { appendExpertKnowledge } from '../expert/knowledge.js'
@@ -120,7 +121,9 @@ export const medicalLlmUsageTotals = (metrics: MedicalLlmUsageMetrics) => {
     ...totals,
     ...(metrics.knowledge?{knowledge:metrics.knowledge}:{}),
     ...(metrics.repairs ? {repairs:metrics.repairs} : {}),
+    ...(metrics.reviewRecovery ? {reviewRecovery:metrics.reviewRecovery} : {}),
     ...(metrics.guideRepairFields ? {guideRepairFields:metrics.guideRepairFields} : {}),
+    ...(metrics.sectionRepairFields ? {sectionRepairFields:metrics.sectionRepairFields} : {}),
     logicalRequests: metrics.logicalRequests,
     httpRequests: metrics.httpRequests,
     missingUsage: metrics.httpRequests - totals.reportedResponses,
@@ -151,7 +154,9 @@ export type MedicalLlmRequestUsage = UsageCounts & {
 
 export type MedicalLlmUsageMetrics = {
   repairs?: Record<string, number>
+  reviewRecovery?: {reason:ReviewReason|'invalid-id'|'provider';lines:number;groupsDone:number}[]
   guideRepairFields?: string[][]
+  sectionRepairFields?: {section:string;fields:string[]}[]
   knowledge?:KnowledgeStats
   logicalRequests: number
   successfulLogicalRequests: number
@@ -209,7 +214,16 @@ export function recordRepair(section:'budget'|'hospitals'|'pathway'|'review'|'gu
     counts[section]=(counts[section]??0)+1
     // Only caller-owned schema keys. No prompts, drafts or patient identifiers.
     if(section==='guide' && fields?.length)(metrics.guideRepairFields??=[]).push([...fields])
+    if(section==='budget'||section==='pathway'||section==='hospitals')
+      (metrics.sectionRepairFields??=[]).push({section,fields:fields?[...fields]:[]})
   }
+}
+
+// Record only fixed categories and sizes. No patient text, field values
+// or provider responses are included in generation events.
+export function recordReviewRecovery(reason:ReviewReason|'invalid-id'|'provider',lines:number,groupsDone:number){
+  const metrics=medicalLlmUsageStorage.getStore()
+  if(metrics)(metrics.reviewRecovery??=[]).push({reason,lines,groupsDone})
 }
 
 export function countKnowledge(stats:KnowledgeStats){

@@ -1,11 +1,18 @@
-import { alignContactStep } from './guideCards.js'
+import { alignContactStep, promisesRecordReview } from './guideCards.js'
+import { immediateLoad, impliesSingleTrip } from './clinicalDetails.js'
+import { repeatsService } from './briefOpening.js'
+import { asksForRemoteReview, noPriorTesting, patientQuestions, reviewBeforeTravel } from './patientQuestions.js'
+import { compareRestorations, restorationSteps } from './implantSite.js'
+import { caseFacts } from './caseFacts.js'
+import { discussionTopic, groundPreparation } from './visitRecords.js'
+import { opinionService } from './comparisonScope.js'
 import { addedToVisit, interventionAtVisit } from './visitStageCheck.js'
 import { consultationFollowUp } from './consultationFollowUp.js'
 import { withoutInstructions } from './editorial.js'
 import { consultationLabel, consultationTerms, receiptClaim } from './knowledgeScope.js'
 import { visitOpening } from './visitOpening.js'
 import { dentalDecision, preservationVisit } from './dentalVisit.js'
-import { recoverPurpose } from './clinicalPurpose.js'
+import { needsAntecedent, recoverPurpose } from './clinicalPurpose.js'
 import { careDirection } from './careDirection.js'
 import {
   conditional, copiedDraft, emptyCopy, forcesTests, keyItem, precondition, quotedTime, unsuitableAdvice,
@@ -15,6 +22,62 @@ import type { GeneratedReport } from './types.js'
 
 type Team=ReportContent['team']
 type Material=Team['preparation'][number]
+
+// A question can assert a history even when its answer is accurate.
+// Keep the decision and remove a past-tense premise unless the intake
+// actually links the events. Mere proximity is not temporal evidence.
+const sequence=/确诊后|检查后|术[前后]|复发[前后]|治疗[前后]|(?:化疗|放疗|手术|回输|移植|换药|停药|出院|诊断)(?:以|之)?[前后]|\b(?:after|before|since|following|prior to|subsequently|then)\b/iu
+const completed=/换过|换了|用过|做过|做了|接受过|经历过|出现过|曾经|已经|先后|确诊为|[^没未]服用了|\b(?:had|underwent|tried|switched|received|was diagnosed|completed|started|developed|changed|took)\b/iu
+export function unsupportedSequence(text:string,request:string) {
+  if(!text||!sequence.test(text)||!completed.test(text))return false
+  const key=(s:string)=>s.normalize('NFKC').replace(/[\s\p{P}]/gu,'').toLowerCase()
+  const source=key(request)
+  return text.split(/[。！？!?;；\n]/u).some(sentence=>{
+    const link=sentence.match(sequence), event=sentence.match(completed)
+    if(!link||!event||/^(?:如果|假如|若|例如|如有|if |suppose )/iu.test(sentence.trim()))return false
+    if(/\b(?:be|being|to be)\s+$/iu.test(sentence.slice(0,event.index)))return false
+    const start=Math.min(link.index!,event.index!)
+    const end=Math.max(link.index!+link[0].length,event.index!+event[0].length)
+    return !source.includes(key(sentence.slice(start,end)))
+  })
+}
+
+export function alignDecisionFacts(a:ReportContent,lang:'zh'|'en',request:string,hasRecords=false){
+  const t=a.team,b=a.budget,zh=lang==='zh',stage=visitStage(b)
+  // Attachments may support additional history not in the typed question.
+  if(!hasRecords)groundPreparation(a,lang,request,caseFacts(request))
+  if(stage==='implant'){
+    compareRestorations(b,lang)
+    restorationSteps(b,t,lang,patientQuestions(request).some(q=>q.name==='visits'))
+  }
+  const visit=stage==='consultation'||stage==='planning'
+  const question=visit
+    ? zh?'这次评估能帮我判断什么？':'What can I learn from this assessment?'
+    : zh?'医生会根据哪些情况判断我是否适合这项治疗？':'How will the specialist decide if this treatment is right for me?'
+  function clarify(q:string){
+    if(!unsupportedSequence(q,request))return q
+    const last=q.split(/[,，。;；]\s*/u).at(-1)?.trim()
+    return last&&last!==q&&!completed.test(last)&&/[?？]$/u.test(last)&&
+      (zh?/如何|怎样|哪些|是否|什么|哪项|怎么/.test(last):/^(?:what|how|which|would|can|could|will)\b/i.test(last))
+      ? (zh?last:last[0].toUpperCase()+last.slice(1)) : question
+  }
+  const concern=t.advancedQuestion
+  if(concern)t.advancedQuestion=clarify(concern)
+  const old=b.guide?.faq?.[4]
+  if(old?.[0])old[0]=clarify(old[0])
+  // Availability of a treatment is not recruitment to a trial. The
+  // professional review describes the requested care and only that care.
+  if(t.upgrade && /入组|招募|enrol(?:l)?(?:ing|ed|ment)?\b|recruitment/iu.test(t.upgrade)&&
+    !/试验|临床研究|入组|\b(?:trial|clinical study|enrol\w*)\b/iu.test(request))
+    t.upgrade=zh?'专业评估可以结合病历，说明哪些结果会影响治疗选择、需要补充哪些资料，以及不同安排的费用差别。':
+      'A professional review can identify which findings affect your options, what information is missing and how the costs differ.'
+  const phase=phaseCopy(stage,lang)
+  if(t.duration&&impliesSingleTrip(t.duration))t.duration=phase.decision
+  if(b.planComparison&&impliesSingleTrip(b.planComparison)&&!immediateLoad.test([b.standard,b.alternative].join(' ')))
+    b.planComparison=phase.decision
+  if(a.world?.interpretation?.some(impliesSingleTrip))
+    a.world.interpretation=a.world.interpretation.map((line,i)=>impliesSingleTrip(line)?i===1?phase.outcome:phase.decision:line)
+}
 
 const missing = (value?:string) => !value?.trim() || emptyCopy.test(value.trim())
 const datesOrPromises = /固定(?:会诊|治疗)|一周内|现成号源|全程陪同|全程负责|可直接安排|快速通道|签证邀请|无需等待|协助预约成功|我们(?:将|会)为你安排|一定能|肯定能|会在多学科|同时为你|全体参与|第一时间安排|免排队|签证保证|签证担保|挂号成功|免(?:重做|复查)|[0-9]+\s*(?:个月|次照射|次放疗|次化疗|次治疗|次手术|次注射|次回输|次复诊|次来华|次赴华)|(?:will be (?:scheduled|accepted|admitted)|within (?:the first|one|two)|a guaranteed|appointment guaranteed|guaranteed admission|visa invitation|same-day surgery|sem espera|agendamento garantido|pasti bisa|dijamin|pasti diterima)/i
@@ -28,7 +91,7 @@ const notReady=(value:string|undefined,review:boolean)=> unsuitableAdvice(value)
     directOrder.test(value) || unsupported.test(value) || obviousDraft.test(value) || quotedTime.test(value) || alternatives.test(value) ||
     (review && workupOnly.test(value)) || (unsafeAction.test(value)&&!conditional.test(value)))
 
-function basicMaterials(ln: PatientLanguage): Material[] {
+export function basicMaterials(ln: PatientLanguage): Material[] {
   const tx=patientCopy(ln)
   return [
     [tx('已有检查结果','Existing results','Resultados disponíveis','Hasil pemeriksaan yang ada','Keputusan ujian sedia ada'),
@@ -56,7 +119,17 @@ function optionalMaterial(raw:string,lang:PatientLanguage) {
   }
 }
 
-function reviewMaterials(t:Team,lang:PatientLanguage,review:boolean) {
+// The optional row is a list of useful material, never a second medical
+// history. Use the selected headings. Keep an explicit invitation or an
+// additional structured record/purpose pair when it supplies new material.
+function optionalList(text:string,lang:PatientLanguage) {
+  if(lang!=='zh'&&lang!=='en')return true
+  const invitation=lang==='zh' ? /^(?:有则提供|如有[，, ]*(?:可|请)?(?:带上|提供|提交))/ :
+    /^if available,? (?:you (?:can|may) )?(?:provide|send|submit|bring|include|add) /i
+  return invitation.test(text) || text.split(' · ').every(pair=>/^[^—。！？.!?]{1,80} — .+$/u.test(pair))
+}
+
+function reviewMaterials(t:Team,lang:PatientLanguage,review:boolean,request:string) {
   const tx=patientCopy(lang)
   const generic=basicMaterials(lang)
   const seen=new Set<string>()
@@ -95,17 +168,19 @@ function reviewMaterials(t:Team,lang:PatientLanguage,review:boolean) {
   }
   t.preparation=selected.slice(0,5)
   const documents=t.preparation.filter(r=>!/(?:签证|支付|报销|身份|护照|语言|食宿|预约|保险|症状|病程|问题|诉求|期望|目标|疑问|用药|过敏|药物|时间线|history|questions?|goals?|medicine|medication|allerg|symptom|concern|visa|passport|pergunt|objetivos?|sintomas?|medicament|gejala|ubat|obat|soalan|pertanyaan|alih bahasa)/i.test(r.title))
+    .filter(r=>lang!=='zh'&&lang!=='en'||!discussionTopic(r.title))
     .map(r=>r.title.replace(/^(?:如有|If available|Se tiver|Jika ada)\s*·\s*/i,''))
   const existing=documents.slice(0,2).join(tx('、',', ',', ',', ',', '))
-  const evidence=documents.find(d=>d.length<=80 && !notReady(d,review) && !/^(?:已有检查结果|Existing results|Resultados disponíveis|Hasil pemeriksaan yang ada|Keputusan ujian sedia ada)$/i.test(d) &&
+  const evidence=documents.find(d=>d.length<=80 && !notReady(d,review) && !conditional.test(d) && !/^(?:Existing results|Resultados disponíveis|Hasil pemeriksaan yang ada|Keputusan ujian sedia ada)$/i.test(d) &&
       !/(?:^如|^若|^已提交|^请|必|带齐|既往[和及]现在|个人|原件|身份|预约|[，；。:：;!?？]|^if |^bring |^se |^leve |^jika |^bawa )/i.test(d) &&
       /片|影像|报告|检查|镜检|病理|化验|病历|超声|记录|清单|分期|肿瘤|磁共振|MRI|CT|PET|ECG|X[- ]?ray|ultras|scan|image|report|record|slide|imaging|biop|pathol|patolog|laborat|hasil|laporan|ujian|imej|citra|sinar|pemeriksaan|gambar|rekod|catatan|laudo|exame|imagens|relató|radiograf|panorâm|ressonância/i.test(d))
   if(!t.requiredRecords || !conditional.test(t.requiredRecords) || notReady(t.requiredRecords,review) ||
+      /如果有“(?:已[有做]|现有|如有)|If you have “(?:existing|if available|your )/i.test(t.requiredRecords) ||
       precondition.test(t.requiredRecords) || unsafeAction.test(t.requiredRecords) || t.requiredRecords.length>275 ||
       /申请收费评估|缺项|缺少.{0,18}受理|请先确认可提供|^(?:Before (?:requesting|applying|a paid)|Tell us what records|请先说明手头有哪些资料)/i.test(t.requiredRecords)) {
     // A record already discussed in the preparation section is a useful
     // starting point. Never turn a work-up into a pre-visit requirement.
-    const start=evidence ? tx('如果有“'+evidence+'”，可先问它能否帮助解答你的问题。','If you have “'+evidence+'”, ask whether it can help answer your question. ',
+    const start=evidence ? tx('手头有'+evidence+'的话，可先请我们确认这些资料是否够用。','Tell us about any records you have. We can check whether the specialist needs “'+evidence+'” to review your case. ',
       'Se já tiver “'+evidence+'”, pergunte se isso ajuda a esclarecer sua dúvida. ',
       'Jika Anda memiliki “'+evidence+'”, tanyakan apakah informasi ini dapat membantu menjawab pertanyaan Anda. ',
       'Jika anda mempunyai “'+evidence+'”, tanya sama ada maklumat ini boleh membantu menjawab soalan anda. ') :
@@ -121,7 +196,11 @@ function reviewMaterials(t:Team,lang:PatientLanguage,review:boolean) {
   delete t.requiredTests
   t.optional=withoutInstructions(t.optional || '')
   t.background=withoutInstructions(t.background || '')
-  if(notReady(t.optional,review) || precondition.test(t.optional) || t.optional.length>200)
+  if((lang==='zh'||lang==='en')&&noPriorTesting(request)){
+    // Absence of tests is different from not uploading a file. Do not
+    // reintroduce a request for test reports through the optional list.
+    t.optional=lang==='zh'?'自己记录的症状变化或目前的用药清单':'Your own notes on symptoms or a list of current medicines'
+  }else if(notReady(t.optional,review) || precondition.test(t.optional) || !optionalList(t.optional,lang) || t.optional.length>200)
     t.optional=existing || tx('已有的检查报告或就诊记录。','Any test reports or visit notes you have.',
       'Laudos de exames ou registros de consultas anteriores.','Hasil pemeriksaan atau catatan kunjungan yang ada.',
       'Laporan ujian atau catatan lawatan yang ada.')
@@ -131,7 +210,7 @@ function reviewMaterials(t:Team,lang:PatientLanguage,review:boolean) {
 }
 
 
-function teamRoles(focus:string,lang:PatientLanguage):Material[]{
+export function teamRoles(focus:string,lang:PatientLanguage):Material[]{
   const tx=patientCopy(lang)
   return [
     [focus, tx('先听你描述情况，看已有结果，确定初诊最需要解决的问题。','Review symptoms and available results to identify the priority for the visit.',
@@ -316,6 +395,30 @@ export function clinicalLead(a:ReportContent,lang:PatientLanguage,topic?:string)
   return value
 }
 
+// The team list answers who to approach. A task belongs in the
+// description, and a role is not evidence of an appointment or extra fee.
+function roleLabel(title:string,work:string,lang:PatientLanguage){
+  if(lang==='zh'){
+    if(/(?:医生|医师|专员|协调员|技师|治疗师|护士|团队|科室|科)$/.test(title))return title
+    if(/^(?:多|跨)学科会诊$/u.test(title))return '多学科会诊团队'
+    if(/^麻醉与内科(?:风险)?评估$/u.test(title))return '麻醉科与内科团队'
+    const dept=title.match(/^(.{2,13}科)(?:专科)?(?:初诊|问诊|面诊|会诊|评估)$/u)
+    if(dept)return dept[1].replace(/科专科$/u,'科')+'医生'
+    if(/^(?:影像|影像资料|影像检查)(?:核对|判读|复核|解读)$/u.test(title))return '负责影像复核的医生'
+    if(/^麻醉(?:术前|与术前|与手术)?评估$/u.test(title))return '麻醉科医生'
+    if(/^康复.{0,6}(?:随访|指导|评估|训练)$/u.test(title))return '康复团队'
+    if(/^(?:行前|远程|线上|视频|书面).{0,12}(?:咨询|预约|沟通|意见)$/u.test(title)&&/受理|预约|提交方式|联系|是否接受/.test(work)&&
+      !/出具|判读|判断|决定|诊断|开具|制定/.test(work))return '就诊协调员'
+  }
+  if(lang==='en'){
+    if(/^(?:medical )?imag(?:ing|e) (?:review|interpretation)$/iu.test(title))return 'Clinician reviewing your scans'
+    if(/^ana?esthesia(?: and surgery)? assessment$/iu.test(title))return 'Anaesthesia team'
+    if(/^rehabilitation(?: and follow[- ]up| guidance| assessment)?$/iu.test(title))return 'Rehabilitation team'
+    if(/^(?:pre[- ]travel|remote|written|online|video) .*(?:consultation|booking|opinion)$/iu.test(title)&&/booking|accept|arrange|schedule/i.test(work)&&
+      !/assess|diagnos|prescribe|interpret|recommend/i.test(work))return 'Care coordinator'
+  }
+  return title
+}
 function completeTeam(a:ReportContent,focus:string,lang:PatientLanguage,review:boolean,topic?:string){
   const t=a.team
   const tx=patientCopy(lang)
@@ -328,7 +431,7 @@ function completeTeam(a:ReportContent,focus:string,lang:PatientLanguage,review:b
     // reviewed, without assigning a department or ordering a new examination.
     const testOnly = /^(?:MRI|CT|PET[- ]?CT|EBV DNA|[A-Z0-9-]{1,10}(?: (?:test|testing)|(?:病毒|基因|抗体|突变)?检测))$/.test(slot.title)
     const title = testOnly && lang==='zh' ? slot.title+'结果解读' :
-      testOnly && lang==='en' ? 'Review of '+slot.title+' results' : slot.title
+      testOnly && lang==='en' ? 'Review of '+slot.title+' results' : roleLabel(slot.title,slot.description,lang)
     if(i>=roles.length || missing(slot.title) || titleOnly.test(slot.title) && !/肿瘤|血液|骨科|全科|眼科|内科|外科|病理|放疗|康复/.test(slot.title) ||
       (review && interventionAtVisit(slot.description)) || notReady(slot.description,review) || copiedDraft.test(slot.title) || /(?:[0-9,]{3,}\+?\s*(?:例|人)|已安排|均会参与|已经为你|五道关|固定由|必须由|保证)/.test(slot.description) ||
       titles.has(title) || (review && /负责(?:手术|麻醉)|执行(?:放疗|手术)|每日照射|执行照射|放疗计划设计|全程治疗|术后|护理伤口|performs? surgery|delivers? radiation/i.test(slot.description)))continue
@@ -346,12 +449,16 @@ function completeTeam(a:ReportContent,focus:string,lang:PatientLanguage,review:b
     'Mulakan dengan seorang pakar jika soalan utama boleh dijawab. Bincangkan penilaian bersama jika pandangan lain boleh mengubah pilihan.')
 }
 
-function visitSteps(a:ReportContent,lang:PatientLanguage,focus:string,records:string) {
-  const {team:t,budget:b}=a
+export function visitActions(b:ReportContent['budget'],lang:PatientLanguage,focus:string,records:string) {
   const tx=patientCopy(lang)
   const phase=phaseCopy(visitStage(b),lang)
-  const review=!!(b.schedule?.reviewOnly||b.schedule?.planningOnly)
-  const priority=records && records.length<100 ? records:tx('已有报告','existing reports','laudos disponíveis','hasil yang tersedia','laporan sedia ada')
+  // A care direction can be a question or a proposed procedure, not an
+  // addressable department. Preparation labels may themselves be clauses,
+  // so only use short, specific record names in the contact instruction.
+  const contact=focus.length<30 && /(?:科|门诊|中心|团队|诊室)$/.test(focus)?focus:'接诊科室'
+  const concrete=records&&records.length<=60&&!conditional.test(records)&&!/[?？！。:：]/.test(records)
+  const share=concrete?'如有'+records+'，可先问清提交方式。':'问清手头的资料可以怎样提交。'
+  const priority=records && records.length<100 ? records:tx('病历','reports','laudos disponíveis','hasil yang tersedia','laporan sedia ada')
   const titles=[
     tx('联系门诊','Contact the clinic','Fale com o ambulatório','Hubungi klinik','Hubungi klinik'),
     tx('面诊与评估','See the specialist','Consulta e avaliação','Konsultasi dan evaluasi','Konsultasi dan penilaian'),
@@ -359,8 +466,8 @@ function visitSteps(a:ReportContent,lang:PatientLanguage,focus:string,records:st
     tx('衔接复查','Arrange follow-up','Organize a revisão','Atur jadwal kontrol','Atur susulan'),
   ]
   const steps=[
-    tx('可以先联系'+focus+'，说明主要困扰。如有“'+priority+'”，问清如何提交。确认预约和语言服务后再安排出发。',
-      'Ask about '+focus+' and explain your main concern. If you have '+priority+', ask how to share them. Confirm the appointment and language support before travelling.',
+    tx('先向'+contact+'说明最想解决的问题。'+share+'确认门诊日期和口译需求后再安排出行。',
+      'Tell the clinic what you want to discuss and ask how to share any records you have. Confirm your appointment and arrange an interpreter if needed before travelling.',
       'Procure '+focus+' e explique sua dúvida. Se tiver '+priority+', pergunte como enviar. Confirme a consulta e o apoio de idioma antes de viajar.',
       'Hubungi bagian '+focus+' dan jelaskan keluhan Anda. Jika ada '+priority+', tanyakan cara mengirimnya. Pastikan janji dan dukungan bahasa sebelum berangkat.',
       'Hubungi bahagian '+focus+' dan jelaskan masalah anda. Jika ada '+priority+', tanya cara menghantarnya. Sahkan temu janji dan bantuan bahasa sebelum bertolak.'),
@@ -376,27 +483,50 @@ function visitSteps(a:ReportContent,lang:PatientLanguage,focus:string,records:st
       'Tanyakan kapan Anda aman untuk pulang. Bawa rencana dan hasil tertulis, atur kontrol di daerah Anda, dan pastikan siapa yang bisa dihubungi bila gejala berubah.',
       'Tanya bila anda sesuai untuk pulang. Bawa pelan dan keputusan bertulis, atur susulan tempatan dan pastikan siapa yang boleh dihubungi jika gejala berubah.'),
   ]
+  return {titles,steps}
+}
+
+export function alignVisitSteps(a:ReportContent,lang:PatientLanguage,focus:string,records:string,request:string) {
+  const {team:t,budget:b}=a
+  const {titles,steps}=visitActions(b,lang,focus,records)
+  const review=!!(b.schedule?.reviewOnly||b.schedule?.planningOnly)
   const seen=new Set<string>()
   const decided=/签证或机票|手术日期已定|治疗方案已定|按既定|离院即可|回国等待|治疗方案确定|安排住院|开始治疗|返程机票|前往中国开始|开治后|治疗结束后直接|proceed (?:to|with) (?:treatment|surgery)|book flights|book travel|start treatment|ready to fly|return home to wait|receive your treatment|complete your course|iniciar tratamento|comenzar tratamento|jalani operasi|mulakan rawatan/i
   for (const [i,row] of t.timeline.entries()){
     const desc=row.description||''
-    if(i===0 && alignContactStep(row,lang)) {
+    if(i===0 && alignContactStep(row,lang,request)) {
       seen.add(row.description)
       continue
     }
     if((review && interventionAtVisit(row.title))||notReady(row.title,review)||/^第.+步|^(?:治疗与回国|准备期|领报告|开始治疗|去医院)$|^[0-4] *[.、·-]/.test(row.title)||row.title===row.time || (review && /手术|化疗|放疗|治疗|疗程|treatment|surgery|tratamento|rawatan|terapi/i.test(row.title)))row.title=titles[i]
-    if((review && interventionAtVisit(desc))||notReady(desc,review)||(review && /治疗后|术后|住院后|出院后|住院治疗|internação|inpatient treatment|after (?:treatment|discharge)/i.test(desc))||seen.has(desc)||decided.test(desc)||desc.length<(lang==='zh'?10:20)||
+    if((i===0&&/如有“(?:已有|现有|如有)|^可以先联系.+，说明主要困扰。|^Ask about .+ and explain your main concern\. If you have /i.test(desc))||
+      (review && interventionAtVisit(desc))||notReady(desc,review)||(review && /治疗后|术后|住院后|出院后|住院治疗|internação|inpatient treatment|after (?:treatment|discharge)/i.test(desc))||seen.has(desc)||decided.test(desc)||desc.length<(lang==='zh'?10:20)||
+      (i===1 && /包含|包括|覆盖|含有|\b(?:included|covers?|covered)\b/i.test(desc) && /不含|不包|除外|另付|另计|exclude|not (?:included|covered)|separate(?:ly)?/i.test(desc)) ||
       (i===0 && !conditional.test(desc) && /提交|准备|血液|影像|带|检查|资料|MRI|CT|病理|拍片|治疗记录|consent|arrange|report|medical records|scans?|bring|prepare|submit|send|levar|资料|siapkan|lengkap|hantar|bawa|sediakan|kumpul|reúna|prepare|envie/i.test(desc)) ||
       (i===3 && !/回国|返程|当地|回家|带回|return|home|local|pulang|balik|negara|para casa|país|regress|viagem/i.test(desc))) row.description=steps[i]
     seen.add(row.description)
   }
+  return titles.map((title,i)=>({title,description:steps[i]}))
 }
 
 
-function decisionPoint(a:ReportContent,lang:PatientLanguage) {
+export function decisionPoint(a:Pick<ReportContent,'budget'>,lang:PatientLanguage,request='') {
   const b=a.budget,stage=visitStage(b)
   const tx=patientCopy(lang)
   const topic=[b.disease,b.standard].join(' ')
+  if((lang==='zh'||lang==='en') && (stage==='consultation'||stage==='planning') &&
+    opinionService.test(b.standard)){
+    const images=/影像|核磁|扫描|片子|\b(?:MRI|CT|PET|scans?|images?|imaging)\b/i
+    const pathology=/活检|病理|biops|patholog|histolog/i
+    if(images.test(request) && pathology.test(request) && !caseFacts(request).noSpecimen &&
+      !/(?:没有|未做|无|没有做过).{0,6}(?:影像|病理|核磁|活检)|\b(?:no|without|haven't|not (?:had|yet))\b[^.,;!?]{0,28}\b(?:scan|imaging|MRI|CT|pathology|biopsy|slides?)\b/i.test(request))
+      return lang==='zh'
+        ? '影像和病理报告能否回答你选择治疗时的疑问，会影响是否需要复看原片或切片。预约时可先问清复阅的安排和费用。'
+        : 'The specialist may need the original images or slides if the scan and biopsy reports leave a treatment question open. Ask whether a separate review would change the advice and what it would cost.'
+    return lang==='zh'
+      ? '可以请医生说明哪些结论与原来的意见一致。如果建议不同，问清是哪项结果改变了判断、是否需要补查。'
+      : 'Ask where the specialist agrees with the earlier opinion. If the advice differs, find out which finding changed the recommendation and whether further tests would help.'
+  }
   if(stage==='cell')return tx('既往治疗和当前检查结果是否符合所考虑产品的使用条件，需要血液科逐项判断。','A haematologist needs to check whether your previous treatment and current findings meet the criteria for the product being considered.',
     'Um hematologista precisa avaliar se os tratamentos anteriores e os resultados atuais atendem aos critérios do produto considerado.',
     'Dokter hematologi perlu menilai apakah riwayat pengobatan dan hasil saat ini memenuhi kriteria produk yang dipertimbangkan.',
@@ -437,6 +567,15 @@ const nextStepBenefit = /专业(?:版|报告|评估)|收费评估|付费|(?:prof
 const sold = /精确报价|准确报价|保证|锁定|精准费用|精准报价|专属通道|直接支付|升级后再确认|准确(?:率|到)|[±%％]|快速出具|无须等待|当天出|优先预约|guarantee|exact (?:cost|quote|fee)|fixed quote|precise cost|preço exato|valor exato|biaya pasti|kos tepat/i
 const tiedToTreatment = /住院天数|住院安排|手术费|手术耗材|治疗费用取决|手术和麻醉|麻醉方式|住院时间|治疗次数|放疗次数|放疗计划|手术入路|手术方式|住院与|质子放疗费|implants?|anaesthesia|surgical fees?|length of (?:your )?(?:hospital|inpatient) stay|radiation sessions|tempo de internação|internação|rawat inap|tempoh kemasukan/i
 
+// A budget assumption can describe the service, but cannot establish a
+// patient preference for that service. Keep any actual cost conditions.
+export function neutralQuote(t:Team,lang:PatientLanguage){
+  if (lang==='zh' && t.quoteNote)t.quoteNote=t.quoteNote
+    .replace(/(?:目前只能|暂时)?按(?:你|您)(?:所)?(?:询问|指定|选择|要求)的/g,'按')
+  if (lang==='en' && t.quoteNote)t.quoteNote=t.quoteNote
+    .replace(/\b(?:you (?:chose|selected|specified|requested)) (.+?) (?:as|for) (?:this|the) (?:budget|estimate)\b/gi,'This estimate assumes $1')
+}
+
 export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,request=report.need,enquiry=false) {
   const a=report.aning
   const {budget:b,team:t}=a
@@ -444,7 +583,7 @@ export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,reques
   const tx=patientCopy(lang)
   const stage=visitStage(b)
   const review=stage==='consultation'||stage==='planning'
-  const {existing:records,evidence}=reviewMaterials(t,lang,review)
+  const {existing:records,evidence}=reviewMaterials(t,lang,review,request||'')
   // A stand-alone intake topic clarifies a generic archived heading. It does
   // not change the diagnosis, what was priced or the clinical record.
   const catalog=review && request ? consultationLabel(request,lang) : undefined
@@ -454,7 +593,7 @@ export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,reques
     (requested && requested===own && /^(?:牙科|脊柱外科|神经外科|心内科与心胸外科|Dentistry|Spine surgery|Neurosurgery|Cardiology and cardiothoracic surgery)$/i.test(b.disease))) ? catalog:undefined
   const heading=own || (topic && requested)
   const focus=heading || tx('相关专科','the relevant specialty','a especialidade indicada','spesialis terkait','pakar yang berkaitan')
-  const concern=decisionPoint(a,lang)
+  const concern=decisionPoint(a,lang,request)
   const item=keyItem(b,lang)
   const available=tx('有检查结果可以先提供，没有做过检查也可以先咨询。医生会根据你的情况判断下一步。',
     'Share any results you have. You can ask for a first appointment even without tests. The clinician can then advise on the next step.',
@@ -463,7 +602,14 @@ export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,reques
     'Kongsi keputusan yang ada. Anda boleh bertanya tentang lawatan pertama walaupun belum menjalani ujian. Doktor akan menasihati anda tentang langkah seterusnya.')
   const oral=preservationVisit([request,b.standard,b.disease].join(' ')) ?
     dentalDecision(lang,[request,b.standard,b.disease].join(' ')):undefined
-  if(enquiry||receiptClaim.test(b.message)||notReady(b.message,review)||b.message.length<(lang==='zh'?29:68)||/^(?:Worth |Vier |Awab[, ]|这位患者|Ainda não dá para|暂(?:时)?无法|现在还无法|无法确定)|^不能确定|收费口径|唯一的前提|初诊可完成|确认能否接诊并获取|your eligibility (?:is|has been) confirmed|十分可行|我建议您先|唯一前提|前提是先|先做完|一律|诊断已经明确|唯一可行|无法判断是否适合来华|没有资料就|需先补|优先补齐|先拿到|你已带|你已经上传|资料显示你已|必须先|患者主诉|先完成.+再|cannot assess whether|cannot travel|cannot come to China|needs a diagnosis first|ke China hanya selepas/i.test(b.message) ||
+  if(!enquiry && !a.alert && b.message && repeatsService(b.message,b.standard)){
+    const start=visitOpening(b,stage,focus,lang,request)
+    const lead=clinicalLead(a,lang,request)
+    const purpose=lead && !notReady(lead,review) && !repeatsService(lead,b.standard) ? lead : start.intro
+    const rest=b.message.split('\n').slice(1).join('\n')
+    b.message=purpose+'\n'+(rest||start.priority)
+  }
+  if(enquiry||receiptClaim.test(b.message)||notReady(b.message,review)||needsAntecedent(b.message,lang)||b.message.length<(lang==='zh'?29:68)||/^(?:Worth |Vier |Awab[, ]|这位患者|Ainda não dá para|暂(?:时)?无法|现在还无法|无法确定)|^不能确定|收费口径|唯一的前提|初诊可完成|确认能否接诊并获取|your eligibility (?:is|has been) confirmed|十分可行|我建议您先|唯一前提|前提是先|先做完|一律|诊断已经明确|唯一可行|无法判断是否适合来华|没有资料就|需先补|优先补齐|先拿到|你已带|你已经上传|资料显示你已|必须先|患者主诉|先完成.+再|cannot assess whether|cannot travel|cannot come to China|needs a diagnosis first|ke China hanya selepas/i.test(b.message) ||
     (oral && !/牙[髓根]|根管|保(?:住|留|牙)|龋|拔牙|充填|endodont|root canal|pulp|restor|salur(?:an)? akar|restaur|canal|mempertahankan|diselamatkan/i.test(b.message))){
     const decision = enquiry || receiptClaim.test(b.message) ? undefined : recoverPurpose(b,lang,text=>notReady(text,review))
     if(oral){
@@ -515,6 +661,7 @@ export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,reques
     ).join(lang==='zh'?'':' ').trim()
   }
   if(!t.costFactors || unsound(t.costFactors))delete t.costFactors
+  neutralQuote(t,lang)
   if(unsound(t.quoteNote)||t.quoteNote===t.costFactors||
       (!review && /(?:本次|此处|这里|预算|明细)(?:估算|费用)?(?:只|仅)(?:含|做|列|为|涉及|涵盖|覆盖|包括)?(?:评估|初诊|门诊|咨询)|(?:covers?|includes?) only (?:an? |the )?(?:consultation|initial visit|assessment)/i.test(t.quoteNote || '')) ||
       (b.medical?.some(r=>r.cny) && /仅列服务范围|只说明服务范围|only (?:lists?|describes?) the (?:service )?scope/i.test(t.quoteNote || '')))t.quoteNote=tx('确认方案后，可请医院在书面报价中分别写清包含项目、另收条件和自付金额。',
@@ -523,7 +670,19 @@ export function alignCarePlan(report:GeneratedReport,lang:PatientLanguage,reques
     'Setelah rencana disepakati, minta rincian tertulis mengenai cakupan, syarat biaya tambahan, dan jumlah yang Anda bayar.',
     'Selepas pelan dipersetujui, minta sebut harga bertulis dengan perkara yang disertakan, syarat caj tambahan dan jumlah bayaran anda.')
   completeTeam(a,focus,lang,review,topic)
-  visitSteps(a,lang,focus,records)
+  const remote=!urgent && !a.alert && (lang==='zh'||lang==='en') && asksForRemoteReview(request||'')
+  if(remote && (lang==='zh'||lang==='en')){
+    const answer=reviewBeforeTravel(lang)
+    const clean=b.message.split('\n').map(paragraph=>paragraph.split(/(?<=[。！？])|(?<=[.!?])\s+/)
+      .filter(s=>s.trim()&&!promisesRecordReview(s)).join(lang==='zh'?'':' ')).filter(Boolean)
+    const addressed=clean.some(s=>s.includes(answer)||/能否(?:提前|先|行前)(?:看|复核|评估)|是否(?:接受|支持|能在).{0,10}(?:行前|远程)|whether.{0,32}(?:review|assess).{0,50}(?:advance|before|remotely)/i.test(s))
+    if(!addressed || promisesRecordReview(b.message)){
+      if(!addressed)clean.splice(1,0,answer)
+      b.message=clean.join('\n')
+      report.treatment=b.message
+    }
+  }
+  alignVisitSteps(a,lang,focus,records,remote?request||'':'')
   if(t.family && (notReady(t.family,review)||t.family.length>310))t.family=b.guide?.family[1][1]||available
   if(report.disclaimer)report.disclaimer=b.uncertainty
   if(Array.isArray(report.advantages))report.advantages=[{label:b.standard,value:b.standardNote}]

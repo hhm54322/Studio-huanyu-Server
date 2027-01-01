@@ -23,6 +23,29 @@ test('the price question can target a review even when surgery was advised, defe
   }
 })
 
+test('bind the amount to the requested service across narrative, visits and treatment options',()=>{
+  for(const s of [
+    'We were offered an operation and radiotherapy. What would a first visit cost?',
+    'My specialist discussed surgery and medication. What would I pay for that consultation?',
+    'They mentioned chemotherapy and surgery. Can I get a second opinion? Would that visit cost much?',
+    '医生提到手术和放疗，暂时拿不定主意。想请专科医生再看看，初诊费多少？',
+    'My dentist suggested implants. What would we pay for an assessment?',
+  ]){
+    assert(assessmentRequested(s),s)
+    assert(!treatmentBudgetRequested(s),s)
+  }
+  for(const s of [
+    'What should we expect to pay for a hip replacement including the hospital stay?',
+    'Could I have dental implants? What will I be charged for the treatment?',
+    'One dentist mentioned All on 6. What would we pay for that in China?',
+    'What would it cost to have All‑on‑4 in one jaw?',
+    'What will the specialist visit cost? What would I pay for surgery as well?',
+  ]){
+    assert(treatmentBudgetRequested(s),s)
+    assert(!assessmentRequested(s),s)
+  }
+})
+
 test('a deferred booking is distinct from a request for an estimate of treatment',()=>{
   for(const text of [
     '还没做过手术，想了解手术费。','还没决定，想咨询换膝盖要多少钱？','看诊后再说，暂时不安排手术，手术要花多少钱？',

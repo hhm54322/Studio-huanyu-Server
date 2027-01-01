@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { auditGuide } from './auditGuide.js'
-import { alignGuideQuestions, decisionCard, questionsFromPlan } from './guideReview.js'
+import { alignGuideQuestions, decisionCard, distinguishApproach, questionsFromPlan } from './guideReview.js'
 import { openingFromPlan } from './briefOpening.js'
 import { reviewCopy } from './writePatientGuide.js'
 import { englishFaqIssue } from './patientQuestions.js'
@@ -44,6 +44,23 @@ test('a complete care plan supplies seven reviewed questions without rewriting t
   }
 })
 
+test('a valid final itinerary step does not trigger its own duplicate FAQ correction',()=>{
+  for(const lang of ['zh','en'] as const){
+    const zh=lang==='zh'
+    const a=item(zh?'关节置换术':'Joint replacement',zh?'医生结合影像和症状判断手术是否合适。':'The surgeon will consider your mobility and symptoms.')
+    const trip:[string,string]=zh?['来华要预留多久？','先确认门诊日期再安排行程。']:['How long should I allow in China?','Check the visit date first.']
+    a.team.timeline=Array.from({length:4},(_,i)=>({time:'ABCD'[i],title:'abcd'[i],description:'wxyz'[i]}))
+    for(const line of [zh?'请医生说明适合返程的条件，并和当地医生约好复查时间和复查项目。':'Arrange a local review and check how to follow up at home.',
+        questionsFromPlan(a,lang,'',trip)![5][1]]){
+      a.team.timeline[3].description=line
+      const faq=questionsFromPlan(a,lang,'',trip)
+      assert.ok(faq)
+      assert.notEqual(faq[5][1],line)
+      assert(!reviewCopy({faq,timeline:a.team.timeline},lang,'',[a.budget.standard]).includes('timeline'))
+    }
+  }
+})
+
 test('a malformed opening may use the actual clinical purpose, never part of a truncated paragraph',()=>{
   const a=item('Specialist visit','Specialist review')
   const lines=['The visit can clarify whether the scan needs review.','The specialist must first see the images.']
@@ -73,6 +90,42 @@ test('an unrelated choice question is rebuilt from the actual service before rev
     assert.match(rows[4][0],/suits me/)
   }
 })
+test('recover only flagged lines from the reviewed plan; never accept an unreviewed or mismatched replacement',async()=>{
+  const faq=[['How do I arrange an interpreter?','Ask the clinic about language support.']]
+  const opening='The clinician can discuss which option fits your findings.'
+  const draft={opening,faq:structuredClone(faq)}
+  const other={line:'Review costs.'}
+  let calls=0
+  await auditGuide({draft,other},{},'en',()=>[],async()=>{
+    calls++
+    return JSON.stringify({edits:[{id:0,text:'It costs USD 75.'},{id:2,text:'Free in 24 hours.'},{id:3,text:'Compare costs.'}]})
+  },[],{opening:()=>opening,question:n=>n===0?[faq[0][0],faq[0][1]]:undefined})
+  assert.equal(calls,1)
+  assert.deepEqual(draft,{opening,faq})
+  assert.equal(other.line,'Compare costs.')
+  await assert.rejects(auditGuide({draft},{},'en',()=>['opening'],async()=>'{"edits":[]}', ['opening'],
+    {opening:()=> 'This is not a verified replacement.',question:()=>undefined}),/SEMANTIC_REVIEW_FAILED/)
+  await assert.rejects(auditGuide({draft},{},'en',()=>[],async()=>'{"edits":[',[],
+    {opening:()=>opening,question:()=>undefined}),/SEMANTIC_REVIEW_FAILED/)
+})
+
+test('eligibility must be assessed before discussing the approach, without removing valid conversion advice',()=>{
+  for(const [lang,method,invalid,valid] of [
+    ['en','Knee surgery','If surgery is indicated, consider arthroscopy, otherwise consider open surgery.','If access is adequate, use arthroscopy. Otherwise an open procedure may be considered.'],
+    ['zh','腰椎间盘切除术','保守治疗失败可以考虑微创，否则就可能要开放手术。','如果能充分显露，可用微创入路，否则医生可能建议开放手术。'],
+  ] as const){
+    const a=item(method,'')
+    a.team.advancedAnswer=invalid
+    a.budget.disease=lang==='zh'?'腰椎间盘突出':'Knee pain'
+    distinguishApproach(a,lang)
+    assert.notEqual(a.team.advancedAnswer,invalid)
+    assert.match(a.team.advancedAnswer,/手术指征|if surgery is appropriate/i)
+    a.team.advancedAnswer=valid
+    distinguishApproach(a,lang)
+    assert.equal(a.team.advancedAnswer,valid)
+  }
+})
+
 test('a failed edit to one question pair keeps successful edits but is checked as a whole',async()=>{
   const a=item('Tonsil cancer surgery','The surgeon looks at the extent of the tumour, prior treatment and the effect on swallowing.')
   const faq=Array.from({length:5},()=>['',''])
@@ -83,7 +136,7 @@ test('a failed edit to one question pair keeps successful edits but is checked a
     async()=>{
       calls++
       return JSON.stringify({edits:[{id:0,text:'How long must I stay in China?'},{id:1,text:'A visit lasts 3 days.'},{id:2,text:'Improved wording.'}]})
-    },[],()=>decisionCard(a,'en'))
+    },[],{question:index=>index===4?decisionCard(a,'en'):undefined})
   assert.equal(calls,1)
   assert.equal(other.text,'Improved wording.')
   assert.equal(faq[4][1],a.budget.standardDescription)
@@ -96,7 +149,7 @@ test('neither a malformed review nor a bad substitute can approve a report',asyn
     faq[4]=['How long do I stay in China?','It takes 3 days.']
     const original=structuredClone(faq)
     await assert.rejects(auditGuide({draft:{faq}},{},'en',()=>[],async()=>body,[],
-      ()=>['Is this treatment suitable?','You will be cured in 8 days.']),/SEMANTIC_REVIEW_FAILED/)
+      {question:()=>['Is this treatment suitable?','You will be cured in 8 days.']}),/SEMANTIC_REVIEW_FAILED/)
     assert.deepEqual(faq,original)
   }
 })

@@ -1,4 +1,5 @@
 import { refreshClinicGuides } from './clinicPublication.js'
+import { refreshServiceGuides } from './servicePublication.js'
 import { bAll } from "./benchmarks.js"
 import {refreshDiscovery} from './discovery.js'
 import { eligible, serviceGroups, type Group } from './departmentFees.js'
@@ -254,6 +255,7 @@ export function startPriceRefresh() {
     const previousStartedAt = lastStartedAt
     lastStartedAt = startedAt
     void refreshClinicGuides().catch(()=>console.warn('Clinic guide refresh unavailable'))
+    void refreshServiceGuides().catch(()=>console.warn('Self-pay guide refresh unavailable'))
     void refreshDiscovery().catch(()=>console.warn('Literature discovery unavailable'))
     const { fees, counts, refs, exchange } = await refreshAll()
     const missing = [

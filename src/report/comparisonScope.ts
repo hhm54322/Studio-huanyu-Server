@@ -36,7 +36,7 @@ export function evaluationOnly(standard: string) {
   return !intervention.test(opinion)
 }
 
-const opinionService = /第二(?:诊疗|诊断|医疗)?意见|二次诊疗意见|second[- ](?:medical )?opinion|segunda opini[ãa]o|(?:pendapat|opini|pandangan) (?:medis |perubatan )?kedua/i
+export const opinionService = /第二(?:诊疗|诊断|医疗)?意见|二次诊疗意见|second[- ](?:medical )?opinion|segunda opini[ãa]o|(?:pendapat|opini|pandangan) (?:medis |perubatan )?kedua/i
 export function requestedOpinion(request:string, need?:string|null) {
   if (treatmentBudgetRequested(request) || /(?:不想|不需要|不要|不考虑|不用|no |without )(?:听取|获取|an? )?(?:第二(?:诊疗)?意见|second[- ]opinion)/i.test(request)) return false
   return need==='second_opinion' || positiveRequests(request).some(clause =>

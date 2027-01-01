@@ -52,7 +52,14 @@ const price = z.preprocess(
     .refine(([lo, hi]) => lo <= hi)
     .nullable(),
 )
-const cny = price.refine(
+// An incomplete comparison is unpriced. A nonempty damaged charge in the
+// medical ledger is different: request that charge, never lose its bounds
+// by interpreting a malformed array as an explicit null.
+const cny = z.preprocess(value=>{
+  if(Array.isArray(value)&&value.some(x=>x!==null&&x!==undefined&&x!=='')&&
+    (value.length!==2||value.some(x=>x===null||x===undefined||x==='')))return undefined
+  return value
+},price).refine(
   (r) => !r || r.every((v) => v === Math.round(v * 100) / 100),
   '按人民币元填写，最多保留两位小数。',
 )
@@ -222,7 +229,8 @@ export const team = z.object({
   hospitals: z.array(hospital).min(1).max(3),
   selection: text,
   roles: z.array(material).length(5),
-  support: z.array(doctor).min(1).max(4),
+  // Preserved for the stored report format. New previews need no roster.
+  support: z.array(doctor).max(4).default([]),
   timeline: z.array(step).length(4),
   duration: text,
   preparation: z.array(material).length(5),

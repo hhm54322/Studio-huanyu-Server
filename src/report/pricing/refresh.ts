@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
@@ -55,8 +56,19 @@ export class SourceStore<T extends Checked> {
     return this.eligible(id, row) && state.publication === snapshot(id, row) ? row : null
   }
 
-  // The only operation exposed to report lookups. No network callback, no
-  // joining a refresh, and no reuse of a different process's in-memory state.
+  // The synchronous saved-report projection reads exactly the same checked
+  // publication as generation. A shipped observation is only an initial
+  // seed. Never resurrect it after a withdrawal or an incompatible revision.
+  local(id:string, seed?:T):T|null {
+    if(!validId(id))return null
+    try {
+      return this.publishedValue(id,JSON.parse(readFileSync(join(this.dir(),id+'.json'),'utf8')))
+    } catch(e) {
+      return (e as NodeJS.ErrnoException).code==='ENOENT'&&seed&&this.eligible(id,seed) ? structuredClone(seed) : null
+    }
+  }
+
+  // No network callback, joining a refresh or sharing process state.
   async get(id: string): Promise<T | null> {
     if (!validId(id)) return null
     try {

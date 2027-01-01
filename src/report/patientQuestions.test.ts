@@ -1,11 +1,49 @@
 import test from 'node:test'
 import { companionAdvice } from './guideReview.js'
 import assert from 'node:assert/strict'
-import { patientQuestions, answerIssue, faqIssue, englishFaqIssue } from './patientQuestions.js'
-import { impliesPrerequisite, visitConfirmedByProvider } from './guideCards.js'
+import { asksForRemoteReview, patientQuestions, answerIssue, faqIssue, englishFaqIssue, unsupportedNarrativeNumber } from './patientQuestions.js'
+import { alignContactStep, impliesPrerequisite, promisesRecordReview, visitConfirmedByProvider } from './guideCards.js'
 import { catalogueExample, bindPackage } from './quoteContext.js'
 import { reviewCopy } from './writePatientGuide.js'
 import { auditGuide } from './auditGuide.js'
+
+test('separate a remote enquiry from a confirmed medical service, including on reopened itineraries',()=>{
+  for(const [lang,request,step] of [
+    ['zh','出发前能不能帮忙复核影像结果？','把核磁片子直接发给医生先看，能提前判断是否符合条件。'],
+    ['en','Can the doctor review my tests before I travel?', 'Send your scans to the doctor for review.'],
+    ['en','Would a video consultation be possible?', 'The team can review your records remotely.'],
+  ] as const){
+    assert(asksForRemoteReview(request),request)
+    assert(promisesRecordReview(step),step)
+    const row={title:'',description:step}
+    assert(alignContactStep(row,lang))
+    assert(!promisesRecordReview(row.description))
+    assert.match(row.description,/是否接受|whether the clinic accepts/)
+    const before={...row}
+    alignContactStep(row,lang,request)
+    assert.deepEqual(row,before)
+  }
+  for(const text of ['我想先到门诊评估。','没有片子，过去前需要做检查吗？','我不需要线上会诊。','Can I book a visit in advance?','I have a written report.'])
+    assert(!asksForRemoteReview(text),text)
+  for(const doc of ['MRI','DICOM','CT','报告','病历','化验单','切片']){
+    assert(asksForRemoteReview('可以把'+doc+'传给医生听听意见吗？'))
+    assert(!asksForRemoteReview('能不能把'+doc+'带到门诊，请医生当面看一下？'))
+    assert(!asksForRemoteReview('我不想发给医生看'+doc+'，可以直接去门诊吗？'))
+  }
+  for(const doc of ['MRI','biopsy slides','test results','scans','past records']){
+    assert(asksForRemoteReview('How do I forward my '+doc+' for feedback?'))
+    assert(!asksForRemoteReview('Can I upload my '+doc+' to register for the appointment?'))
+    assert(!asksForRemoteReview('I would rather not share my '+doc+' for a remote review.'))
+  }
+  assert(asksForRemoteReview('我不想跑空，但可以把检查报告先发过去请医生看看吗？'))
+  assert(asksForRemoteReview('不想白跑一趟，能否上传既往病历请医生先看看？'))
+  assert(asksForRemoteReview("I don't know if I can send a scan and get an opinion."))
+  assert(!asksForRemoteReview('Can I send my records for a consultation when I arrive?'))
+  assert(!asksForRemoteReview('Can I bring my MRI in person for a review?'))
+  assert.deepEqual(patientQuestions('吃过药还是没好转，多少治疗费？').map(v=>v.name),['cost'])
+  assert.deepEqual(patientQuestions('先手术还是先放疗？').map(v=>v.name),['choice'])
+  assert.deepEqual(patientQuestions('What should I expect to pay? Do I have to fly back a second time?').map(v=>v.name),['visits','cost'])
+})
 
 test('medication instructions become a concrete action for the companion without losing unrelated advice',()=>{
   for (const lang of ['zh','en'] as const) {
@@ -57,6 +95,8 @@ test('records are useful, never a blanket barrier for first consultation', () =>
   for (const v of [
     '第一步是把切片、影像和过往的检查报告带齐。',
     '先完成全部检查再来华。',
+    '先完成分期和病理，才能申请初诊。',
+    '出发前必须先完成影像检查。',
     '来华前必须准备齐全。',
   ])
     assert.ok(impliesPrerequisite(v), v)
@@ -65,6 +105,8 @@ test('records are useful, never a blanket barrier for first consultation', () =>
     '不用先做完检查，可以先约初诊。',
     '如有报告可以带来。',
     '到院后医生再决定是否补做检查。',
+    '先完成复核与分期，再决定是否放疗。',
+    '门诊先完成影像评估，再按需要安排治疗。',
   ])
     assert.ok(!impliesPrerequisite(v), v)
 })
@@ -338,6 +380,26 @@ test('review flags accounting instructions and passive booking notices without c
     assert.equal(copy.teamCopy.background,clinical)
     assert.equal(copy.budgetCopy.costAdvice,cost)
     assert.equal(copy.hospitals[0].international,contact)
+  }
+})
+
+test('paired anatomy and pathology identifiers preserve order, endpoints and context across the report',()=>{
+  for(const [source,restated,wrong] of [
+    ['C5/6 disc','C5–C6','C5/7'],
+    ['Lumbar level L3-L4','L3/4','L3/S4'],
+    ['影像提示 T12/L1 突出','T12-L1','T12/1'],
+    ['L5-S1 disc protrusion','L5/S1','L5-S2'],
+    ['病理 Gleason 3 + 4','Gleason score 3+4','Gleason 4+3'],
+    ['Gleason score 4+5','格里森评分 4＋5','Gleason 5+4'],
+  ]){
+    const scope=source+' '+wrong
+    assert(!unsupportedNarrativeNumber(restated,scope,source),source)
+    for(const value of [wrong,'CNY '+restated,restated+' 7 mg',restated+' 5 days',restated+' 90%',restated+' 4+5'])
+      assert(unsupportedNarrativeNumber(value,scope,source),value)
+    const opening='可以请专科医生复核 '+restated+' 对治疗选择的影响。'
+    const faq=Array.from({length:7},(_,i)=>['问题','内容'])
+    faq[3]=['如何选择专科？','请专科结合 '+restated+' 和现有检查说明下一步。']
+    assert(!reviewCopy({faq,opening},'zh',source).some(k=>k==='opening'||k==='faq'),restated)
   }
 })
 

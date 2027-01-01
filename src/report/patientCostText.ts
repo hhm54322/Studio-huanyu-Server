@@ -12,9 +12,21 @@ export function definiteLargest<T extends { cny: readonly number[] | null }>(row
 // and variation in a price are not evidence of relative expense.
 export const expenseRanking = /大头|较主要(?:的?一项|费用|开支|支出)|(?:费用|开支|支出|花费|占比|金额)(?:的|通常)?(?:最大|最高)|最大(?:一项|项|(?:的|潜在)?(?:开支|支出|费用|花费|开销|一笔))|预算[里中]最大的|(?:是|为|占)(?:这次|本次)?主要(?:开支|费用|支出|开销|一项)|主要(?:开支|费用|支出|花费)(?:预计|通常)?(?:集中)?(?:在|为|是)|占比最高|\b(?:(?:largest|biggest|main|major|highest)(?: (?:expected|likely|medical|uncertain|controllable|overall|single|hospital|potential|future|priced|estimated|treatment)){0,3} (?:costs?|items?|expenses?|charges?|share|part|spend(?:ing)?|fees?)|most expensive|maior (?:custo|despesa|parcela)|terbesar|paling besar)\b/i
 
+// The main bill may have a known largest item. Conditional services are
+// outside that comparison, so don't rank them as though they were priced.
+export function describeExtraCosts(text:string,locale:string) {
+  if(locale==='zh')return text
+    .replace(/(?:最贵|最高|最大)(?:的|一笔)?(?:额外|附加|新增|另付|额外增加)(?:开支|费用|支出)(?:通常|可能|预计)?(?:来自|包括|是|为)/g,'额外费用可能来自')
+    .replace(/(?:额外|另收|附加|新增)(?:费用|开支|支出)(?:中|里)?(?:最贵|最高|最大)(?:的|一项)?(?:可能|通常)?(?:来自|包括|是|为)/g,'额外费用可能来自')
+  if(locale==='en')return text
+    .replace(/\b(?:the )?(?:biggest|highest|largest|most expensive) (?:potential |possible |likely )?(?:extra|additional|optional) (?:costs?|charges?|fees?|expenses?) (?:usually |typically |may |can )?(?:comes? from|include[sd]?|are|is)\b/gi,'Additional costs may include')
+  return text
+}
+
 // Overlapping ranges cannot establish a ranking. Preserve the cost driver
 // and any conditions, without presenting an unpriced service as included.
 export function removeUnfoundedRanking(text:string, locale:string) {
+  text=describeExtraCosts(text,locale)
   if(!expenseRanking.test(text))return text
   if(locale==='zh')return text
     .replace(/(^|[。；，])最大一笔未知(?:花费|开支|费用)(?:是|为)([^。，；]{2,31})(?=[。；，]|$)/g,'$1如需$2，请先了解具体费用')
@@ -397,6 +409,7 @@ export function patientEstimate(text:string,field?:string) {
 export function patientCostText(text: string, field: string | undefined, locale: string) {
   if (!field || (locale !== 'zh' && locale !== 'en') ||
       ['name','patientName','need','item','url','chiefComplaint','careNeedOther'].includes(field))return text
+  if(budgetFields.has(field))text=describeExtraCosts(text,locale)
   const aside = accountingAside(text,locale)
   if (!(aside || budgetFields.has(field) || (field==='upgrade' && /化疗增量|放疗增量/.test(text)) || otherFields.has(field) && (finance.test(text) || (field==='note' && /跨度(?:依据|来自)/.test(text)) || (field==='faq' && /化疗增量|假设增量|相应增量|大头|最大项/.test(text))))) return text
   // Only rewrite a billing qualification on a priced line. Preserve clinical

@@ -122,7 +122,7 @@ test('new and reduced section requests keep one scope, one language and the appl
       assert.match(cards,/可选项缺依据就省略/)
     }
     for (const [section, fields] of [
-      ['budget',['medical','extras']],['hospitals',['selection']],['pathway',['duration']],
+      ['budget',['medical','extras']],['hospitals',['hospitals']],['pathway',['duration']],
     ] as const) {
       for (const system of [prompt(section),prompt(section,[...fields])]) {
         assert.match(system,/comparisonScope/)
@@ -145,7 +145,7 @@ test('new and reduced section requests keep one scope, one language and the appl
     assert.match(narrow,/不能仅凭患者带了资料/)
     assert.doesNotMatch(narrow,/living|reminders|行程天数|签证保险/)
     assert.doesNotMatch(prompt('budget',['reminders']),/医疗费总额|alternativeCny|living按|medical只列/)
-    assert.doesNotMatch(prompt('hospitals',['selection']),/hospitals列出|doctors|询价条件|职责/)
+    assert.doesNotMatch(prompt('hospitals',['hospitals']),/\bselection\b|岗位分配|职责名单/)
     assert.doesNotMatch(prompt('pathway',['duration']),/preparation|医生姓名|升级|付费评估/)
   }
 })
@@ -428,7 +428,7 @@ test('catalogue terms in either language lead to the same clinical question with
 test('the same visit purpose constrains the original request and narrow repairs', () => {
   for (const locale of ['zh','en'] as const) for (const key of ['pathway','hospitals','budget'] as const) {
     const args={locale,key,urgent:false,count:2,fixedCentres:true,example:false,correction:''}
-    for (const fields of [undefined, key==='budget'?['medical']:key==='pathway'?['timeline']:['selection']]) {
+    for (const fields of [undefined, key==='budget'?['medical']:key==='pathway'?['timeline']:['hospitals']]) {
       const treatment=sectionPrompt({...args,treatment:true,fields})
       const assessment=sectionPrompt({...args,assessmentOnly:true,fields})
       assert.match(treatment,/按治疗实施估算/)

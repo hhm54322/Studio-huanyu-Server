@@ -10,10 +10,11 @@ const carbon=/重离子|碳离子|(?:heavy|carbon)[ -]?ion|(?:íons?|feixe) de c
 const tooth=/种植牙|植体|牙(?:科|齿|列|弓|冠|桥)|缺牙|义齿|半口|全口|单颌|下颌|上颌|全颌|穿颧|All[\s‐‑–—-]*on[\s‐‑–—-]*[46]|dental|teeth|tooth|jaw|dent[aá]ri|dentes?|gigi|rahang|mandibular|full[- ]arch/i
 export const immediateLoad=/即刻(?:负重|负载|承重|修复)|immediate[- ](?:loading|load|function)|carga imediata|(?:beban|pembebanan) (?:langsung|segera|serta[- ]merta)/i
 const atOnce=/一(?:趟|次|天)(?:性)?(?:就能|可|能|即可)?完成|当天(?:就能|可|能|即可)?(?:完成|戴上永久)|same[- ]day (?:completion|permanent)|complet(?:e|ed|ion) in one (?:visit|trip)|conclu[íi].{0,16} numa só visita|selesai (?:dalam )?satu (?:lawatan|kunjungan)/i
+const collapsedJourney=/(?:一[次趟]|同一)(?:行程|旅程|入境|来华|赴华|到院|来院|次出行|次行程)(?:之内|内|中|就|可|就能|即可|全都|全部|有望|可以|能够){0,3}(?:完成|做完|解决|实现|办完)|(?:完成|做完).{0,15}(?:只要|只需)一[次趟]|\b(?:one|a single|the same)[- ](?:visit|trip|stay|journey)\b.{0,30}\b(?:complete|finish|cover|enough|suffice)|\b(?:complete|finish|combine|cover)\w*\b.{0,65}\b(?:in|on|during|with) (?:one|a single|the same) (?:trip|stay|visit|journey)\b/iu
 
 export function impliesSingleTrip(text:string) {
-  return text.split(/[，。；,;!?？]/).some(part=>atOnce.test(part) &&
-    !/难以|未必|不能|无法|不保证|不一定|能否|是否|不代表|若|取决于|不必|如能|if |whether|not |não |tidak |apakah |sama ada/i.test(part))
+  return text.split(/[，。；,;!?？]/).some(part=>(atOnce.test(part)||collapsedJourney.test(part)) &&
+    !/难以|未必|不能|无法|不保证|不一定|能否|是否|不代表|取决于|不必|如能|(?:别|不要|不应)(?:只|仅|轻信|相信|指望|假定)|\b(?:whether|not|cannot|never|unlikely|ask if|check if|don['’]t assume|do not rely)\b|não |tidak |apakah |sama ada/i.test(part))
 }
 
 export type Facts={tech:string;outcome:string}
@@ -274,7 +275,7 @@ export function clinicalDetails(method:string,stage:Stage,lang: PatientLanguage,
         'Pertimbangkan manfaat stabilitas dan berkurangnya gerak pada ruas yang disatukan.',
         'Pertimbangkan manfaat kestabilan dan pengurangan pergerakan pada ruas yang dicantumkan.')
     }
-    if(/减压|decompression|descompress|dekompres|penyahmampatan/i.test(text))return {
+    if(/减压|(?:椎间盘(?:髓核)?|髓核)(?:摘除|切除)|\b(?:PELD|TELD|microdiscectomy|discectomy|diskectomy)\b|decompression|descompress|dekompres|penyahmampatan/i.test(text))return {
       tech:tx('为受压的神经腾出空间。','Decompression makes room for compressed nerves.',
         'A descompressão abre espaço para os nervos comprimidos.',
         'Dekompresi memberi ruang bagi saraf yang tertekan.',

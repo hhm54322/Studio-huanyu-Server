@@ -44,7 +44,7 @@ export function treatmentStage(label:string) {
   if (/CAR[\s‐‑–—-]*T\b|CAR[\s‐‑–—-]*T细胞/iu.test(label)) return 'cell'
   if (/放疗|调强放射|放射治疗|粒子治疗|质子|重离子|碳离子|IMRT|VMAT|SBRT|radi[oó]therap|radioterap|terapi (?:proton|radiasi)|pr[oó]ton|carbon ion/i.test(label)) return 'radiation'
   if (/种植牙|植体|种植修复|种植义齿|全口种植|半口种植|单颌种植|穿颧|All[\s‐‑–—-]*on[\s‐‑–—-]*[46]|(?:dental|gigi|dent[aá]ri[oa]) .{0,20}im?plant|(?:implant|implan|implante).{0,35}(?:dental|teeth|arch|jaw|gigi|rahang|dent[aá]ri|arcad)|(?:fixed|full)[\s‐‑–—-]*arch/i.test(label)) return 'implant'
-  if (/手术|切除|置换|内镜下|融合术|减压|白内障.*术|成形术|搭桥|矫正术|移植术|resection|arthroplast|replacement|surgery|surgical|lobectomy|lumpectomy|mastectomy|segmentectomy|pancreat(?:ic)?oduodenectomy|\bwhipple\b|decompression|fusion|discectomy|cir[uú]rg|artroplast|substituição|resse[cç]|descompress|fusão|operasi|pembedahan|pengganti|dekompres|penyahmampatan|pembuangan|reseksi|\blobe[ck]tomi[a]?\b|\bmaste[ck]tomi[a]?\b/i.test(label)) return 'surgery'
+  if (/手术|切除|摘除术|椎间孔镜|椎间盘镜|\b(?:PTED|PELD|UBE|TLIF|PLIF)\b|置换|内镜下|融合术|减压|白内障.*术|成形术|搭桥|矫正术|移植术|resection|arthroplast|replacement|surgery|surgical|lobectomy|lumpectomy|mastectomy|segmentectomy|pancreat(?:ic)?oduodenectomy|\bwhipple\b|decompression|fusion|discectomy|cir[uú]rg|artroplast|substituição|resse[cç]|descompress|fusão|operasi|pembedahan|pengganti|dekompres|penyahmampatan|pembuangan|reseksi|\blobe[ck]tomi[a]?\b|\bmaste[ck]tomi[a]?\b/i.test(label)) return 'surgery'
   return 'treatment'
 }
 export type Stage = ReturnType<typeof visitStage>

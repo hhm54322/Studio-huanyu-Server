@@ -531,6 +531,34 @@ test('all languages offer distinct consultations without promises, and alternati
 })
 
 
+test('a preparation suggestion cannot become a statement of ownership or an answer made of a billing title',()=>{
+  for(const lang of ['zh','en'] as const){
+    const zh=lang==='zh'
+    const r=example(zh?'骨科第二意见门诊':'Orthopaedic second opinion consultation')
+    const {team:t,budget:b}=r.aning
+    const report=zh?'膝关节影像报告':'Knee imaging report'
+    t.preparation=[{title:report,description:zh?'用来了解关节变化。':'Helps assess changes in the knee.'}]
+    t.optional=zh?'您已持有血检结果和既往用药记录。':'You already have all the blood results and your treatment notes.'
+    t.timeline=Array.from({length:4},()=>({title:'',description:'',time:''}))
+    t.timeline[1].description=zh?'包含初诊，不包含复诊和手术。':'Your visit is covered, but treatment is not included.'
+    t.background='';t.upgrade='';t.upgradeIntro='';t.teamOverview=''
+    b.message=b.standard+(zh?'。':'.')+'\n'+(zh?'问清费用。':'Check the costs.')
+    b.next='';b.uncertainty=''
+    alignCarePlan(r,lang)
+    assert(t.optional.includes(report))
+    assert.doesNotMatch(t.optional,/血检|blood|already have|已持有/)
+    t.optional=zh?'您已经提交了磁共振检查胶片。':'All lab results have arrived at the clinic.'
+    alignCarePlan(r,lang)
+    assert(t.optional.includes(report))
+    assert.doesNotMatch(t.optional,/提交|arrived/)
+    assert.doesNotMatch(t.timeline[1].description,/包含|covered|included/)
+    assert(!b.message.startsWith(b.standard))
+    alignCarePlan(r,lang,zh?'没有做过检查，想安排初诊':'I have not had any tests yet.')
+    assert.doesNotMatch(t.optional,/检查|影像|化验|imaging|test|report/i)
+    assert.match(t.optional,/症状|用药|symptoms|medicines/i)
+  }
+})
+
 test('a test is an activity in the team and application hints must name relevant records',()=>{
   for(const lang of ['zh','en']as const) {
     const zh=lang==='zh'
@@ -909,8 +937,11 @@ test('branch capabilities require the right site and are never used as a price',
 })
 
 
-import { linkedByHospital, internationalCourse, courseFields, type CourseOffer } from './pricing/internationalCart.js'
-import { noticeRequests, serviceRequests } from './pricing/providerNotice.js'
+import { linkedByHospital, internationalCourse, courseFields, hasCourseReceipt, type CourseOffer } from './pricing/internationalCart.js'
+import { bindCourseEvidence, publishedCourse } from './pricing/publishedCourse.js'
+import { SourceStore } from './pricing/refresh.js'
+import { ensureCellProduct } from './pricing/stageBudget.js'
+import { noticeRequests, requestedInternationalCourse, serviceRequests } from './pricing/providerNotice.js'
 import { shanghaiCentre } from './pricing/centreIdentity.js'
 const courseRecord=()=>({
   ...ref('shSinoCourse',internationalCourse.url,'45e09c3bc80410fa9e26e9dd47118bec0d342d6fb253f574648a6607caed145d'),
@@ -934,6 +965,75 @@ test('an explicitly priced package must reconcile both endpoints and match the s
     sample.replace('2026','2021'),sample.replace('2026','2099'),sample+'RMB450,000'])assert.equal(parse(bad),undefined)
 })
 const oldName='上海 SinoUnited 国际 CAR-T 中心'
+test('a complete provider receipt supplies both sections and never discounts a partial or substituted bill', async t=>{
+  const prior=process.env.REPORT_PRICE_LOOKUP
+  process.env.REPORT_PRICE_LOOKUP='true'
+  t.after(()=>{if(prior===undefined)delete process.env.REPORT_PRICE_LOOKUP;else process.env.REPORT_PRICE_LOOKUP=prior})
+  const get=t.mock.method(SourceStore.prototype,'get',async(id:string)=>id==='shSinoCourse'?courseRecord():null)
+  for(const [lang,q] of [
+    ['zh','多发性骨髓瘤复发了。来中国做CAR-T，从采集到住院观察一共要多少治疗费？'],
+    ['en','Relapsed diffuse large B-cell lymphoma. How much is CAR-T including the hospital stays?'],
+  ] as const) {
+    const result=await publishedCourse(q,lang)
+    assert.ok(result)
+    const {budget:b,courseReference:ref,sites}=result
+    const e:Evidence={status:'no_match',flags:[],records:[],missing:[]}
+    bindCourseEvidence(e,ref)
+    assert.equal(hasCourseReceipt(b,e,lang),true)
+    assert.equal(shanghaiCentre(sites.hospitals[0]),true)
+    assert.equal(b.medical.length,2)
+    assert.equal(b.alternativeCny,null)
+    assert.deepEqual(b.medical.map(r=>r.cny),[ref.courseOffer!.product,[ref.courseOffer!.admissions,ref.courseOffer!.admissions]])
+    const valid=()=>structuredClone({b,e})
+    for(const breakQuote of [
+      ({b})=>b.standard='Other facility',
+      ({b})=>b.medical.pop(),
+      ({b})=>b.medical.push({...b.medical[0]}),
+      ({b})=>b.medical[0].item='Other product',
+      ({b})=>b.medical[1].billing='included',
+      ({b})=>b.medical[0].cny![0]--,
+      ({b})=>b.medical[1].cny![1]++,
+      ({e})=>e.references![0].courseOffer!.total[1]++,
+      ({e})=>e.references![0].url='https://unrelated.invalid/',
+      ({e})=>e.references!.push(courseRecord()),
+      ({e})=>e.budgetBasis!.source='other',
+      ({e})=>e.budgetBasis!.digest='0'.repeat(64),
+    ] as Array<(v:ReturnType<typeof valid>)=>unknown>){
+      const altered=valid()
+      breakQuote(altered)
+      assert.equal(hasCourseReceipt(altered.b,altered.e,lang),false)
+    }
+  }
+  for(const p of [
+    '复发多发性骨髓瘤，我想去其他医院做 CAR-T 预算多少？',
+    '小孩B-ALL复发，CAR-T价格？',
+    '多发性骨髓瘤目前未复发，CAR-T费用？',
+    '淋巴瘤复发了，只问 CAR-T 的制剂怎么收费？',
+    'Relapsed multiple myeloma. I do not want CAR-T. What is the cost of a transplant?',
+    'Relapsed lymphoma. How much is CAR-T in China?',
+    'My DLBCL has relapsed. What is the cost of a CAR-T evaluation?',
+    'Relapsed B-ALL. How much for follow-up after CAR-T treatment?',
+    'Relapsed mantle cell lymphoma. What does a single dose of the CAR-T product cost?',
+    'Refractory multiple myeloma. How much for CAR-T at a Beijing hospital?',
+  ]){
+    assert.equal(requestedInternationalCourse(p),undefined,p)
+    assert.equal(await publishedCourse(p,'en'),undefined)
+  }
+  assert.equal(get.mock.callCount(),2)
+})
+test('an unverified bundle cannot become a subtotal excluding a mandatory drug',()=>{
+  for(const [locale,standard,item,separate]of [
+    ['zh','CAR-T细胞治疗','CAR-T 整包（含采集、回输与住院）','回输与住院服务费，不含制剂'],
+    ['en','CAR-T therapy','CAR-T package with collection and infusion','Hospital stay and infusion, excluding the cell product'],
+  ] as const){
+    const bill={standard,medical:[{item,note:item,cny:[130,160] as [number,number]},{item:separate,note:separate,cny:[12,13] as [number,number]}]}
+    assert.equal(ensureCellProduct(bill,locale),true)
+    assert.deepEqual(bill.medical.map(r=>r.cny),[null,[12,13]])
+    const before=structuredClone(bill)
+    ensureCellProduct(bill,locale)
+    assert.deepEqual(bill,before)
+  }
+})
 const newName='上海曜影医院'
 test('a separate centre domain requires an actual link on its hospital website',()=>{
   const tag='<a href="https://cartcelltherapychina.com/"><b>SinoUnited Health’s CAR-T Cell Therapy Center</b></a>'
@@ -1237,6 +1337,8 @@ test('the two named interventions are not presented as assessment versus treatme
 test('a deferred decision is not a second service, unlike a conditional named procedure',()=>{
   for(const [lang,title,deferral,option] of [
     ['zh','初诊评估','评估后定治疗预算','评估后复查影像'],
+    ['zh','种植牙','评估后再决定修复方式','评估后再决定是否植骨'],
+    ['en','Treatment','Decide on treatment after assessment','Consider radiation after assessment'],
     ['en','Initial consultation','Decide on treatment plan after assessment','Repeat MRI after assessment']
   ] as const){
     const r=example(title), b=r.aning.budget
@@ -1266,6 +1368,23 @@ test('a comparison with a subtotal names its missing service and distinguishes a
     assert.match(one,expected)
     assert.match(three,ask)
     assert.deepEqual(a.budget.medical,original)
+  }
+})
+
+test('normalisation preserves the referral and leaves a distinct clinical focus on the final card',()=>{
+  for(const [lang,topic,reason] of [
+    ['en','Lumbar fusion surgery','Discuss the surgical approach with the spine team.'],
+    ['zh','髋关节置换术','这里可咨询关节手术的适用条件。'],
+  ] as const){
+    const r=example(topic),h=r.aning.team.hospitals[0]
+    r.aning.budget.standard=topic
+    h.tech=h.reason=reason
+    patientWording(r,lang)
+    assert.equal(h.reason,reason)
+    assert.notEqual(h.tech,h.reason)
+    const preserved=h.tech
+    patientWording(r,lang)
+    assert.equal(h.tech,preserved)
   }
 })
 

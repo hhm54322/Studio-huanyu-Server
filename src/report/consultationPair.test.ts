@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { consultationTopics } from './consultationTopics.js'
 import { reportSubmissionSchema } from '../validators/reportSubmission.js'
 import { pairedVisits,internationalVisits,chinaDay } from './pricing/internationalVisits.js'
-import { pairRequest,pairedRates,bindPair,refreshPair,explainPair,visitSections } from './pricing/consultationPair.js'
+import { pairRequest,pairedRates,bindPair,refreshPair,explainPair,visitSections,discussionRequest } from './pricing/consultationPair.js'
 import { readReference, referenceVersion } from './pricing/references.js'
 import { interventionAtVisit,singleVisitDescription } from './visitStageCheck.js'
 import type { GeneratedReport } from './types.js'
@@ -144,6 +144,56 @@ test('price one visit in five languages, with alternative channels, no extra tes
   for(const q of ['淋巴瘤治疗','淋巴瘤初诊和检查费用','淋巴瘤初诊和第二意见','淋巴瘤初诊已有资料复核','淋巴瘤初诊病理会诊',
     '淋巴瘤北京大学肿瘤医院初诊费用','淋巴瘤初诊费用，外籍儿童','不考虑淋巴瘤初诊费用'])
     assert.equal(pairRequest(input(q)),undefined,q)
+})
+test('patients can ask for a second opinion while asking to price just the appointment',async()=>{
+  const cases=[
+    ['en','breast_cancer','I have breast cancer and would like a second opinion. How much does one consultation cost?','imsBreast'],
+    ['zh','myeloma','多发性骨髓瘤，想听听第二意见。面诊一次多少钱？','imsBlood'],
+    ['zh','prostate','前列腺癌，还没定治疗方案。想问问第二意见，挂号看一次多少钱？','imsUrinary'],
+    ['en','prostate','A biopsy confirmed prostate cancer. Before deciding on radiotherapy, can I ask for a second opinion? What would the visit cost?','imsUrinary'],
+  ] as const
+  for(const [lang,visitPurpose,chiefComplaint,listing] of cases){
+    const p={visitPurpose,chiefComplaint,insurance:'无保险/自费'}
+    assert.equal(discussionRequest(p,lang)?.listing,listing,chiefComplaint)
+    const form=input(chiefComplaint,lang)
+    Object.assign(form.basicInfo,p)
+    assert.equal(pairRequest(form)?.listing,listing,chiefComplaint)
+    for(const change of [{hasRecords:true},{insurance:'direct settlement'},{dateOfBirth:chinaDay(Date.now())},
+      {visitPurpose:'hip_replacement'},{careNeed:'treatment'}])assert.equal(discussionRequest({...p,...change},lang),undefined)
+    for(const addon of ['书面意见','病理会诊','北京肿瘤医院','加做检查','远程','还想问治疗费','MDT','a formal report',
+      'written opinion','online consultation','pathology slide review','at a hospital in Shanghai','How much is surgery?',
+      'How much for the consultation plus imaging?','a follow-up visit','at PUMCH']){
+      assert.equal(discussionRequest({...p,chiefComplaint:chiefComplaint+' '+addon},lang),undefined,addon)
+    }
+  }
+  const pair=pairedRates(listing,[await receipt()])!
+  for(const lang of ['zh','en'] as const){
+    const {budget:b,sites}=visitSections(pair,lang==='zh'?'淋巴瘤':'Lymphoma',lang,true)
+    assert.equal(budgetScope(b),'consultation')
+    assert.equal(b.medical.length,1)
+    assert.equal(b.medical[0].item,b.standard)
+    assert.deepEqual(b.medical[0].cny,[80,100])
+    assert.deepEqual(b.alternativeCny,[900,1200])
+    assert.equal(b.alternativeBasis,'independent')
+    assert.match(b.standard,/普通门诊|regular clinic/i)
+    assert.match(b.alternative,/国际门诊|international clinic/i)
+    assert.match(b.standardNote,/书面第二意见|written second opinion/i)
+    assert.match(b.alternativeNote,/书面第二意见|written second opinion/i)
+    if(lang==='en')assert.doesNotMatch(JSON.stringify(b),/\p{Script=Han}/u)
+    if(lang==='en')Object.assign(sites.hospitals[0],{name:'Peking Union Medical College Hospital',city:'Beijing'})
+    const extra=lang==='en'?'Ask whether the visit includes a written second opinion.':'先问诊查费是否已含另约的切片复阅。'
+    const untouched=lang==='en'?'Ask whether to bring the original slides.':'问清面诊要不要带病理切片。'
+    const timeline=[extra,untouched].map(description=>({description}))
+    const a={budget:b,team:{...sites,timeline},world:{routes:[{},{}]},pricing:{}} as unknown as GeneratedReport['aning']
+    bindPair(a,pair)
+    explainPair(a,lang)
+    assert.match(timeline[0].description,/书面意见|written opinion/)
+    assert.doesNotMatch(timeline[0].description,/是否已含|whether the visit includes/)
+    assert.equal(timeline[1].description,untouched)
+    refreshPair(a,[pair.ref],lang)
+    assert.deepEqual(b.medical[0].cny,[80,100])
+    assert.deepEqual(b.alternativeCny,[900,1200])
+  }
 })
 test('a discussion about treatment does not mean that it is included in the visit',()=>{
   for(const text of ['术后护理','Surgery and wound care','Operasi dan kontrol awal',

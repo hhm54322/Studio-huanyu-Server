@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { caseFacts } from './caseFacts.js'
 import type { Budget } from './patientContext.js'
-import { applicableVisitItems, clarifyCombinedVisit, alignVisitRecords } from './visitRecords.js'
+import { applicableVisitItems, clarifyCombinedVisit, alignVisitRecords, alignRecordReview } from './visitRecords.js'
 import type { GeneratedReport } from './types.js'
 
 const visit=(zh:boolean)=>({
@@ -15,6 +15,18 @@ const visit=(zh:boolean)=>({
     .map(item=>({item,billing:'conditional',cny:null,note:''})),
   reminders:[zh?'本次只估算眼科门诊。':'This only estimates the visit.','','']
 } as unknown as Budget)
+
+test('review of existing slides does not imply a new specimen is to be taken',()=>{
+  for(const lang of ['zh','en'] as const){
+    const zh=lang==='zh'
+    const role={title:zh?'病理科':'Pathologist',description:zh?'取得组织后安排切片复核。':'The slide review will take place after tissue is obtained.'}
+    const a={budget:visit(zh),team:{roles:[role]}} as unknown as GeneratedReport['aning']
+    const before=structuredClone(a.budget.medical)
+    alignRecordReview(a,lang,caseFacts(zh?'我有活检报告。':'I have the biopsy report.'))
+    assert.match(role.description,/原有切片|original slides/)
+    assert.deepEqual(before,a.budget.medical)
+  }
+})
 
 test('availability of review material comes from history, never from missing uploads or a disease name',()=>{
   for(const s of ['没有做过活检，也没开过刀。','尚未做活检','未进行穿刺活检','No biopsy yet','I have not had a tissue biopsy.'])

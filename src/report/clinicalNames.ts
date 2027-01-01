@@ -31,6 +31,7 @@ const sites:Record<string,[string,string|Names]>={
   '中山大学附属第一医院':['广州','The First Affiliated Hospital, Sun Yat-sen University'],
   '复旦大学附属肿瘤医院':['上海','Fudan University Shanghai Cancer Center'],
   '中国医学科学院肿瘤医院':['北京','Cancer Hospital, Chinese Academy of Medical Sciences'],
+  '中国医学科学院肿瘤医院深圳医院':['深圳','Cancer Hospital, Chinese Academy of Medical Sciences, Shenzhen Center'],
   '浙江大学医学院附属第二医院':['杭州','The Second Affiliated Hospital, Zhejiang University School of Medicine'],
   '天津市天津医院':['天津','Tianjin Hospital'],
   '北京大学人民医院':['北京',"Peking University People's Hospital"],

@@ -1,3 +1,5 @@
+import { priceTerms, selfPayQuestion } from '../patientQuestions.js'
+import { asksForWholeService } from '../serviceScope.js'
 import { shanghaiCentre } from './centreIdentity.js'
 import { reviewedPackage, type CourseOffer } from './internationalCart.js'
 import { paediatricRequest } from './serviceTopics.js'
@@ -134,6 +136,43 @@ function attachProduct(r:GeneratedReport,lang:PatientLanguage,refs:Source[],inpu
 const requestedCourse = /淋巴瘤|急性\s*B\s*淋巴细胞白血病|B\s*细胞急性淋巴细胞白血病|多发性骨髓瘤|\b(?:DLBCL|PMBCL|B[- ]ALL|lymphoma|linfoma|limfoma|multiple myeloma|mieloma múltiplo|mieloma multipel|mieloma berbilang|B[- ]cell acute lymphoblastic leuk[ae]+mia)\b/iu
 const unrelatedCourse = /(?:^|[^非])霍奇金淋巴瘤|(?<!non[ -])\bhodgkin['’s ]*lymphoma|(?:\bT[- ]?cell\s+lymphoma|T\s*细胞淋巴瘤)|(?:NK|T)\s*淋巴瘤|伯基特|Burkitt|NK[- ]?T|T[- ]ALL|allogeneic|异体|off[- ]the[- ]shelf|not a candidate|does not qualify|without (?:the )?(?:cells|product)|drug only|product only|仅药费|只问药|仅问制剂|自体移植费用|不含住院|não (?:quero|aceito)|tidak (?:ingin|mahu|sesuai)|hanya (?:pemeriksaan|konsultasi)|apenas (?:a )?(?:consulta|avaliação)|嘉会|Jiahui|PUMCH|JICC|Ruijin|华山|瑞金|协和|不去上海|不考虑上海|not (?:in )?Shanghai|only (?:a |an )?(?:assessment|consultation)/iu
 const genericHospital = /(?:hospital (?:charges|fees|costs|stays?|admissions?|services?|bills?)|(?:住院|医院)(?:费|收费|开支|成本|支出)|(?:custos|taxas|despesas) hospitalares|(?:biaya|kos|caj) (?:rumah sakit|hospital))/gi
+const centreName=/(?:上海市?\s*|Shanghai\s+)?(?:曜影(?:医院|医疗)?|SinoUnited(?: Health| Hospital)?)(?:\s*国际\s*CAR-T\s*中心| International CAR-T Cent(?:er|re))?/gi
+const individualCharge=/(?:住院|药品|药物|制剂|单采|检查|回输|预处理|复诊|初诊|门诊|评估)(?:大约|大概|需|要|需要|的)?(?:费用|价格|预算|多少钱|费)|(?:hospital stay|drug|medicine|cell collection|admission|infusion|consultation|assessment) (?:price|costs?|fees?)/giu
+function courseContext(q:string,birth?:string|null){
+  if(!cart.test(q) || !requestedCourse.test(q) || !recurrence.test(q) || paediatricRequest(birth,q))return
+  const topic=q.replace(/CAR[\s‐‑–-]?T(?:[- ]?cell|细胞)?/gi,'')
+  if(other.test(topic)||unrelatedCourse.test(topic))return
+  const unnamed=q.replace(centreName,'')
+  const rest=unnamed.replace(genericHospital,'')
+    .replace(/中国(?:的)?医院|\b(?:a |an )?(?:hospital|clinic|cent(?:er|re)) in China\b/giu,'')
+  if(hasOtherSite(rest))return
+  return {named:unnamed!==q,rest,courseQuestion:q.replace(individualCharge,'')}
+}
+// Only explicitly identified indications in the centre's published programme
+// can select a complete cost scenario. A broad mention can still support
+// a conditional example, but cannot identify an indication for the patient.
+const indications=[
+  [/多发性骨髓瘤|\bmultiple myeloma\b/iu,'多发性骨髓瘤','Multiple myeloma'],
+  [/弥漫性?大\s*B\s*细胞淋巴瘤|\b(?:DLBCL|diffuse large B[- ]cell lymphoma)\b/iu,'弥漫大 B 细胞淋巴瘤','Diffuse large B-cell lymphoma'],
+  [/滤泡(?:性|型)?淋巴瘤|\bfollicular lymphoma\b/iu,'滤泡性淋巴瘤','Follicular lymphoma'],
+  [/套细胞淋巴瘤|\bmantle cell lymphoma\b/iu,'套细胞淋巴瘤','Mantle cell lymphoma'],
+  [/原发性?纵隔大\s*B\s*细胞淋巴瘤|\b(?:PMBCL|primary mediastinal large B[- ]cell lymphoma)\b/iu,'原发纵隔大 B 细胞淋巴瘤','Primary mediastinal large B-cell lymphoma'],
+  [/急性\s*B\s*淋巴细胞白血病|B\s*细胞急性淋巴细胞白血病|\b(?:B[- ]ALL|B[- ]cell acute lymphoblastic leuk[ae]+mia)\b/iu,'B 细胞急性淋巴细胞白血病','B-cell acute lymphoblastic leukaemia'],
+] as const
+export function requestedInternationalCourse(request:string,birth?:string|null){
+  const q=request.normalize('NFKC').replace(/\s+/gu,' ').trim()
+  const scope=courseContext(q,birth)
+  if(!scope||!asksForWholeService(q,cart)||
+     !(priceTerms.test(scope.courseQuestion)||selfPayQuestion.test(scope.courseQuestion)))return
+  // Leave product, admission, special-channel and named-site enquiries to
+  // their own evidence. A broad programme price cannot resolve them.
+  if(/公立|普通部|医保|临床研究|不含|另找|没有复发|无复发|否认|未见复发|不是|并非|(?:仑赛|基仑|奥仑)|\b(?:public|government|insurance|research|not refractory|no evidence|without (?:a )?recurrence|denies|post[- ]CAR|retreatment|[a-z]+-cel|[a-z]+cabtagene)\b/iu.test(scope.rest) ||
+     !scope.named && restrictedChoice.test(scope.rest) ||
+     /(?:只|仅)(?:想|问|做|了解)?.{0,6}(?:药价|药费|采集费|制剂费|回输费|住院费)|(?:product|drug|hospital stay|admission|infusion|assessment) (?:alone|only)|(?:CAR[\s‐‑–-]?T|回输).{0,5}(?:后|以后).{0,6}(?:又)?复发/iu.test(q))return
+  const [match,second]=indications.filter(([pattern])=>pattern.test(q))
+  if(!match||second)return
+  return {zh:match[1],en:match[2],myeloma:match[1]==='多发性骨髓瘤'}
+}
 function courseRequested(raw:unknown,input?:ArchiveIntake){
   const r=raw as GeneratedReport|undefined,b=r?.aning?.budget
   if(!r || !b || b.schedule?.reviewOnly || b.schedule?.planningOnly ||
@@ -141,27 +180,27 @@ function courseRequested(raw:unknown,input?:ArchiveIntake){
   const q=[input?.chiefComplaint||r.need,input?.careNeedOther].filter(Boolean).join(' ')
   // A broad lymphoma question can get a conditional *example* at this
   // provider, never a diagnosis, prediction of eligibility or drug selection.
-  if(!cart.test(q) || !requestedCourse.test(q) || !recurrence.test(q) || paediatricRequest(input?.dateOfBirth,q))return false
-  const topic=[q,b.disease,b.standard].join(' ').replace(/CAR[\s‐‑–-]?T(?:[- ]?cell|细胞)?/gi,'')
+  const scope=courseContext(q,input?.dateOfBirth)
+  if(!scope)return false
+  const topic=[b.disease,b.standard].join(' ').replace(/CAR[\s‐‑–-]?T(?:[- ]?cell|细胞)?/gi,'')
   if(other.test(topic) || unrelatedCourse.test(topic))return false
   const hospitals=r.aning.team?.hospitals ?? []
   const attached=hospitals.filter(shanghaiCentre).length
   if(attached>1)return false
   if(!attached){
-    const courseQuestion=q.replace(/(?:住院|药品|药物|制剂|单采|检查|回输|预处理)(?:大约|大概|需|要|需要|的)?(?:费用|价格|预算|多少钱)|(?:hospital stay|drug|medicine|cell collection|admission|infusion) (?:price|costs?|fees?)/giu,'')
+    const {courseQuestion}=scope
+    if(requestedInternationalCourse(q,input?.dateOfBirth)&&!hospitals.some(h=>/曜影|SinoUnited/i.test(h.name)))return true
     // The recommendation list is not the patient's hospital choice. For a
     // non-directed course budget, give a separate, explicitly named provider
     // example. Never put it on a different provider's card or in the ledger.
     // Request the source before reconciliation. An old combined line may
     // split into a priced assessment and an unquoted course. Only attach
     // the example if a course item is still missing in the final ledger.
-    if(!/费用|价格|预算|多少钱|\b(?:costs?|prices?|budget|fees?|preço|custo|orçamento|biaya|harga|kos|anggaran|bajet)\b/iu.test(courseQuestion) ||
+    if((!selfPayQuestion.test(courseQuestion) && !/费用|价格|预算|多少钱|\b(?:costs?|prices?|budget|fees?|preço|custo|orçamento|biaya|harga|kos|anggaran|bajet)\b/iu.test(courseQuestion)) ||
        restrictedChoice.test(q) || /只(?:想|看|问)|另找|公立|普通部|医保|只去|医院|门诊|天津|北京|海南|广州|深圳|上海|外地|嘉会|协和|瑞金|复旦|华西|肿瘤中心|\b(?:just|exclusiv\w*|public|hospital|clinic|centre|center|shanghai|beijing|tianjin|hainan|shenzhen|guangzhou|público|negeri|kerajaan)\b/iu.test(q) ||
        hospitals.some(h=>/曜影|SinoUnited/i.test(h.name)))return false
   }
-  const rest=q.replace(/(?:上海市?\s*|Shanghai\s+)?(?:曜影(?:医院|医疗)?|SinoUnited(?: Health| Hospital)?)(?:\s*国际\s*CAR-T\s*中心| International CAR-T Cent(?:er|re))?/gi,'')
-    .replace(genericHospital,'')
-  return !hasOtherSite(rest)
+  return true
 }
 export function noticeRequests(raw:unknown,input?:ArchiveIntake){
   const notices:('shRelmaIntl'|'shSinoCourse')[]=[]

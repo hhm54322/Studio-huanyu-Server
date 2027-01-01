@@ -32,6 +32,6 @@ export function paediatricRequest(birth: string|undefined|null, text:string, now
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
         new Date(date).toISOString().slice(0,10) !== date || date > cutoff) return true
   }
-  return /儿童|小儿|未成年|青少年|儿科|未满\s*(?:18|十八)|婴幼儿|婴儿|幼儿|p[ae]+di[áa]tric|pediatria|infantil|\b(?:child(?:ren)?|infant|toddler|adolescent)\b|under 18|criança|kanak-kanak|\banak\b/iu.test(text) ||
+  return /儿童|小儿|小孩|未成年|青少年|儿科|未满\s*(?:18|十八)|婴幼儿|婴儿|幼儿|p[ae]+di[áa]tric|pediatria|infantil|\b(?:child(?:ren)?|infant|toddler|adolescent)\b|under 18|criança|kanak-kanak|\banak\b/iu.test(text) ||
     statedAges(text).some(age=>age<18)
 }

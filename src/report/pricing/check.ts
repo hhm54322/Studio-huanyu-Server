@@ -8,6 +8,7 @@ import { isConsultationDepartment, isVisitListing } from './internationalVisits.
 import { serviceMethods, eligible } from './departmentFees.js'
 import { departmental, dentalDirectory } from './departmentProfiles.js'
 import { ensureCellProduct } from './stageBudget.js'
+import { courseSource, hasCourseReceipt } from './internationalCart.js'
 import { applies, methods } from './projects.js'
 import { isProfile, isScheduleExample, matchesReference } from './references.js'
 import type { Evidence, Tariff } from './catalog.js'
@@ -121,6 +122,7 @@ export function attachEvidence(report: Report, raw: Evidence, request = '', dise
     records,
     flags: [...raw.flags],
     references: raw.references?.filter((r) => {
+      if(r.id===courseSource)return hasCourseReceipt(b,raw)
       // Use the intake category for travel references. A localized diagnosis
       // can express uncertainty without repeating the original disease label.
       if (isScheduleExample(r.id)) return matchesReference(r.id, intake)
@@ -290,7 +292,7 @@ export function auditComponents(
     // A comparison flag is for internal review. It cannot establish
     // either a patient-specific surcharge or a replacement quote.
   }
-  if (ensureCellProduct(b,locale) && !e.flags.includes('drug_cost_unconfirmed'))
+  if (!hasCourseReceipt(b,e,locale) && ensureCellProduct(b,locale) && !e.flags.includes('drug_cost_unconfirmed'))
     e.flags.push('drug_cost_unconfirmed')
 }
 

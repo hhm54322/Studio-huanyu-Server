@@ -13,14 +13,16 @@ import { team } from './aningSchema.js'
 import { knowledgeFor } from './clinicalReferences.js'
 import { clinicalSite } from './clinicalNames.js'
 import { specialtyQuestion, specialtySubject, lungSurgicalVisit } from './clinicalIntent.js'
-import { clinicalDetails } from './clinicalDetails.js'
+import { clinicalDetails, surgicalQuestion } from './clinicalDetails.js'
 import { budgetScope } from './comparisonScope.js'
 import { phaseCopy, treatmentStage } from './patientContext.js'
 import { specifiesSite } from './archiveStage.js'
 import type { Evidence } from './pricing/catalog.js'
 import { departmental } from './pricing/departmentProfiles.js'
 import { publishedGuides } from './pricing/clinicPublication.js'
-import { verifiedProcedures } from './pricing/clinicalAvailability.js'
+import { clinicalServices } from './pricing/serviceEvidence.js'
+import { directoryClinics } from './pricing/teamEvidence.js'
+import { implantTopic } from './dentalVisit.js'
 import type { z } from 'zod'
 import type { estimate } from './aningBudget.js'
 
@@ -33,6 +35,7 @@ type Referral = {
   question?: string
   fit?: string
   focus?: string
+  tech?: string
 }
 const sites = team.pick({ hospitals: true, selection: true })
 
@@ -41,9 +44,18 @@ const sites = team.pick({ hospitals: true, selection: true })
 const serviceDepartments = {
   btThoracic: ['北京清华长庚医院', '北京', '胸腔外科', 'Thoracic surgery'],
   pkuConservation: ['北京大学肿瘤医院', '北京', '乳腺癌预防治疗中心', 'Breast Cancer Center'],
-  pkuLungSystemic: ['北京大学肿瘤医院', '北京', '胸部肿瘤内科', 'Thoracic medical oncology'],
+  pkuLungSystemic: ['北京大学肿瘤医院', '北京', '胸部肿瘤内二科', 'Thoracic Medical Oncology II'],
   btPancreas: ['北京清华长庚医院', '北京', '肝胆胰外科', 'Hepatobiliary and pancreatic surgery'],
-} as const
+  btBypass: ['北京清华长庚医院', '北京', '心脏外科', 'Cardiac surgery'],
+  btHepatic: ['北京清华长庚医院', '北京', '肝胆胰中心', 'Hepatobiliary and pancreatic centre'],
+  btGlioma: ['北京清华长庚医院', '北京', '神经外科', 'Neurosurgery'],
+  btVein: ['北京清华长庚医院', '北京', '血管外科', 'Vascular surgery'],
+  btTrunkImrt: ['北京清华长庚医院', '北京', '放射治疗科', 'Radiation oncology'],
+  btImrt: ['北京清华长庚医院', '北京', '放射治疗科', 'Radiation oncology'],
+  btLens: ['北京清华长庚医院', '北京', '眼科中心', 'Eye centre'],
+  pumchLumbar: ['北京协和医院', '北京', '骨科', 'Orthopaedics'],
+  szHeadNeckImrt: ['中国医学科学院肿瘤医院深圳医院', '深圳', '放射治疗科', 'Radiation oncology'],
+} as const satisfies Partial<Record<keyof typeof clinicalServices, readonly [string,string,string,string]>>
 
 // Department descriptions support an enquiry, never a quote, treatment
 // recommendation or a dated appointment. Keep the campus/department pair.
@@ -85,8 +97,6 @@ export function institutionalTeams(
   const zh = language === 'zh'
   const scope = budgetScope(plan)
   const step = scope === 'treatment' ? treatmentStage(plan.standard) : scope
-  const details = clinicalDetails(plan.standard, step, language, plan.disease)
-  const decision = details?.outcome || phaseCopy(step, language).decision
   // Resolve one complete patient-selected topic. A service name alone
   // (e.g. cardiology) cannot qualify a subspecialist for a different problem.
   const exact = scope === 'consultation' ? consultationFocus(request, plan.disease, 'zh') : undefined
@@ -102,10 +112,10 @@ export function institutionalTeams(
   // the actual first service, campus and department again independently.
   // Never move facts about a public unit to the cooperating centre.
   if (partners.length && !child) {
-    const procedure = (entry: (typeof verifiedProcedures)[keyof typeof verifiedProcedures]) =>
+    const procedure = (entry: (typeof clinicalServices)[keyof typeof clinicalServices]) =>
       entry.indication(subject) && entry.procedure(plan.standard)
-    const pancreas = procedure(verifiedProcedures.btPancreas)
-    const breast = procedure(verifiedProcedures.gxuBreast) || procedure(verifiedProcedures.pkuConservation)
+    const pancreas = procedure(clinicalServices.btPancreas)
+    const breast = procedure(clinicalServices.gxuBreast) || procedure(clinicalServices.pkuConservation)
     for (const { hospital, department, subject: match } of partners) {
       if (scope !== 'treatment' || !match.includes('外科治疗')) continue
       const { name, city } = hospital
@@ -167,7 +177,7 @@ export function institutionalTeams(
         : 'Ask how the scans and lung function tests affect the planned resection and expected breathing after surgery.',
     })
   for (const id of Object.keys(serviceDepartments) as (keyof typeof serviceDepartments)[]) {
-    const entry = verifiedProcedures[id]
+    const entry = clinicalServices[id]
     if (
       child || scope !== 'treatment' ||
       !entry.indication(subject) ||
@@ -178,12 +188,31 @@ export function institutionalTeams(
     const [name, city, cn, en] = serviceDepartments[id]
     add({ name, city, department: zh ? cn : en, question: zh ? entry.zh : entry.en })
   }
+  if(!child && !partners.length && scope==='treatment'){
+    for(const clinic of directoryClinics(evidence,subject,plan.standard,step,zh))add(clinic)
+  }
   for (const [id, profile] of Object.entries(departmental)) {
-    if (!appropriate(id) || !profile.match(subject) || !verified(id, profile)) continue
+    // A non-diagnostic label such as tooth loss need not repeat the name
+    // of the restoration. Use the independently requested and budgeted
+    // service together, never a treatment volunteered by the writer.
+    const scopeText=(id==='dzLuohu'||id==='dzFumin')&&step==='implant'&&implantTopic(request)&&!oralCancer.test(subject)
+      ? subject+' '+plan.standard : subject
+    if (!appropriate(id) || !profile.match(scopeText) || !verified(id, profile)) continue
     if ((id === 'pkuPulmonary' && (thoracic || lungConsult)) ||
         (id === 'pkuDigestive' && (oesophagusConsult || /直肠癌根治术|根治性直肠切除/.test(subject)))) continue
     if (id === 'btGeneral' && (choices.size || scope !== 'consultation')) continue
     const [name, city] = profile.org
+    if(step==='implant'&&(id==='dzLuohu'||id==='dzFumin')){
+      const branch=zh?profile.subject:profile.enSubject
+      add({name,city,department:zh?'口腔种植与修复':'Implant dentistry',focus:branch,
+        question:zh?'可以请种植医生结合缺牙位置、骨量和咬合，说明临时牙和最终修复各适合安排在什么时候。':
+          'Ask the implant team how bone support and your bite affect the design and when temporary and final teeth can be fitted.',
+        fit:zh?'希望先了解修复后的咀嚼稳定性，并安排好各阶段复查。':
+          'You want to discuss stability when eating and plan follow-up between treatment stages.',
+        tech:zh?'医生会评估植体的支撑条件，再说明修复材料和日常维护的选择。':
+          'The team can discuss implant support, materials and the care your final restoration would need.'})
+      continue
+    }
     add({ name, city, department: zh ? profile.subject.replace(/评估$/, '') : profile.enSubject })
   }
   // For oral cancer, the hospital's head and neck department is an
@@ -238,11 +267,27 @@ export function institutionalTeams(
     }
   }
   if (!choices.size) return
+  const hospitals=referralCards([...choices.values()],plan,language)
+  if (!hospitals.length) return
+  const selection = hospitals.map((h) => h.choiceSummary).join(zh ? '。' : ' / ')
+  const result = sites.safeParse({ hospitals, selection })
+  return result.success ? result.data : undefined
+}
+
+// A provider identity and clinical department must already be supplied.
+// Details below describe what to ask, not verified prices or availability.
+export function referralCards(choices:Referral[],plan:Plan,language:'zh'|'en'){
+  const zh=language==='zh'
+  const scope=budgetScope(plan)
+  const step=scope==='treatment'?treatmentStage(plan.standard):scope
+  const details=clinicalDetails(plan.standard,step,language,plan.disease)
+  const decision=details?.outcome||phaseCopy(step,language).decision
   const hospitals: Hospital[] = []
-  for (const { name, city, department, question, fit, focus } of choices.values()) {
+  for (const { name, city, department, question, fit, focus, tech } of choices.values()) {
     const site = clinicalSite(name, language)
-    if (!zh && (!site || /\p{Script=Han}/u.test(site.name + site.city))) continue
-    const localName = zh ? name : site!.name
+    const localName = zh ? name : site?.name??name
+    const localCity = zh ? city : site?.city??city
+    if (!zh && /\p{Script=Han}/u.test(localName+localCity+department)) continue
     const specialty = specialtyQuestion(department, plan.standard, language)
     const reason =
       question ||
@@ -254,7 +299,7 @@ export function institutionalTeams(
       (zh
         ? '如果考虑在' + city + '就诊，可先向该院了解' + plan.standard + '的适用条件。'
         : 'If you are considering ' +
-          site!.city +
+          localCity +
           ', ask whether ' +
           plan.standard +
           ' is suitable for your situation.')
@@ -269,7 +314,8 @@ export function institutionalTeams(
       wait: '',
       fee: '',
       profile: department,
-      tech: specialty || details?.tech || reason,
+      tech: tech || specialty || details?.tech ||
+        (step==='surgery' && surgicalQuestion(plan.standard,plan.disease,language)) || phaseCopy(step,language).outcome,
       mdt: zh
         ? '如涉及多个专科，先问是否需要联合会诊。'
         : 'If several specialties are involved, ask whether they can review the case together.',
@@ -283,8 +329,5 @@ export function institutionalTeams(
       doctors: [{ department, role: department, duty: next, why: specialty || decision }],
     })
   }
-  if (!hospitals.length) return
-  const selection = hospitals.map((h) => h.choiceSummary).join(zh ? '。' : ' / ')
-  const result = sites.safeParse({ hospitals, selection })
-  return result.success ? result.data : undefined
+  return hospitals
 }

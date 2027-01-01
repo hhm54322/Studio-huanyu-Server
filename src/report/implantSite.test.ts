@@ -1,9 +1,47 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { alignImplantOptions, compatibleOptions, lowerArchOnly } from './implantSite.js'
+import { alignImplantOptions, compatibleOptions, lowerArchOnly, edentulousSite, compareRestorations } from './implantSite.js'
 import { implantSiteInstruction, sectionConflict } from './serviceScope.js'
 import { answerTravelWindow } from './travelAvailability.js'
 import type { GeneratedReport } from './types.js'
+
+test('existing complete tooth loss differs from planned extractions and an implant technique alone',()=>{
+  for(const intake of ['下排牙都掉光了，想种牙','上颌无牙颌，想做种植修复','下颌牙列全部缺失，咨询全弓种植',
+    'I lost all my bottom teeth. What would implants cost?', 'My lower arch is edentulous. Considering dental implants.',
+    'All of her top teeth are missing. Would implants be an option?']){
+    assert(edentulousSite(intake),intake)
+    const b={extras:[{item:'Extractions and gum treatment if indicated',cny:null},{item:'骨增量'},{item:'拔牙及植骨',cny:[2000,3000]}],
+      guide:{faq:[['prior','Mention prior extractions.'],['what is included','Excludes grafting, extractions, and follow-up.']]},
+      reminders:['The plan excludes imaging, extractions, and bone grafting.','不含植骨、拔牙和复诊。','Travel is separate.']}
+    alignImplantOptions(b,intake)
+    assert.deepEqual(b.extras.map(x=>x.item),['骨增量','拔牙及植骨'])
+    assert(!b.reminders.join('').includes('拔牙'))
+    assert.match(b.reminders[1],/植骨.*复诊/)
+    assert.match(b.reminders[0],/imaging.*bone grafting/i)
+    assert.doesNotMatch(b.reminders[0],/extraction| {2}/)
+    assert.match(b.guide.faq[0][1],/extractions/)
+    assert.doesNotMatch(b.guide.faq[1][1],/extractions| {2}/)
+  }
+  for(const intake of ['想做全口种植','如果下颌牙全部缺失了要怎么种植','半口无牙颌但有残根，要种牙','下颌牙缺失，想要种植',
+      'Missing some teeth. Considering a full arch of implants.','I still have remaining roots. My jaw is edentulous. Implants?',
+      'I may lose all of my lower teeth. Can I get implants?', 'I have no lower teeth. I want implants for my upper jaw.'])
+    assert(!edentulousSite(intake),intake)
+})
+
+test('overlapping implant counts are not an inherent advantage of one design',()=>{
+  for(const [lang,fixed,removable,claim] of [
+    ['zh','下颌固定桥','种植覆盖义齿','活动方案用的植体较少。'],
+    ['en','Fixed full-arch bridge','Implant-retained overdenture','The removable option needs fewer implants.']
+  ]){
+    for(const [standard,alternative] of [[fixed,removable],[removable,fixed]]){
+      const b={standard,alternative,planComparison:claim,alternativeCny:[10,20]}
+      compareRestorations(b,lang)
+      assert.notEqual(b.planComparison,claim)
+      assert.match(b.planComparison,/清洁|clean/i)
+      assert.deepEqual(b.alternativeCny,[10,20])
+    }
+  }
+})
 
 test('tooth position can describe an arch independently of wording, laterality and tooth type',()=>{
   for(const request of [

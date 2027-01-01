@@ -1,4 +1,5 @@
 import {productOnly} from './conditionalServices.js'
+import {hasCourseReceipt} from './internationalCart.js'
 import type { GeneratedReport } from '../types.js'
 import { evaluationOnly } from '../comparisonScope.js'
 import { visitOption } from '../serviceScope.js'
@@ -75,9 +76,16 @@ const copy={
   },
 }
 
-const isProduct=(name:string)=>(qualifiedProduct.test(name)||productItem.test(name)||previousCheck.test(name)) &&
+const isProduct=(name:string)=>!separateService.test(name)&&(qualifiedProduct.test(name)||productItem.test(name)||previousCheck.test(name)) &&
   !/评估|筛查|检测|随访|复核|testing|monitoring|screening|assessment|avaliação|penilaian|evaluasi/i.test(name)
-const separateService=/不含(?:药品|细胞产品|制剂)|仅收取.{0,10}服务费|excludes? (?:the )?(?:cell product|drug)|product (?:is )?excluded|não inclui o produto|tanpa produk/i
+const separateService=/(?:不含|未含|不包括|不包含)\s*(?:CAR[\s‐‑–-]?T\s*)?(?:药品|药费|细胞产品|细胞制剂|制剂)|(?:药品|药费|细胞产品|制剂)(?:费用)?另计|仅收取.{0,10}服务费|exclud(?:es?|ing) (?:the )?(?:CAR[\s‐‑–-]?T )?(?:cell product|drug|product)|product (?:is )?(?:excluded|billed separately|not included)|não inclui o produto|tanpa produk/i
+// A product of unknown price cannot be subtracted from an all-in amount.
+// Preserve separately priced services and their original units.
+const bundle=/整包|一揽子|全包|打包|套餐|全程|疗程总费|治疗总费|all[- ]in(?:clusive)?\b|package|bundled|full course|complete treatment|total treatment|pacote|paket|pakej/iu
+function unresolvedBundle(item:string,note:string){
+  return bundle.test(item)&&!separateService.test(item+' '+note)&&
+    (cellTherapy.test(item)||cellDelivery.test(item)||supplied.test(note))
+}
 const collection=/采集|单采|apheresis|collection|coleta|aférese|pengumpulan|pengambilan/i
 const collectionAndProduct={
   zh:'细胞采集、制备与CAR-T制剂',en:'Collection, manufacturing and CAR-T cell product',
@@ -92,6 +100,13 @@ const cellDelivery=/制备|回输|输注|infusion|manufactur|infusão|fabricaç�
 export function ensureCellProduct(b:Pick<Episode,'standard'|'medical'>,locale:string){
   if(!Object.hasOwn(copy,locale) || !cellTherapy.test(b.standard) || evaluationOnly(b.standard))return false
   const t=copy[locale as Language]
+  const ambiguous=b.medical.filter(r=>unresolvedBundle(r.item,r.note))
+  if(ambiguous.length){
+    const named=b.medical.find(r=>isProduct(r.item))??ambiguous[0]
+    b.medical=b.medical.filter(r=>r===named||!ambiguous.includes(r))
+    named.item=t.product
+    delete named.chartLabel
+  }
   const rows=b.medical.filter(r=>isProduct(r.item))
   const delivery=b.medical.find(r=>cellDelivery.test(r.item) && !/评估|咨询|assessment|consultation|review|avaliação|evaluasi|penilaian/i.test(r.item))
   if(!rows.length && !delivery)return false
@@ -265,6 +280,7 @@ function itemiseMedication(b: Episode, lang: Language) {
 }
 
 export function reconcileStages(b:Episode,lang:Language,e:EpisodeEvidence|undefined,need:string){
+  if(hasCourseReceipt(b,e,lang))return false
   const t=copy[lang]
   let changed=false
   if(cellTherapy.test(b.alternative) && !visitOption(b.alternative) && b.alternativeCny){
@@ -324,6 +340,10 @@ export function reconcileStages(b:Episode,lang:Language,e:EpisodeEvidence|undefi
 }
 export function alignStageCopy(a:GeneratedReport['aning'],lang:Language){
   const b=a.budget
+  if(hasCourseReceipt(b,a.pricing,lang)){
+    if(b.guide?.captions)b.guide.captions[0]=lang==='zh'?'包含制剂和两次住院的医疗费':'Cell product and medical care for both admissions'
+    return
+  }
   const t=copy[lang]
   if(a.pricing?.budgetBasis?.source!=='product-required')return
   b.costAdvice=t.decision

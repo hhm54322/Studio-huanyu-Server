@@ -2,6 +2,10 @@ import { describeHospitalCost } from './hospitalCosts.js'
 import { preservationVisit } from './dentalVisit.js'
 import { paediatricRequest } from './pricing/serviceTopics.js'
 import { careDirection, nonspecific } from './careDirection.js'
+import { clinicalDetails, surgicalQuestion } from './clinicalDetails.js'
+import { directoryClinics } from './pricing/teamEvidence.js'
+import { clinicalSite } from './clinicalNames.js'
+import { specialtySubject } from './clinicalIntent.js'
 import { setCentreVolume } from './centreVolumes.js'
 import { knowledgeFor } from './clinicalReferences.js'
 import { forcesTests } from './guideReview.js'
@@ -163,6 +167,12 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
   const stage=visitStage(b)
   const review=stage==='consultation'||stage==='planning'
   const phase=phaseCopy(stage,lang)
+  // Travel timing belongs to the itinerary. When a provider's reason is
+  // missing, explain the clinical question this specialty can address.
+  const clinicalQuestion=(stage==='surgery' && surgicalQuestion(b.standard,b.disease,lang))
+    || clinicalDetails(b.standard,stage,lang,b.disease)?.outcome || phase.outcome
+  const directory=a.pricing?.references?.length && !child && (lang==='zh'||lang==='en')
+    ? directoryClinics(a.pricing,specialtySubject(b.disease),b.standard,stage,lang==='zh') : []
   const clinicQuestions:string[]=[]
   const choice=()=>{
     if(clinicQuestions.length>1) return clinicQuestions.join('。')+'。'
@@ -266,7 +276,7 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
       goal:'Surgical assessment', wait:'Ask about surgical review and postoperative pathology',
       fit:'You want to discuss surgery first, then plan care after the operation.',
       question:'Ask the surgeon about the extent of surgery and which pathology findings might change the next step.',
-    }) : providerQuestion(hint,lang,phase.decision)
+    }) : providerQuestion(hint,lang,clinicalQuestion)
     if(surgeryFirst && /放疗适用|suitability for radiation/i.test(h.highlight||'')) {
       h.highlight=reason.goal
       h.choiceSummary=[name,reason.goal].join(' · ')
@@ -353,9 +363,19 @@ export function alignProviders(report:GeneratedReport, lang:PatientLanguage, cur
     if(lang==='en' && !changeDirection && !placeholder(h.reason) && !improper(h.reason))
       h.reason=h.reason.replace(/^matches (?:your (?:request|need)|the need) for ([^.;!?]{5,112})\.?$/i,
         'You can ask the team about $1.')
-    if(placeholder(h.reason) || changeDirection || improper(h.reason) || emptyReason.test(h.reason) ||
+    const site=directory.find(c=>{
+      const local=clinicalSite(c.name,lang)
+      return c.name===h.name && c.city===h.city || local?.name===h.name && local.city===h.city
+    })
+    if(placeholder(h.reason) || h.reason===phase.decision || changeDirection || improper(h.reason) || emptyReason.test(h.reason) ||
       /可同时安排|可以同时安排|can arrange.{0,45}(?:in one|at the same time)|先做|先补|首选|首推|优先去|直通|方案衔接|优先级|可直接|有待核|historical case|reported pathway|^直接对应.{0,64}诉求|verify (?:scope|access first)\b|^可行$/i.test(h.reason)) {
-      h.reason=reason.question
+      h.reason=site?.question || reason.question
+    }
+    // A route description and the reason for contacting a particular
+    // department answer different questions. Keep one copy of each.
+    if(site && h.tech && h.tech.trim()===h.reason.trim()){
+      if(site.tech)h.tech=site.tech
+      if(site.fit)h.fit=site.fit
     }
     const summary=h.choiceSummary || ''
     const useful = [h.highlight,repeat(h,'fit')?undefined:h.fit].find(line=>line && siteGoal.test(line) && !placeholder(line) &&

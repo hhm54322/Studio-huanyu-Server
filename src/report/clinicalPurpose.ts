@@ -100,6 +100,21 @@ export function safetyAdvice(source:string,lang:PatientLanguage) {
   return /[。.!?]$/.test(line)?line:line+(lang==='zh'?'。':'.')
 }
 
+// A sentence picked out of the middle of a paragraph has to work on its
+// own. References inside a complete paragraph are fine. A detached subject
+// is grounds to pick a different explanation, not to reject the report.
+export function needsAntecedent(text:string,lang:PatientLanguage){
+  if(!text||lang!=='zh'&&lang!=='en')return false
+  const first=text.trim().split(/[。！？\n]|[.!?](?=\s|$)/u,1)[0]
+  const ref=lang==='zh'
+    ? /^(?:这些|那些|上述|以上|两者|前者|后者|它们|他们|该项)(?:能否|是否|可|都|需要|有|会|适合)|(?:核对|查看|复核|比较|提交|上传|带上|看看)(?:一下)?(?:它们|两者|上述内容|这些)(?=[，。；、\s]|$)/u.exec(first)
+    : /^(?:they (?:can|may|will|could|would|should)|these (?:can|may|will|should|are)|those (?:can|may|will|should|are)|the (?:former|latter))\b|\b(?:review|read|interpret|assess|check|compare|use|accept|send|share|upload|bring|discuss|consider|examine|submit|evaluate)(?:ing|s)?\s+(?:them|it|these|those)\b(?!\s+(?:records?|reports?|images?|scans?|findings|tests?|results|choices|options|symptoms?|questions?|documents?|steps?|medicines?|treatments?))/iu.exec(first)
+  if(!ref)return false
+  const earlier=first.slice(0,ref.index)
+  return lang==='zh'?!/病历|报告|资料|影像|方案|检查|结果|意见|建议|选择|手术|治疗/u.test(earlier):
+    !/\b(?:medical history|records?|reports?|documents?|files?|imaging|MRI|CT|biops(?:y|ies)|images?|scans?|slides?|findings|tests?|results?|treatments?|procedures?|recommendations?|opinions?|options?|symptoms?|choices|questions?|medicines?|plans?)\b/iu.test(earlier)
+}
+
 // A complete explanation about the actual billed service can answer the
 // patient's main question without repeating a destination or appointment.
 function explainsCost(line:string,b:Budget,lang:PatientLanguage){
@@ -120,7 +135,7 @@ export function recoverPurpose(b:Budget,lang:PatientLanguage,unsafe:(s:string)=>
     !/排除需急诊|需先当地急诊|need local emergency care first/i.test(line)))return
   const lines=segments.filter(line=>!emergency.test(line)).map(line=>readable(line,lang)).filter(s=>
     s.length>=(zh?16:48) && s.length<(zh?124:278) &&
-    !dependent.test(s)&&!salesOrClaim.test(s)&&!internal.test(s)&&!quotedTime.test(s)&&
+    !dependent.test(s)&&!needsAntecedent(s,lang)&&!salesOrClaim.test(s)&&!internal.test(s)&&!quotedTime.test(s)&&
     !forcesTests(s)&&!copiedDraft.test(s)&&!unsafe(s)&&
     ((visit.test(s)&&decision.test(s))||explainsCost(s,b,lang)) &&
     !/经验(?:较|最)?集中|最合适|更快|快速|当天(?:完成|安排)|一次就诊即可|有望治愈|widely available|without waiting|prompt access|short waiting/i.test(s)&&

@@ -295,9 +295,38 @@ function compareSurgery(b: Budget, lang: Locale) {
       : 'For breast conservation, the surgeon considers the extent of disease, the likelihood of clear margins and whether radiation is feasible. Mastectomy may be discussed for more extensive disease or when clear margins are difficult. Pathology and receptor results guide further treatment.'
 }
 
+// "After surgery" can still be during admission. Carry an explicit start
+// at discharge from the underlying extra into its shorter display labels.
+// Never move a priced line, infer an inclusion, or change a drug regimen.
+export function alignDischargeCosts(b:Budget,lang:Locale){
+  if(!b.extras?.length || !b.medical?.some(m=>m.cny))return
+  const zh=lang==='zh'
+  const during=zh?/住院(?:期(?:间)?|内|中)|院内/u:/\b(?:in[- ]?patient|in[- ]hospital|hospital stay|during (?:the |your )?admission|while (?:in hospital|hospitali[sz]ed))\b/iu
+  const after=zh?/出院后|带回家|出院带药/u:/\b(?:after (?:leaving (?:the )?hospital|discharge)|post[- ]discharge|take[- ]home|on discharge)\b/iu
+  const charge=zh?/药费|用药|药物|药品/u:/\b(?:medicines?|medications?|drugs?|prescriptions?)\b/iu
+  const context=[b.standardNote,...b.medical.filter(m=>m.cny).map(m=>m.item+' '+m.note)]
+  const split=/(?:[。；;]|\.\s+|(?=[未不](?:包)?含|\b(?:exclud\w*|without|does not include)\b))/iu
+  if(!context.some(t=>t?.split(split).some(s=>during.test(s)&&charge.test(s)&&!excludes.test(s))))return
+  const revise=(s:string)=>zh?s.replace(/(?:手术后|术后)(?=(?:的|常规)?(?:用药|药物|药品|药费))/gu,'出院后') :
+    s.replace(/\bpost[- ]?(?:operative|op|surgical|surgery) ((?:routine )?(?:medicines?|medications?|drugs?|prescriptions?))\b/giu,'$1 after discharge')
+  let changed=false
+  for(const row of b.extras){
+    if(row.cny||!charge.test(row.item)||!row.note?.split(/[。；;]|\.\s/u).some(s=>after.test(s)&&charge.test(s)&&!during.test(s)))continue
+    if(revise(row.item)===row.item&&!after.test(row.item))continue
+    row.item=revise(row.item)
+    changed=true
+  }
+  if(!changed)return
+  const narrow=(s:string)=>excludes.test(s)||/单独|加收|自费|追加|自行|extra|separately|additional/i.test(s) ? revise(s) : s
+  if(b.patientReminders)b.patientReminders=b.patientReminders.map(narrow)
+  if(b.reminders)b.reminders=b.reminders.map(narrow)
+  for(const entry of b.guide?.faq?.slice(1,3)??[])entry[1]=narrow(entry[1])
+}
+
 // Keep the known drug quantity in the summary and the FAQ. Never convert
 // an administration fee, a unit price or the follow-up interval to a supply.
 export function alignMedicationWindow(b: Budget, lang: Locale) {
+  alignDischargeCosts(b,lang)
   if (!b.medical?.length || !b.guide?.faq) return
   const items = b.medical.filter((m) => m.cny && therapy.some((t) => t.term.test(m.item)))
   if (items.length !== 1) return
