@@ -70,4 +70,3 @@ async function main(){
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)
   main().catch(()=>{console.error('Regional collection incomplete');process.exitCode=1})
-

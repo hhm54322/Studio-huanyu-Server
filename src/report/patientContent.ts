@@ -28,6 +28,21 @@ import { patientLanguage, triageOnly, visitStage } from './patientContext.js'
 import type { Evidence } from './pricing/catalog.js'
 import type { GeneratedReport } from './types.js'
 
+// The introduction and the labelled explanation are adjacent on both
+// screen and paper. Omit only a description already given in full. Keep
+// separate options and any distinct qualification in the original wording.
+export function compactPlanExplanation(b:Pick<GeneratedReport['aning']['budget'],
+    'standardDescription'|'planComparison'|'message'|'singlePlan'|'alternativeCny'>) {
+  if(!b.singlePlan||b.alternativeCny||!b.standardDescription)return
+  const clean=(text?:string)=>text?.replace(/\s+/gu,' ').trim()??''
+  const detail=clean(b.standardDescription)
+  const introduction=clean(b.message)
+  const start=introduction.indexOf(detail)
+  const repeated=start>=0&&(start===0||/[。！？.!?]$/u.test(introduction.slice(0,start).trimEnd()))&&
+    (start+detail.length===introduction.length||/[。！？.!?]$/u.test(detail))
+  if(detail&&(detail===clean(b.planComparison)||repeated))delete b.standardDescription
+}
+
 // Both newly generated and reopened reports use these same sections, after
 // localization, evidence matching, cost reconciliation and itinerary planning.
 export function applyPatientContent(report: GeneratedReport, locale: string, volumes?: Evidence['volumes'], request=report.need,
@@ -77,6 +92,7 @@ export function applyPatientContent(report: GeneratedReport, locale: string, vol
       explainEpisode(report.aning,locale,request||'')
       alignOrderGuidance(report,locale,request||'')
       particleQuestion(report.aning,locale,request||'')
+      compactPlanExplanation(b)
       if(edentulousSite(request||'',b.standard)){
         for(const role of report.aning.team.roles??[]){
           if(extraction.test(role.description)&&/拔牙|种植|口腔外科|implant|oral surg/iu.test(role.title+' '+role.description)){

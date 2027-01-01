@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
+import { compactPlanExplanation } from './patientContent.js'
 import { total } from './aningBudget.js'
 import { restoreDailyLiving } from './pricing/living.js'
 import { useSelfPayEpisode } from './archiveEstimates.js'
@@ -20,6 +21,24 @@ import { courseBoundElsewhere } from './pricing/publishedCourse.js'
 import type { GeneratedReport } from './types.js'
 import { providerBoundDraft } from './pricing/rangeBasis.js'
 import { SourceStore } from './pricing/refresh.js'
+
+test('a single plan explains the same decision once without deleting a different qualifier or a second option',()=>{
+  for(const phrase of ['实际术式由外科医生评估。','The surgeon will discuss the operation.']){
+    const base={singlePlan:true,standardDescription:phrase,planComparison:phrase,message:'',alternativeCny:null}
+    const draft={...base}
+    compactPlanExplanation(draft)
+    assert.equal(draft.standardDescription,undefined)
+    assert.equal(draft.planComparison,phrase)
+    const intro={...base,planComparison:'',message:'First review. '+phrase}
+    compactPlanExplanation(intro)
+    assert.equal(intro.standardDescription,undefined)
+    for(const v of [{...base,singlePlan:false},{...base,planComparison:phrase+' Extra conditions.'},
+      {...base,message:'Not '+phrase,planComparison:''},{...base,alternativeCny:[1,2] as [number,number]}]){
+      compactPlanExplanation(v)
+      assert.equal(v.standardDescription,phrase)
+    }
+  }
+})
 
 const saved=process.env.REPORT_SOURCE_DIR
 let dir:string
@@ -331,4 +350,3 @@ test('a prior publication cannot be imported after a later withdrawal or overwri
   assert.equal(await store.importPair(key,first,second,identity),null)
   assert.equal(store.local(key),null)
 })
-

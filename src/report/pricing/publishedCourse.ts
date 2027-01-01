@@ -185,7 +185,6 @@ export function explainPublishedCourse(report:GeneratedReport,lang:Language) {
   const extra=zh?'桥接治疗、并发症处理、超出套餐的住院天数和回输后的复诊需要另付费。':
     'Bridging therapy, care for complications, additional hospital days and follow-up visits cost extra.'
   if(b.singlePlan){
-    if(b.standardDescription&&b.message?.includes(b.standardDescription))delete b.standardDescription
     b.planComparison=zh?'套餐按一次治疗计算。采集前支付的定金可抵扣总价，回输入院前再付余款。':
       'The package is for one course. The deposit paid before collection counts towards the total. The balance is due before admission for infusion.'
   }

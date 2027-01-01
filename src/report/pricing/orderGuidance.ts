@@ -12,9 +12,6 @@ export function alignOrderGuidance(report:GeneratedReport,lang:'zh'|'en',request
   if(!expected||expected.basis.digest!==pricing?.budgetBasis?.digest||b.standard!==expected.standard||
       expected.medical.length!==b.medical.length||expected.medical.some((r,i)=>r.item!==b.medical[i].item||
         r.cny?.some((n,j)=>n!==b.medical[i].cny?.[j])))return
-  // The cost introduction already carries this clinical decision. Do not
-  // repeat it as an adjacent description of the same single alternative.
-  if(b.singlePlan&&b.standardDescription?.trim()===b.planComparison?.trim())delete b.standardDescription
   const site=serviceCard(kind)
   const pick=(cn:string,en:string)=>zh?cn:en
   const zhejiang=kind==='consolidation'
