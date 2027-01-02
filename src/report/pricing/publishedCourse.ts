@@ -7,14 +7,15 @@ import type { GeneratedReport } from '../types.js'
 import type { Evidence } from './catalog.js'
 import { courseLabels, courseSource, hasCourseReceipt, reviewedPackage } from './internationalCart.js'
 import { shortVisitAllowance, standardLiving } from './living.js'
-import { requestedInternationalCourse } from './providerNotice.js'
+import { cellProfile } from './cellScope.js'
+import { cellConsultation, clinicLabel } from './cellVisit.js'
 import { cart } from './projects.js'
-import { storedCourse } from './references.js'
+import { storedCourse,storedCellReferences } from './references.js'
 import { shanghaiCentre } from './centreIdentity.js'
 import { asksAboutStay } from '../patientQuestions.js'
 
 type Ref=NonNullable<Evidence['references']>[number]
-type Indication=NonNullable<ReturnType<typeof requestedInternationalCourse>>
+type Indication=NonNullable<ReturnType<typeof cellProfile>>
 type Language='zh'|'en'
 
 // The clinical criteria belong to this provider, not to the drug class.
@@ -26,12 +27,7 @@ function courseSections(lang:Language,request:string,indication:Indication,sourc
   const zh=lang==='zh',names=courseLabels(lang)
   const ask=zh?'把每次治疗的药名、起止日期、换药原因和近期复查结果发给血液科，请医生核对治疗线数和复发情况。':
     'Send the names and dates of past treatments, why each changed and the latest results. Ask the haematologist to review the lines of therapy and evidence of relapse.'
-  const threshold=indication.unspecified ? (zh?
-    '先核对淋巴瘤分型。只有分型、治疗史和身体状况符合该中心条件时，以下国际患者套餐才适用。':
-    'The lymphoma subtype matters. This example at Shanghai SinoUnited Hospital applies only if your subtype, treatment history and health meet the programme criteria.') :
-    indication.transformed || indication.twoLines ? (zh?
-    '请先让血液科核对最新分型、复发或难治证据和以往治疗。上海曜影医院通常要求至少两线全身治疗史，是否适合需由团队评估。':
-    'Ask haematology to review the latest subtype, evidence of relapse or resistance and past treatment. Shanghai SinoUnited Hospital generally requires at least two prior lines of systemic therapy. The team will assess eligibility.') :
+  const threshold=
     indication.myeloma ? (zh?
     '上海曜影医院评估骨髓瘤时，通常要求既往至少三线全身治疗，用过蛋白酶体抑制剂和免疫调节剂。换药次数不能直接算作治疗线数。':
     'For myeloma, Shanghai SinoUnited Hospital generally looks for at least three prior lines of systemic therapy, including a proteasome inhibitor and an immunomodulatory drug. A drug change does not always start a new line.') :
@@ -82,12 +78,22 @@ function courseSections(lang:Language,request:string,indication:Indication,sourc
 
 export async function publishedCourse(request:string,lang:string,birth?:string|null) {
   if(lang!=='zh'&&lang!=='en')return
-  const indication=requestedInternationalCourse(request,birth)
+  const indication=cellProfile(request,birth)
   if(!indication)return
+  if(indication.listing)return cellConsultation(lang,request,indication,storedCellReferences(indication.listing))
+  if(!indication.canBill)return
   return courseSections(lang,request,indication,await storedCourse())
 }
 
 export function bindCourseEvidence(e:Evidence,ref:Ref) {
+  if(ref.id==='imsBlood'||ref.id==='imsLymphoma'){
+    e.budgetBasis={kind:'posted',source:ref.id,checkedAt:ref.checkedAt,digest:ref.digest}
+    e.references=[...(e.references??[]).filter(r=>r.id!==ref.id&&r.id!==courseSource),ref]
+    e.flags=e.flags.filter(f=>f!=='drug_cost_unconfirmed')
+    delete e.optionalPrices
+    delete e.scenarios
+    return
+  }
   if(!reviewedPackage(ref))return
   e.budgetBasis={kind:'posted',source:ref.id,checkedAt:ref.checkedAt,digest:ref.digest}
   e.references=[...(e.references??[]).filter(r=>r.id!==ref.id),ref]
@@ -135,22 +141,28 @@ export function retireWithdrawnCourse(data:GeneratedReport['aning'],extra:Ref[])
 export function restoreCourseQuote(report:GeneratedReport,lang:string,extra:Ref[],request:string,input?:ArchiveIntake){
   if(lang!=='zh'&&lang!=='en'||input?.hasRecords)return
   const {budget:b,pricing:e,team:t,world:w}=report.aning
-  if(!e||boundToOtherProvider(b.standard)||courseBoundElsewhere(report.aning)||!cart.test(b.standard)||budgetScope(b)!=='treatment'||b.schedule?.planningOnly||b.schedule?.reviewOnly||
-    b.scoreBasis&&'status'in b.scoreBasis&&['urgent','mismatch'].includes(b.scoreBasis.status))return
-  const old=hasCourseReceipt(b,e,lang)
-  // Reconciliation classifies unverified amounts and legacy coverage
-  // labels alike. A completed assessment or another provider's receipt
-  // must never be upgraded to a treatment charge.
-  if(!old&&(e.budgetBasis?.kind!=='partial'||e.budgetBasis.source!=='product-required'))return
-  const indication=requestedInternationalCourse(request,input?.dateOfBirth)
-  if(!indication)return
+  const profile=cellProfile(request,input?.dateOfBirth)
+  const previousVisit=b.standard===clinicLabel(lang)&&['imsBlood','imsLymphoma'].includes(e?.budgetBasis?.source??'')
+  const previousPackage=b.standard===courseLabels(lang).service && e?.budgetBasis?.source===courseSource
+  if(!e||report.aning.alert||b.scoreBasis&&'status'in b.scoreBasis&&['urgent','mismatch'].includes(b.scoreBasis.status))return
+  if(!previousVisit&&!previousPackage&&(
+    boundToOtherProvider(b.standard)||courseBoundElsewhere(report.aning)||!cart.test(b.standard)||budgetScope(b)!=='treatment'||
+    b.schedule?.planningOnly||b.schedule?.reviewOnly||e.budgetBasis?.kind!=='partial'||e.budgetBasis.source!=='product-required'))return
   const [ref,duplicate]=extra.filter(r=>r.id===courseSource)
-  if(!ref||duplicate||old&&ref.digest===e.budgetBasis?.digest&&shanghaiCentre(t.hospitals[0]))return
-  const plan=courseSections(lang,request,indication,ref)
-  if(!plan)return
-  bindCourseEvidence(e,ref)
-  Object.assign(b,{...plan.budget,disease:b.disease,living:b.living,schedule:b.schedule,
+  const plan=profile?.listing ? cellConsultation(lang,request,profile,extra) :
+    profile?.canBill && !duplicate ? courseSections(lang,request,profile,ref):undefined
+  if(!plan){
+    if(previousVisit||previousPackage){
+      for(const line of b.medical)line.cny=null
+      for(const row of w.routes){row.local=null;row.usd=null}
+      delete e.budgetBasis
+    }
+    return
+  }
+  bindCourseEvidence(e,plan.courseReference)
+  Object.assign(b,{...plan.budget,disease:profile?.unspecified?profile[lang]:b.disease,
     patientReminders:[...plan.budget.reminders]})
+  if(profile?.unspecified)report.disease=b.disease
   delete b.alternativeDescription
   delete b.followingStage
   delete b.factors
@@ -158,8 +170,8 @@ export function restoreCourseQuote(report:GeneratedReport,lang:string,extra:Ref[
   for(const [i,row] of w.routes.entries()){
     delete row.visitQuote
     row.usd=null
-    row.local=i===0?[...ref.courseOffer!.total]:null
-    row.method=i%2?b.alternative:i===0?b.standard:lang==='zh'?'CAR-T 细胞治疗':'CAR-T therapy'
+    row.local=i===0?(profile?.listing?plan.budget.medical[0].cny:ref.courseOffer!.total):null
+    row.method=i%2?b.alternative:b.standard
     row.tech=i%2?b.alternativeNote:b.standardNote
     row.scores=[null,null,null,null,null]
   }
@@ -225,8 +237,10 @@ export function explainPublishedCourse(report:GeneratedReport,lang:Language) {
   b.course=zh?'约两个月，通常分两次来华':'About two months across two trips'
   b.guide.courseTitle=zh?'评估到治疗结束':'From review to the end of treatment'
   b.guide.captions[3]=zh?'包括两次来华之间的细胞制备期':'Includes cell preparation between visits'
-  const trip=b.guide.faq?.find(([q])=>asksAboutStay(q))
-  if(trip)trip[1]=zh?
+  const family=zh?'按两次来沪分别安排陪同和住宿，是否可以中途回家要请医生评估。':'Plan support for both visits. Confirm with the team whether you can travel home between admissions.'
+  t.family=family
+  for(const pair of b.guide.family??[])if(/continuous|uninterrupted|stay|住宿|停留|全程/i.test(pair[1]))pair[1]=family
+  for(const trip of b.guide.faq??[])if(asksAboutStay(trip[0])||/中途|回家|return home during|continuous stay|between visits/i.test(trip.join(' ')))trip[1]=zh?
     '如适合治疗，第一次来沪约一周，期间住院采集细胞。经医生同意，可回家等候制备约三至四周。第二次来沪回输和观察，套餐含这一阶段住院二十一天。返程前请医生评估能否乘机。':
     'If eligible, allow about a week in Shanghai for the first visit, including collection. With medical clearance, you can wait at home for three to four weeks. The second admission covers 21 days for infusion and monitoring. Ask the team when it is safe to fly.'
 }

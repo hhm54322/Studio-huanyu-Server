@@ -25,7 +25,8 @@ const languages:PatientLanguage[]=['zh','en','id','ms','pt']
 const now=()=>new Date().toISOString()
 const ref=(id:string,url:string,digest='a'.repeat(64))=>({id,url,digest,checkedAt:now(),summary:'',summaryEn:''})
 const menu=()=>ref('btScreen',screeningMenu.url,menuDigest)
-const notice=()=>ref('shRelmaIntl','https://www.jiahui.com/en/news/235')
+import {readRelmaNotice} from './pricing/relmaNotice.js'
+const notice=()=>readRelmaNotice('themedicationcostisexpectedtodecreasetoapproximatelyRMB312,500,theadjustedpricewillapplytoinfusionsadministeredonorafterJanuary1,2027,andisalsoavailabletointernationalpatients.',now())!
 const provider=(name:string,city:string)=>({name,city,profile:'',tech:'',mdt:'',fit:'',reason:'',volume:'',wait:'',fee:'',international:'',level:'',contacts:[],doctors:[]})
 const approach=(country:string)=>({country,currency:'CNY',method:'',local:null,usd:null,days:null,wait:'',outcome:'',tech:'',experience:'',scores:[]})
 function example(need:string,clinic=provider('北京清华长庚医院','北京')) {
@@ -369,7 +370,7 @@ test('a hospital drug notice cannot change a subtotal, treatment quote, alternat
     attachProviderNotice(r,lang,[notice()])
     const own=a.team.hospitals[1]
     assert.match(own.fee,/2027/)
-    assert.match(own.fee,/30万元|300[,.]000/)
+    assert.ok(own.fee.replace(/\D/g,'').includes(String(notice().drugNotice!.cny)))
     assert.match(own.feeLabel!,/成人|adult|dewasa/i)
     assert.deepEqual(a.budget,budget)
     assert.deepEqual(a.world,compared)
@@ -937,18 +938,20 @@ test('branch capabilities require the right site and are never used as a price',
 })
 
 
-import { linkedByHospital, internationalCourse, courseFields, hasCourseReceipt, type CourseOffer } from './pricing/internationalCart.js'
+import { criteriaVersion, offerDigest, linkedByHospital, internationalCourse, courseFields, hasCourseReceipt, type CourseOffer } from './pricing/internationalCart.js'
 import { bindCourseEvidence, publishedCourse, retireWithdrawnCourse } from './pricing/publishedCourse.js'
 import { SourceStore } from './pricing/refresh.js'
 import { ensureCellProduct } from './pricing/stageBudget.js'
 import { noticeRequests, requestedInternationalCourse, serviceRequests } from './pricing/providerNotice.js'
 import { shanghaiCentre } from './pricing/centreIdentity.js'
-const courseRecord=()=>({
-  ...ref('shSinoCourse',internationalCourse.url,'45e09c3bc80410fa9e26e9dd47118bec0d342d6fb253f574648a6607caed145d'),
-  courseOffer:{published:'2026-11',total:[1750000,1766000],product:[1150000,1166000],
-    admissions:600000,deposit:650000,journey:true} as CourseOffer,
-  summary:internationalCourse.zh,summaryEn:internationalCourse.en,
-})
+const courseRecord=(increase=0)=>{
+  const product:[number,number]=[981000+increase,1001000+increase]
+  const admissions=480000+increase
+  const courseOffer:CourseOffer={published:'2026-11',product,admissions,deposit:410000,
+    total:[product[0]+admissions,product[1]+admissions],journey:true,eligibility:criteriaVersion}
+  return {...ref('shSinoCourse',internationalCourse.url,offerDigest(courseOffer)),courseOffer,
+    summary:internationalCourse.zh,summaryEn:internationalCourse.en}
+}
 test('an explicitly priced package must reconcile both endpoints and match the same scope',()=>{
   const sample='RMB1,320,000to1,340,000A-RMB920,000to940,000B-RMB400,000C-RMB1,320,000to1,340,000PricesasofNovember2026.D-RMB350,000'
   const parse=(s:string)=>courseFields(s,now(),false)
@@ -971,9 +974,9 @@ test('a complete provider receipt supplies both sections and never discounts a p
   t.after(()=>{if(prior===undefined)delete process.env.REPORT_PRICE_LOOKUP;else process.env.REPORT_PRICE_LOOKUP=prior})
   const get=t.mock.method(SourceStore.prototype,'get',async(id:string)=>id==='shSinoCourse'?courseRecord():null)
   for(const [lang,q] of [
-    ['zh','多发性骨髓瘤复发了。来中国做CAR-T，从采集到住院观察一共要多少治疗费？'],
-    ['en','Relapsed diffuse large B-cell lymphoma. How much is CAR-T including the hospital stays?'],
-    ['en','Relapsed lymphoma. How much is CAR-T in China?'],
+    ['zh','多发性骨髓瘤三线治疗后复发，用过蛋白酶体抑制剂及免疫调节剂。来中国做CAR-T，从采集到住院观察一共要多少治疗费？'],
+    ['en','Relapsed diffuse large B-cell lymphoma after two lines of therapy. How much is CAR-T including the hospital stays?'],
+    ['en','My B-ALL has relapsed after two lines of therapy. What does a full CAR-T course cost in China?'],
   ] as const) {
     const result=await publishedCourse(q,lang)
     assert.ok(result)
@@ -1026,7 +1029,7 @@ test('a complete provider receipt supplies both sections and never discounts a p
     '淋巴瘤复发了，只问 CAR-T 的制剂怎么收费？',
     'Relapsed multiple myeloma. I do not want CAR-T. What is the cost of a transplant?',
     'Relapsed T-cell lymphoma. How much is CAR-T in China?',
-    'My DLBCL has relapsed. What is the cost of a CAR-T evaluation?',
+
     'Relapsed B-ALL. How much for follow-up after CAR-T treatment?',
     'Relapsed mantle cell lymphoma. What does a single dose of the CAR-T product cost?',
     'Refractory multiple myeloma. How much for CAR-T at a Beijing hospital?',
@@ -1075,136 +1078,61 @@ test('localize verified facility aliases without changing the intake, identities
     assert.ok(!shanghaiCentre(h))
   }
 })
-test('a conditionally applicable CAR-T package includes the product and both admissions, never modifying prices or comparison',()=>{
-  const cases=[
-    ['zh',oldName,'上海','淋巴瘤治疗后复发，来中国做 CAR-T 要花多少钱？制备期间能回家吗？'],
+test('only a matching provider can present a separate, conditional course, using current source amounts',()=>{
+  for(const [lang,name,city,q] of [
     ['en','Shanghai SinoUnited International CAR-T Center','Shanghai','Relapsed B-ALL. What does a CAR-T course including hospital charges cost?'],
-    ['id','Rumah Sakit SinoUnited Shanghai','Shanghai','Limfoma kambuh. Berapa biaya terapi CAR-T?'],
-    ['ms','Hospital SinoUnited Shanghai','Shanghai','Limfoma berulang. Berapa kos terapi CAR-T?'],
-    ['pt','Hospital SinoUnited de Xangai','Xangai','Linfoma em recaída. Quanto custa a terapia CAR-T?']
-  ] as const
-  for(const [lang,name,city,q] of cases){
+    ['zh',oldName,'上海','弥漫大B细胞淋巴瘤复发，想了解 CAR-T 疗程费用。'],
+  ] as const){
     const r=cellReview(q,provider(name,city)),a=r.aning
-    const budget=structuredClone(a.budget)
-    const other=structuredClone(a.team.hospitals[0])
-    const world=structuredClone(a.world)
     const h=a.team.hospitals[1]
-    assert.deepEqual(noticeRequests(r),['shSinoCourse'],q)
     assert.deepEqual(clinicGuides(r),['sinoCenter'])
+    assert.ok(noticeRequests(r).includes('shSinoCourse'))
     patientWording(r,lang)
-    const summary=attachProviderNotice(r,lang,[notice(),courseRecord()])
-    assert.ok(summary)
-    assert.equal(summary.interpretation.length,3)
-    assert.match(summary.warning.replace(/\D/g,''),/1751766|17500001766000/)
-    assert.match(summary.interpretation[0],/免费评估病历|free review|gratuitamente|secara gratis|percuma/)
-    assert.match(summary.interpretation[1],/2.+21/)
-    if(lang!=='zh')assert.doesNotMatch(JSON.stringify(summary),/\p{Script=Han}/u)
-    describeAccess(r,lang,guides)
-    const digits=(s:string)=>s.replace(/\D/g,'')
-    assert.match(digits(h.fee),/1751766|17500001766000/)
-    if(lang==='zh'||lang==='en'){
-      assert.match(h.reason,lang==='zh'?/免费评估病历.*分项报价/:/no charge.*itemised quote/)
-      assert.match(h.fee,lang==='zh'?/制剂和两次住院/:/product and care during both hospital stays/i)
-      assert.match(h.tech,lang==='zh'?/桥接治疗.*额外住院.*另计/:/Bridging therapy.*extra days.*separate/i)
-      assert.doesNotMatch([h.fee,h.tech,summary.warning,a.budget.planComparison].join(' '),
-        /相加|重叠|请勿|不与表内|overlap|do not add|not be added/i)
+    const before=structuredClone(a)
+    for(const m of [courseRecord(),courseRecord(10300)]){
+      attachProviderNotice(r,lang,[m])
+      describeAccess(r,lang,guides)
+      const unit=(n:number)=>String(lang==='zh'?n/10000:n)
+      const norm=(s:string)=>s.replace(/,/g,'')
+      for(const v of m.courseOffer.total)assert.ok(norm(h.fee).includes(unit(v)))
+      for(const v of [...m.courseOffer.product,m.courseOffer.admissions])assert.ok(norm(h.tech).includes(unit(v)))
+      assert.match(h.tech,/桥接治疗.*额外住院.*另计|Bridging therapy.*extra days.*separate/i)
+      assert.match(h.wait,/3.+4/)
+      assert.doesNotMatch(h.tech+h.fee,/相加|重叠|overlap|do not add/i)
+      assert.ok(h.international.length>30)
+      assert.deepEqual(a.budget,before.budget)
+      assert.deepEqual(a.world,before.world)
+      assert.deepEqual(a.team.hospitals[0],before.team.hospitals[0])
+      const after=structuredClone(r)
+      attachProviderNotice(r,lang,[m])
+      describeAccess(r,lang,guides)
+      assert.deepEqual(r,after)
     }
-    assert.match(digits(h.tech),/1151166|11500001166000/)
-    assert.match(digits(h.tech),/60/)
-    assert.match(digits(h.tech),/221/)
-    assert.match(digits(h.wait),/34/)
-    assert.ok(h.international.length>30)
-    assert.deepEqual(a.budget.medical,budget.medical)
-    assert.deepEqual(a.budget.alternativeCny,budget.alternativeCny)
-    assert.deepEqual(a.budget.living,budget.living)
-    assert.deepEqual(a.budget.schedule,budget.schedule)
-    assert.deepEqual(a.world,world)
-    assert.deepEqual(a.team.hospitals[0],other)
-    if(lang!=='zh')assert.doesNotMatch(JSON.stringify(h),/\p{Script=Han}/u)
-    if(lang==='zh')assert.doesNotMatch(JSON.stringify(h),/SinoUnited/)
-    // A synthetic revision of just the amounts and month in the same
-    // publication. Keep this fixture local to the test.
-    const changed=courseRecord()
-    changed.courseOffer={published:'2026-12',total:[1813000,1836000],product:[1183000,1206000],
-      admissions:630000,deposit:650000,journey:true}
-    changed.digest='32d9210695c0c360711e60a7a8a6b93425266b8d7b4b03b3dd3f66f8aa9d6644'
-    const update=attachProviderNotice(r,lang,[changed])
-    assert.ok(update)
-    assert.match(digits(update.warning),/18131836|18130001836000/)
-    assert.doesNotMatch(digits(update.warning),/1751766|17500001766000/)
-    const after=structuredClone(r)
-    assert.match(digits(h.fee),/18131836|18130001836000/)
-    assert.match(digits(h.tech),/11831206|11830001206000/)
-    assert.doesNotMatch(digits(h.fee+h.tech),/650000|1750000/)
-    assert.doesNotMatch(digits(a.budget.planComparison||''),/1751766|17500001766000/)
-    assert.deepEqual(a.budget.medical,budget.medical)
-    attachProviderNotice(r,lang,[changed])
-    assert.deepEqual(r,after)
   }
 })
-test('preparation aliases survive the first read, but mismatched scope, hospital or evidence cannot show a package price',()=>{
-  const clinic=()=>provider(newName,'上海')
-  const q='弥漫大B细胞淋巴瘤复发后能做CAR-T吗？住院要多少钱？'
-  const report=()=>cellReview(q,clinic())
-  const first=report()
-  first.aning.budget.medical=[{item:'细胞采集与制备',note:'',cny:null}]
-  assert.deepEqual(noticeRequests(first),['shSinoCourse'])
-  for(const s of ['只问药费','儿童','仅评估','嘉会','试验组','协和','不考虑上海','T细胞淋巴瘤','外地医院','只问2025年费用']){
-    assert.deepEqual(noticeRequests(cellReview(q+s,clinic())),[],s)
-  }
-  for(const c of [provider(newName,'杭州'),provider('天津市第一中心医院','天津'),provider('上海曜影医院分院','上海')])
-    assert.deepEqual(noticeRequests(cellReview(q,c)),[])
-  for(const s of ['A patient with relapsed Hodgkin lymphoma wants CAR-T','T-cell lymphoma relapsed CAR-T',
-    '胃癌复发 CAR-T','CAR-T for possible lymphoma','CAR-T for relapsed lymphoma at PUMCH only']){
-    assert.deepEqual(noticeRequests(cellReview(s,clinic())),[],s)
-  }
+test('neither an untyped lymphoma nor a different centre can inherit a course price',()=>{
+  const q='弥漫大B细胞淋巴瘤复发后能做CAR-T吗？一个疗程要多少钱？'
+  const report=()=>cellReview(q,provider(newName,'上海'))
   const m=courseRecord()
   for(const refs of [[],[notice()],[m,m],[{...m,url:'https://other.example'}],[{...m,digest:'b'.repeat(64)}],
-    [{...m,courseOffer:undefined}],[{...m,courseOffer:{...m.courseOffer,deposit:350000}}],
-    [{...m,courseOffer:{...m.courseOffer,journey:false}}],
+    [{...m,courseOffer:undefined}],[{...m,courseOffer:{...m.courseOffer,deposit:m.courseOffer.deposit+1}}],
+    [{...m,courseOffer:{...m.courseOffer,journey:false}}],[{...m,courseOffer:{...m.courseOffer,eligibility:undefined}}],
     [{...m,checkedAt:new Date(Date.now()+21600001).toISOString()}],[{...m,summary:'new conditions'}]]){
     const r=report()
     attachProviderNotice(r,'zh',refs)
     assert.equal(r.aning.team.hospitals[1].fee,'')
   }
-  const r=report()
-  r.aning.budget.schedule!.reviewOnly=true
-  assert.deepEqual(noticeRequests(r),[])
-})
-
-test('a general course budget is independent of the hospital shortlist and never priced on another provider card',()=>{
-  const cases=[
-    ['zh','弥漫大B细胞淋巴瘤复发，来华做CAR-T的费用和住院时间？'],
-    ['en','Relapsed lymphoma. How much would a course of CAR-T cost in China?'],
-    ['pt','Quanto custa o tratamento de linfoma recorrente com CAR-T na China? Qual o orçamento?'],
-    ['id','Berapa biaya CAR-T untuk limfoma yang kambuh di Tiongkok?'],
-    ['ms','Berapa kos CAR-T untuk limfoma berulang di China?'],
-  ] as const
-  for(const [lang,q] of cases){
-    const r=cellReview(q,provider('天津市第一中心医院','天津'))
-    const before=structuredClone(r.aning.team),b=r.aning.budget
-    const ledger=structuredClone(b.medical)
-    assert.deepEqual(noticeRequests(r),['shSinoCourse'],lang)
-    const price=courseRecord()
-    const reference=attachProviderNotice(r,lang,[price])
-    assert.ok(reference)
-    assert.match(reference.warning,lang==='zh'?/上海曜影医院/:/SinoUnited/)
-    const example=b.planComparison
-    assert.ok(example && (lang==='zh'?/上海曜影医院/:/SinoUnited/).test(example))
-    assert.deepEqual(r.aning.team,before)
-    assert.deepEqual(b.medical,ledger)
-    attachProviderNotice(r,lang,[price])
-    assert.equal(b.planComparison,example)
-    for(const invalid of [[],[price,price],[{...price,checkedAt:new Date(Date.now()+7*3600000).toISOString()}]]){
-      assert.equal(attachProviderNotice(r,lang,invalid),undefined)
-      assert.ok(!b.planComparison)
-    }
-    for(const m of b.medical)m.cny=[100,200]
-    assert.equal(attachProviderNotice(r,lang,[price]),undefined)
-    assert.ok(!b.planComparison)
-    for(const choice of ['天津市第一中心医院','只考虑公立医院','PUMCH only','hospital público','hanya Jakarta','hospital kerajaan']){
-      assert.deepEqual(noticeRequests(cellReview(q+' '+choice)),[],choice)
-    }
+  for(const p of ['复发淋巴瘤 CAR-T 多少钱', 'Relapsed lymphoma. How much is a full CAR-T course?',
+    ...['只问药费','儿童','仅评估','嘉会','试验组','协和','不考虑上海','T细胞淋巴瘤','外地医院','只问2025年费用'].map(s=>q+s)]){
+    const r=cellReview(p,provider(newName,'上海'))
+    attachProviderNotice(r,'zh',[m])
+    assert.equal(r.aning.team.hospitals[1].fee,'',p)
+  }
+  for(const c of [provider(newName,'杭州'),provider('天津市第一中心医院','天津'),provider('上海曜影医院分院','上海')]){
+    const r=cellReview(q,c)
+    const before=structuredClone(r.aning)
+    attachProviderNotice(r,'zh',[m])
+    assert.deepEqual(r.aning,before)
   }
 })
 

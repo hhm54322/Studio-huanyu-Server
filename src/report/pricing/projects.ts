@@ -15,7 +15,7 @@ export const knee =
 export const spine =
   /腰椎|椎间孔镜|椎间盘镜|脊柱|椎管减压|椎间融合|lombar|lumbal|lumbar|spinal|discectomy|\b(?:PLIF|TLIF|OL[L]?IF|PELD|UBE)\b/i
 export const cart =
-  /CAR[\s‐‑–-]?T(?:细胞|\b)|嵌合抗原受体|阿基仑赛|瑞基奥仑赛|axicabtagene|relmacabtagene/i
+  /CAR[\s‐‑–-]?T(?:细胞|\b)|嵌合抗原受体|阿基仑赛|瑞基奥仑赛|倍诺达|奕凯达|axicabtagene|relmacabtagene|(?<![a-z])(?:Carteyva|Yescarta|CNCT19|HICARA|(?:relma|axi|puzo)[- ]?cel)(?![a-z])/i
 const dentalService =
   /牙科|口腔|牙弓|种植牙|种植体|单颌|(?:dentes?|dentári[ao]s?).{0,90}\bimplantes?\b|\bimplantes?\b.{0,70}(?:dentes?|dentári[ao]s?)|implantes? (?:dent[áa]rios?|convencionais)|implan gigi|gigi implan|植体固定|种植修复|牙列|全口缺牙|半口缺牙|\bdental\b|full[ -]arch|edentulous|all[ -]?on[ -]?[46]/i
 // An oral tumour, even with a mention of reconstructive implants, is

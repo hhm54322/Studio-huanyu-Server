@@ -1,3 +1,4 @@
+import {explainCellVisit} from './pricing/cellVisit.js'
 import {alignBillNarrative,alignTreatmentCharges,alignMedicationWindow} from './treatmentCharges.js'
 import {showStudyPhase,showStudyOutcome} from './studyPhase.js'
 import { reconcileDecision } from './decisionIntegrity.js'
@@ -88,6 +89,7 @@ export function applyPatientContent(report: GeneratedReport, locale: string, vol
       // the checked clinical sources saved with the plan, preferring updates.
       answerTravelWindow(report,locale,request||'',[...references,...(report.aning.pricing?.references??[])])
       explainPublishedCourse(report,locale)
+      explainCellVisit(report,locale,request||'',references)
       describeService(report,locale)
       explainEpisode(report.aning,locale,request||'')
       alignOrderGuidance(report,locale,request||'')

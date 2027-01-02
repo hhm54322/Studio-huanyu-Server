@@ -1,3 +1,4 @@
+import {readRelmaNotice,relmaPage,relmaRate} from './relmaNotice.js'
 import { oropharyngealCancer, paediatricRequest } from './serviceTopics.js'
 import { metabolicReferral, specialtySubject } from '../clinicalIntent.js'
 import { evidence } from './catalog.js'
@@ -142,24 +143,21 @@ const monitors = {
   },
   shRelmaIntl: {
     facts:['delivery', 'contact'] as const,
-    url: 'https://www.jiahui.com/en/news/235',
+    url: relmaPage,
     match: (s: string) =>
       cart.test(s) &&
       /淋巴瘤|lymphoma|DLBCL|瑞基奥仑赛|relma(?:cabtagene|-cel)|Carteyva/i.test(s) &&
       (!/阿基仑赛|axicabtagene|axi-cel|Yescarta/i.test(s) ||
         /瑞基奥仑赛|relma(?:cabtagene|-cel)|Carteyva/i.test(s)),
     verify: [
-      '2026-11-18',
       'Carteyva®(relmacabtageneautoleucel,relma-cel)',
-      'themedicationcostisexpectedtodecreasetoapproximatelyRMB300,000,',
-      'theadjustedpricewillapplytoinfusionsadministeredonorafterJanuary1,2027,andisalsoavailabletointernationalpatients.',
       'threeindicationsinadultpatients:',
       'relapsedorrefractorylargeB-celllymphoma(r/rLBCL)',
       'relapsedorrefractoryfollicularlymphoma(r/rFL)',
       'relapsedorrefractorymantlecelllymphoma(r/rMCL)',
     ],
-    zh: '嘉会国际医院 2026 年 11 月公告，瑞基奥仑赛预计药费约 30 万元，适用于 2027 年 1 月 1 日起回输的国际患者。仅限该药，非全程报价，需向院方核实',
-    en: 'Jiahui, Nov 2026. Estimated relma-cel drug cost about CNY 300,000 for international patients infused on or after 1 Jan 2027. Drug only. Confirm with the hospital, not a full treatment quote.',
+    zh:'嘉会国际医院成人瑞基奥仑赛国际患者药费公告，仅限药品。',
+    en:'International relma-cel medication notice at Jiahui. Drug only.',
   },
   shJiahui: {
     url: 'https://www.jiahui.com/service/19',
@@ -671,7 +669,7 @@ export function benchmarkInDate(row:Pick<Ref,'id'|'checkedAt'|'summary'|'summary
 const store = new SourceStore<Ref>(undefined, undefined, row => row.courseOffer?.published,
   (id, row) => row.id === id && monitorIds.includes(id as Monitor) &&
     evidence.shape.references.unwrap().element.safeParse(row).success &&
-    approvedReference(id as Monitor, row.url) && !!row.summary && !!row.summaryEn && benchmarkInDate(row))
+    approvedReference(id as Monitor, row.url) && (id!=='shRelmaIntl'||!!relmaRate(row)) && !!row.summary && !!row.summaryEn && benchmarkInDate(row))
 // Compare the billed facts for both first visits and saved reports. In
 // particular, a standard-clinic fee can change without a change to the
 // international fee in visitRates. The collection timestamp is not a change.
@@ -683,6 +681,10 @@ export function referenceVersion(v:Ref){
     v.visitSheets?.map(s=>[s.profile,s.url])])
 }
 
+export function storedCellReferences(id:'imsBlood'|'imsLymphoma'){
+  if(process.env.REPORT_PRICE_LOOKUP==='false')return []
+  return [id,'shSinoCourse','shRelmaIntl'].map(key=>store.local(key)).filter((v):v is Ref=>!!v)
+}
 export async function storedCourse(){
   if(process.env.REPORT_PRICE_LOOKUP==='false')return
   return (await store.get('shSinoCourse'))??undefined
@@ -979,7 +981,7 @@ async function readFromPublisher(id: Monitor, get:typeof publicDocument, previou
   }
   const page = text.replace(/\s/g, '')
   if (!meta.verify.every((v) => page.includes(v))) return null
-  if (id === 'shRelmaIntl' && /(?:no(?:t|longer)(?:valid|available|applicable)|(?:offer|price|notice)(?:hasbeen|is)?(?:withdrawn|revoked|superseded|cancelled|canceled|expired)|(?:revised|corrected|updated)price)/i.test(page)) return null
+  if(id==='shRelmaIntl')return readRelmaNotice(page,checkedAt)
   if (isScheduleExample(id)) {
     const pattern = id === 'oncologyArrival'
       ? /Yourfirstin-personconsultationhappenswithin(\d{1,2})[–-](\d{1,2})daysofarrival\./i
@@ -1198,7 +1200,7 @@ export async function archivedVisitReferences(
   score?: { intent: string; standard: string; migrate?:boolean; disease?:string }, includePlanning = true, office = false, courses: CourseSource[] = [],
   consultation?: keyof typeof internationalVisits,
   screening = false,
-  providerNotices: ('shRelmaIntl'|'shSinoCourse'|'shJiahui'|'nkHeme')[] = [],
+  providerNotices: ('imsBlood'|'imsLymphoma'|'shRelmaIntl'|'shSinoCourse'|'shJiahui'|'nkHeme')[] = [],
   comparisons: (ComparisonSource|Guide)[] = [],
   clinicAccess: GuideKey[] = [],
 ) {
@@ -1208,7 +1210,7 @@ export async function archivedVisitReferences(
   if (consultation && isVisitListing(consultation)) ids.add(consultation)
   if (screening) ids.add('btScreen')
   for (const id of providerNotices)
-    if (id==='shSinoCourse' || id==='shRelmaIntl' || id==='shJiahui' || id==='nkHeme') ids.add(id)
+    if (id==='imsBlood'||id==='imsLymphoma'||id==='shSinoCourse' || id==='shRelmaIntl' || id==='shJiahui' || id==='nkHeme') ids.add(id)
   for (const id of clinicAccess) if (isDentalGuide(id)) ids.add(id)
   for(const id of comparisons) if(comparisonSource(id))ids.add(id)
   for(const id of courses) ids.add(id)

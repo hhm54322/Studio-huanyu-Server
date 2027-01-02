@@ -26,8 +26,25 @@ const review={
 type Source=NonNullable<Evidence['references']>[number]
 export type CourseOffer=NonNullable<Source['courseOffer']>
 const months='January February March April May June July August September October November December'.split(' ')
-function offerDigest(o:CourseOffer){
-  return sha(JSON.stringify([referringPage,internationalCourse.url,review.scope,
+// Changes to the centre's intake rules require a new review. A successful
+// lookup of the price page alone must never qualify a clinical indication.
+export const criteriaPage=centre+'eligibility'
+const criteria=[
+  'ConfirmedrelapsedorrefractoryB-cellmalignancy,orrelapsedorrefractorymultiplemyeloma.',
+  'lymphoma&leukemiaAtleasttwopriorlinesofsystemictherapy.',
+  'multiplemyelomaThreeormorepriorlines,includingaproteasomeinhibitorandanimmunomodulatoryagent.',
+  'ECOG0–1generallyrequiredAge16andover.',
+  'Refractoryfollicularlymphoma,orfollicularlymphomathathasrelapsedwithin24months,afteratleasttwopriorlinesofsystemictherapy.',
+  "MantlecelllymphomaAtleasttwopriorlinesofsystemictherapy,includingaBruton'styrosinekinase(BTK)inhibitor",
+  'DLBCL','B-ALL','PMBCL','Freeremoteassessment',
+]
+export const criteriaVersion=sha(JSON.stringify([criteriaPage,...criteria]))
+export function verifiedCriteria(doc:string){
+  const page=visible(doc).replace(/\s/g,'').replaceAll('’',"'")
+  return criteria.every(s=>page.includes(s))
+}
+export function offerDigest(o:CourseOffer){
+  return sha(JSON.stringify([referringPage,internationalCourse.url,review.scope,o.eligibility,
     o.published,o.total,o.product,o.admissions,o.deposit,
     o.journey ? [centre+'journey',review.itinerary] : null]))
 }
@@ -44,7 +61,7 @@ function validOffer(o:CourseOffer,checkedAt:string){
 }
 export function reviewedPackage(record:Source){
   const offer=record.courseOffer
-  if(record.id==='shSinoCourse' && record.url===internationalCourse.url && offer &&
+  if(record.id==='shSinoCourse' && record.url===internationalCourse.url && offer && offer.eligibility===criteriaVersion &&
      record.summary===internationalCourse.zh && record.summaryEn===internationalCourse.en &&
      validOffer(offer,record.checkedAt) && record.digest===offerDigest(offer))return offer
 }
@@ -117,14 +134,15 @@ export function linkedByHospital(doc:string){
 }
 export async function readInternationalCourse(get=publicDocument):Promise<Source|null>{
   const {url,zh,en}=internationalCourse
-  const [hospital,price,journey]=await Promise.all([get(referringPage),get(url),get(centre+'journey').catch(()=>null)])
-  if(!linkedByHospital(hospital.doc))return null
+  const [hospital,price,eligibility,journey]=await Promise.all([get(referringPage),get(url),get(criteriaPage),get(centre+'journey').catch(()=>null)])
+  if(!linkedByHospital(hospital.doc)||!verifiedCriteria(eligibility.doc))return null
   const terms=visible(price.doc).replace(/\s/g,'')
   if(!internationalCourse.verify.every(term=>terms.includes(term)))return null
   const matches=!!journey && sha(visible(journey.doc).replace(/\s/g,''))===review.itinerary
-  const dates=[hospital.checkedAt,price.checkedAt,...(matches?[journey.checkedAt]:[])]
+  const dates=[hospital.checkedAt,price.checkedAt,eligibility.checkedAt,...(matches?[journey.checkedAt]:[])]
   if(dates.some(t=>!Number.isFinite(Date.parse(t)) || Date.parse(t)>Date.now()))return null
   const checkedAt=dates.sort()[0],fields=courseFields(terms,checkedAt,matches)
   if(!fields || fields.scope!==review.scope)return null
+  fields.offer.eligibility=criteriaVersion
   return {id:'shSinoCourse',url,checkedAt,digest:offerDigest(fields.offer),courseOffer:fields.offer,summary:zh,summaryEn:en}
 }

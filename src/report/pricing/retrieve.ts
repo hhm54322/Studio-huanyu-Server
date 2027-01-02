@@ -189,6 +189,9 @@ export function selectSources(text: string, japan: boolean, regions: string[] = 
         return joint
       case 'whAxi':
       case 'shRelma':
+        // Retained only for auditing older invoices. Pre-adjustment list
+        // prices are never candidate evidence for a current self-pay visit.
+        return false
       case 'smc':
         return cart.test(text) && !bAll.test(text)
       default:

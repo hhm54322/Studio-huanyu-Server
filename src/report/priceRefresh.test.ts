@@ -66,7 +66,7 @@ test('topic and destination filters keep departments, techniques and payer group
     'victoria',
     'sgFusion',
   ])
-  assert.deepEqual(selectSources('CAR-T therapy', false, regions), ['whAxi', 'shRelma', 'smc'])
+  assert.deepEqual(selectSources('CAR-T therapy', false, regions), ['smc'])
   assert.deepEqual(selectSources('其他 胃病', true, regions), [])
   assert.equal(applies('interbody', '颈椎融合'), false)
   assert.equal(applies('decompression', '腰椎微创减压'), true)

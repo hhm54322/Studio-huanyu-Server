@@ -1,0 +1,109 @@
+import {paediatricRequest} from './serviceTopics.js'
+import {hasOtherSite} from './providerSheet.js'
+import {priceTerms,selfPayQuestion} from '../patientQuestions.js'
+import {asksForWholeService} from '../serviceScope.js'
+import {cart} from './projects.js'
+
+const recurrence = /复发|复燃|又发作|又犯了|再度进展|再次进展|反复发作|(?:came|come|coming) back|has returned|recur(?:red|rent|rence)|resistant to (?:chemo|treatment)|难治|耐药|relaps|refractor|refratári|recidiv|recaída|recorrente|kambuh|refraktori|berulang/iu
+const indications=[
+  [/多发性骨髓瘤|\bmultiple myeloma\b/iu,'多发性骨髓瘤','Multiple myeloma','myeloma'],
+  [/弥漫性?大\s*B\s*细胞淋巴瘤|(?<![a-z])DLBCL(?![a-z])|\b(?:diffuse large B[- ]cell lymphoma)\b/iu,'弥漫大 B 细胞淋巴瘤','Diffuse large B-cell lymphoma','dlbcl'],
+  [/滤泡(?:性|型)?淋巴瘤|(?<![a-z])FL(?![a-z])|\bfollicular lymphoma\b/iu,'滤泡性淋巴瘤','Follicular lymphoma','fl'],
+  [/套细胞淋巴瘤|(?<![a-z])MCL(?![a-z])|\bmantle cell lymphoma\b/iu,'套细胞淋巴瘤','Mantle cell lymphoma','mcl'],
+  [/原发性?纵隔大\s*B\s*细胞淋巴瘤|(?<![a-z])PMBCL(?![a-z])|\b(?:primary mediastinal large B[- ]cell lymphoma)\b/iu,'原发纵隔大 B 细胞淋巴瘤','Primary mediastinal large B-cell lymphoma','pmbcl'],
+  [/急性\s*B\s*淋巴细胞白血病|B\s*细胞急性淋巴细胞白血病|(?<![a-z])B[- ]ALL(?![a-z])|\b(?:B[- ]cell acute lymphoblastic leuk[ae]+mia)\b/iu,'B 细胞急性淋巴细胞白血病','B-cell acute lymphoblastic leukaemia','ball'],
+] as const
+const lymphomaUnspecified=/淋巴瘤|\blymphomas?\b/iu
+const differentSubtype=/霍奇金氏|中枢神经|原发中枢|皮肤|周围T|外周T|间变|边缘区|淋巴母细胞淋巴瘤|蕈样|T[- ]?细胞淋巴瘤|淋巴瘤白血病|\b(?:PTCL|MZL|PCNSL|CTCL|ALK[-+ ]|lymphoblastic lymphoma|cutaneous|marginal zone|anaplastic|Hodgkin['’s]* disease|primary CNS|T[- ]cell|Burkitt)\b/iu
+const transformed=/(?:转化(?:为|成|至)?|转为|转成|转型为|病理(?:已)?变为|transform(?:ed|ation)(?:\s+(?:from|to|into|of))?)\s*(?:弥漫性?大\s*B|DLBCL|diffuse large B[- ]cell)|(?:原为|原先|既往|previously|prior|from)\s*(?:滤泡(?:性|型)?淋巴瘤|follicular lymphoma).{0,50}(?:现在|现为|now)\s*(?:弥漫性?大\s*B|DLBCL|diffuse large B[- ]cell)/iu
+const excludesCourse=/不(?:想|考虑|问|算|做|含|需要|打算|接受)(?:估算|了解|计算|做|问|去)?\s*(?:治疗(?:费|价格)?|疗程|住院|CAR[- ]?T)|(?:已|曾)(?:经)?(?:接受|做|完成)(?:过)?\s*CAR[- ]?T|仅(?:了解|询问|咨询|需|要|做)?(?:初诊|评估|会诊|复查)|只(?:需|问|要|想|做).{0,5}(?:评估|复查|初诊|会诊|门诊)|\b(?:after|post|previous|prior|already (?:had|received)|not (?:interested in|asking (?:about|for)|seeking)|do not (?:want|need|include)|don't (?:want|need|include))\s+(?:a |the )?(?:price of |cost of )?(?:CAR[- ]?T|treatment|admission)|\b(?:only|just) (?:the |an? )?(?:consultation|visit|assessment|evaluation|second opinion)|\b(?:consultation|evaluation|visit|review) only\b/iu
+
+const brands={
+  relma:/倍诺达|瑞基奥仑赛|(?<![a-z])(?:carteyva|relma[- ]?cel|relmacabtagene(?: autoleucel)?)(?![a-z])/iu,
+  axi:/奕凯达|阿基仑赛|yescarta|axi[- ]?cel|axicabtagene/iu,
+  cnct:/纳基奥仑赛|源瑞达|CNCT[- ]?19|inaticabtagene/iu,
+  puzo:/puzo[- ]?cel|puzolcabtagene/iu,
+  other:/仑赛|HICARA|ranicabtagene|Kymriah|Breyanzi|Carvykti|tecartus|\b[a-z]+(?:[- ]cel|cabtagene|leucel)\b/iu,
+}
+const zhNums:Record<string,number>={一:1,二:2,两:2,三:3,四:4,五:5,六:6}
+const enNums:Record<string,number>={one:1,first:1,two:2,second:2,three:3,third:3,four:4,fourth:4,five:5,six:6}
+function priorLines(text:string){
+  // Treatment cycles and a proposed next line do not count as completed lines.
+  const counts:number[]=[]
+  for(const m of text.matchAll(/([一二两三四五六\d])\s*线|(\d+|one|two|three|four|five|six|first|second|third|fourth)(?:st|nd|rd|th)?(?:\s+(?:previous|prior|systemic|earlier|different))?[- ]+lines?\b/giu)){
+    const first=m.index!,end=first+m[0].length
+    const before=text.slice(Math.max(0,first-45),first).split(/[,.，。；;]/).pop()!
+    const after=text.slice(end,end+48)
+    if(/拟|计划|准备|未接受|尚未|未做|建议|打算|不到|未满|next|planning|planned|considering|not (?:yet )?(?:had|received)|fewer than|proposed|recommended|about to/i.test(before))continue
+    if(/^(?:治疗)?(?:还没|尚未|未开始|计划)|^\s+(?:is planned|planned|next|has not)/i.test(after))continue
+    if(!/既往|已|经过|接受|做过|用过|after|prior|previous|completed|received|had|failed|through|despite|treated|following/i.test(before) &&
+       !/后|过|失败|无效|耐药|复发|进展|难治|prior|previous|failed|completed|already|resistant/i.test(m[0]+after))continue
+    counts.push(zhNums[m[1]]??enNums[m[2]?.toLowerCase()]??Number(m[1]||m[2]))
+  }
+  return counts.length?Math.max(...counts):undefined
+}
+const excluded=/异基因|未成年|未满18|男孩|女孩|异体|并未复发|未确诊|已缓解且|并未转化|已回输|after receiving CAR|no current (?:evidence of )?relapse|remains in remission|unsure whether|不打算接受|仅问复查|复查费|只问随访|previous CAR-T|history of CAR-T|retreatment|follow.up (?:after|cost)|不考虑上海|不去上海|不想做|无需治疗|不做CAR|不做 CAR|无复发|未曾复发|尚未复发|未证实|待排|(?:没有|否认).{0,6}复发|no (?:signs? of )?(?:relapse|recurrence)|ruled out|not refractory|not (?:seeking|interested in)|do not (?:want|need)|no history|not eligible|not yet confirmed|未复发|没有复发|未见复发|无复发|否认|并非|不考虑|不适合|不接受|不是|未确诊|疑似|排除|家族史|既往.{0,8}CAR[- ]?T|(?:再次|二次|重复|已做过|做过|已接受|既往接受过)(?:接受|做)?\s*CAR[- ]?T|CAR[- ]?T(?:治疗|回输)?后.{0,6}复发|临床试验|试验组|初治|医保|既往账单|历史价格|过往账单|(?:只问|查)20\d\d年|异体|不含药费|\b(?:allogeneic|trial|investigational|not a candidate|prior bill|repeat CAR|received CAR|previous CAR|post[- ]CAR|after CAR|another CAR|family history|no evidence|not relapsed|no relaps\w*|denies|suspected|rule out|without relapse|CAR-T (?:again|retreatment)|insurance|public|government|newly diagnosed)\b/iu
+const whole=/治疗预算|治疗的费用|全(?:部|程)|总价|一共|完整|疗程|治疗费|住院时间|住院多久|回输.{0,9}住院|住院.{0,10}制剂|\b(?:course|complete|full|total|including the hospital|treatment costs?)\b/iu
+const consult=/评估|初诊|问诊|复核|首诊|咨询|会诊|\b(?:assessment|evaluation|review|consultation|second opinion|first visit)\b/iu
+const narrow=/仅远程|只.{0,4}(?:远程|在线)|remote (?:assessment|review) only|仅(?:问|想|需|了解)?(?:制剂|药|住院|采集|回输)|只(?:想|问|看|了解|需要|想知道|想问).{0,4}(?:药|制剂|住院|回输|采集)|\b(?:drug|product|admission|infusion) (?:alone|only)|single dose|cost of (?:the )?(?:drug|product) alone/iu
+export function cellProfile(request:string,birth?:string|null){
+  const q=request.normalize('NFKC').replace(/[‐‑‒–—]/gu,'-').replace(/\s+/gu,' ').trim()
+  const topic=q.replace(/(?<![a-z])CAR[ -]?T(?:[ -]?cell|细胞)?(?![a-z])/gi,'')
+  if(!cart.test(q)||excluded.test(q)||paediatricRequest(birth,q)||
+      differentSubtype.test(topic)||/(?:^|[^非])霍奇金淋巴瘤|(?<!non[ -])\bhodgkin['’s ]*lymphoma|(?:NK|T)\s*淋巴瘤|伯基特|NK[- ]?T|T[- ]ALL|(?:疑似|可能|possibly|suspect|might be|possible).{0,15}(?:淋巴瘤|lymphoma|DLBCL)/iu.test(topic))return
+  const recurrent=recurrence.test(q)
+  const hits=indications.filter(([re])=>re.test(q))
+  const [first,second]=hits
+  const converted=first?.[3]==='dlbcl'&&second?.[3]==='fl'&&hits.length===2&&transformed.test(q)&&
+    !/并非转化|没有转化|未转化|未见转化|是否转化|可能转化|no transformation|possible transformation|not transformed/i.test(q)
+  if(second&&!converted || !first&&!lymphomaUnspecified.test(q))return
+  const disease=first?.[3]??'unspecified'
+  const relma=brands.relma.test(q)
+  const otherDrug=brands.axi.test(q)||brands.cnct.test(q)||brands.puzo.test(q)||brands.other.test(q.replace(new RegExp(brands.relma,'giu'),''))
+  const product=relma||otherDrug
+  const myeloma=disease==='myeloma'
+  const lines=priorLines(q)
+  const tooFew=lines!==undefined&&lines<(myeloma?3:2)
+  const poorFit=/ECOG\s*[:=]?\s*[2-5]|CD19\s*(?:阴性|negative|-(?![a-z]))|无法耐受|not fit for|不符合|不足两线|\bfewer than two lines/i.test(q)
+  const extra=disease==='fl'? !/并非难治|不属于难治|not refractory/i.test(q)&&/难治|refractory|(?:within|less than)\s*(?:24 months|2 years)|(?:24个月|两年|2年)内复发/iu.test(q):
+    disease==='mcl'? /用过|接受过|既往|治疗后|after|prior|received|including|treated/i.test(q)&&/BTK|伊布替尼|泽布替尼|ibrutinib|zanubrutinib/i.test(q)&&!/未用|没用|without|never|no (?:prior )?BTK/i.test(q):
+    !myeloma||(/蛋白酶体|proteasome|bortezomib|硼替佐米/i.test(q)&&/免疫调节|immunomodulatory|lenalidomide|来那度胺/i.test(q)&&!/未用|没用|without|never/i.test(q))
+  const forReview=consult.test(q)
+  const price=priceTerms.test(q)||selfPayQuestion.test(q)||/费用|预算|多少钱|花费|\bcosts?\b/i.test(q)
+  const strictReview=excludesCourse.test(q)||/只问.{0,4}初诊|仅评估|仅问初诊|assessment only|just an evaluation/i.test(q)
+  const treatment=price&&!strictReview&&!narrow.test(q)&&(whole.test(q)||!forReview&&asksForWholeService(q,cart))
+  const sino=/(?:上海市?\s*|Shanghai )?(?:曜影(?:医院|医疗)?|SinoUnited(?: Health| Hospital)?)(?:国际CAR-T中心)?/gi
+  const jh=/(?:上海市?\s*|Shanghai )?(?:嘉会(?:国际)?(?:医院|肿瘤中心|细胞治疗中心)?|Jiahui(?: International (?:Hospital|Cancer Center))?)/gi
+  const named=q.match(sino), jiahui=q.match(jh)
+  const remainder=q.replace(sino,'').replace(jh,'').replace(/\bhospital (?:stays?|charges|admissions?|fees|costs|services)\b|医院(?:费用|收费)|在中国的医院/giu,'')
+  const shanghai=/上海|\bShanghai\b/i.test(remainder)
+  const otherCity=hasOtherSite(remainder.replace(/(?:在|去|到|来)上海(?=做|就诊|治疗)|\bin Shanghai\b/gi,''))||
+    /公立|普通部|瑞金|复旦|华西|其他医院|PUMCH|Ruijin|Fudan|only at|hospital público|hanya Jakarta|hospital kerajaan/i.test(remainder)
+  if(otherCity||named&&jiahui||/\b(?:other hospital|elsewhere)\b|在别处/i.test(q))return
+  const specific=!!named||!!jiahui||shanghai
+  const eligiblePattern=recurrent&&!!first&&!tooFew&&!poorFit&&extra
+  // Changing regimens alone proves neither line count nor prior exposure.
+  // A named centre's conditional example may answer a planning question,
+  // but never turns unknown eligibility into a bill.
+  const conditionalMyeloma=myeloma&&recurrent&&!tooFew&&!poorFit&&
+    !/未用|没用|从未|未接受|不足三线|未满三线|without|never|fewer than three|no prior/i.test(q)
+  const showOffer=!product&&!jiahui&&treatment&&(eligiblePattern||conditionalMyeloma)
+  // A patient asking for an assessment needs an independent visit amount.
+  // Only an unambiguous whole course can own the main bill.
+  const canBill=showOffer&&eligiblePattern&&lines!==undefined&&!forReview&&
+    !/评估费|诊查费|单项|hospital fees only|for collection only/i.test(q)
+  const visit=!specific&&!canBill&&price&&!narrow.test(q)&&(forReview||!product&&(!first||treatment||/planning|规划|预算/i.test(q)))
+  const showDrug=!named&&!otherDrug&&!strictReview&&eligiblePattern&&['dlbcl','fl','mcl'].includes(disease)&&
+    (relma||treatment)&&!/(?:曾经|历史|过往|prior invoice|retrospective|already infused)/i.test(q)
+  return {
+    zh:converted?'滤泡性淋巴瘤转化为弥漫大 B 细胞淋巴瘤':first?.[1]??(recurrent?'复发或难治性淋巴瘤（分型待明确）':'淋巴瘤（分型待明确）'),
+    en:converted?'Diffuse large B-cell lymphoma transformed from follicular lymphoma':first?.[2]??(recurrent?'Relapsed or refractory lymphoma, subtype to be confirmed':'Lymphoma, subtype to be confirmed'),
+    recurrent,transformed:converted,unspecified:!first,myeloma,disease,lines,tooFew,poorFit,extra,showOffer,canBill,showDrug,forReview,
+    namedProduct:product,relma,
+    listing:visit?(myeloma||disease==='ball'?'imsBlood' as const:'imsLymphoma' as const):undefined,
+  }
+}
+export function requestedInternationalCourse(request:string,birth?:string|null){
+  const profile=cellProfile(request,birth)
+  return profile?.canBill?profile:undefined
+}

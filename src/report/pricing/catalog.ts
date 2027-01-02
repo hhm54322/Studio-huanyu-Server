@@ -195,7 +195,12 @@ export const evidence = z.object({
         departmentProof: z.object({
           url:z.string().url(), digest:z.string().regex(/^[a-f0-9]{64}$/i), checkedAt:z.string().datetime(),
         }).optional(),
+        drugNotice:z.object({
+          product:z.literal('relma-cel'),scope:z.literal('international-infusion-drug'),
+          effective:z.string().date(),cny:z.number().int().positive(),
+        }).strict().optional(),
         courseOffer: z.object({
+          eligibility:z.string().optional(),
           published: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
           total: z.tuple([z.number().int().positive(), z.number().int().positive()]),
           product: z.tuple([z.number().int().positive(), z.number().int().positive()]),

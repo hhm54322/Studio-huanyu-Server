@@ -309,7 +309,7 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
   reconcileCharges(report, excluded, locale, a.pricing?.flags.includes(archiveVisit) ? withoutGenericRequest(rateRequest) : rateRequest, extra)
   // Resolve the actual billed stage first. Some early records appended
   // treatment rows to an explicitly assessment-only charge description.
-  if(!bound)restoreCourseQuote(report,locale,extra,request,input)
+  if(!bound||['imsBlood','imsLymphoma','shSinoCourse'].includes(a.pricing?.budgetBasis?.source??''))restoreCourseQuote(report,locale,extra,request,input)
   restoreServiceBudget(report,locale,request,input)
   // Re-open old unbound estimates using the same intent as a new draft.
   // An inquiry about whether the clinic can accept records must not

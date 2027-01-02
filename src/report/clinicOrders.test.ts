@@ -220,9 +220,10 @@ test('treatment matching uses confirmed context and does not reassign a named qu
 test('CAR-T requests distinguish an assessment, a conditional package, transformation and an incompatible lineage',()=>{
   const match=requestedInternationalCourse
   const q='My follicular lymphoma transformed into DLBCL and relapsed. What would one full CAR-T course including the product and hospital stays cost?'
-  assert.equal(match(q)?.transformed,true)
-  assert.ok(match('淋巴瘤复发，想在上海做 CAR-T，费用怎么样？'))
-  assert.equal(match('淋巴瘤复发后，想了解来华做 CAR-T 的评估和费用。')?.unspecified,true)
+  assert.equal(match(q),undefined)
+  assert.equal(match(q.replace('relapsed','relapsed after two lines of treatment'))?.transformed,true)
+  assert.equal(match('淋巴瘤复发，想在上海做 CAR-T，费用怎么样？'),undefined)
+  assert.equal(match('淋巴瘤复发后，想了解来华做 CAR-T 的评估和费用。'),undefined)
   for(const s of [q.replace('transformed into','or'),q.replace('transformed into','has not transformed into'),
     'I have relapsed T-cell lymphoma. How much is CAR-T?',
     'Relapsed marginal zone lymphoma. What is the total cost of one CAR-T course in China?',

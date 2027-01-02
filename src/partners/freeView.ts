@@ -222,11 +222,7 @@ export function freeView(
   )
   patientWording(patient, locale)
   if(patientLanguage(locale) && safetyStatus(patient)!=='mismatch'){
-    const guidance=attachProviderNotice(patient,locale,visits,input)
-    if(guidance && patient.aning?.world){
-      patient.aning.world.warning=guidance.warning
-      patient.aning.world.interpretation=guidance.interpretation
-    }
+    attachProviderNotice(patient,locale,visits,input)
     describeAccess(patient,locale,visits,input)
     syncSiteSummary(patient)
   }
