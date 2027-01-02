@@ -17,7 +17,9 @@ export type KnowledgeStats={
   eligible:boolean; found:number; missed:number; rejected:number; learned:number; errors:number
   used:Partial<Record<KnowledgeKind,number>>
   scope?:'general'|'qualified'|'sources'|'off'
-  fees?:{modelCalls:number;verified:number;written:number;reused:number;pending:number;rejected:number;open:string[]}
+  fees?:{modelCalls:number;verified:number;written:number;reused:number;pending:number;rejected:number;open:string[]
+    resolved:string[]; addedPrices:number; known:number;forecastsAdded:number;forecastReused:number
+    noNewEvidence:number;audit:string[];auditErrors:number}
   sourced?:Partial<Record<'budget'|'hospitals',number>>
 }
 const version=5
@@ -126,7 +128,7 @@ export function feeAccounting(){
   const state=active.getStore()
   if(!state||state.closed)return
   const stats=state.stats
-  const fees=stats.fees??={modelCalls:0,verified:0,written:0,reused:0,pending:0,rejected:0,open:[]}
+  const fees=stats.fees??={modelCalls:0,verified:0,written:0,reused:0,pending:0,rejected:0,open:[],resolved:[],addedPrices:0,known:0,forecastsAdded:0,forecastReused:0,noNewEvidence:0,audit:[],auditErrors:0}
   return {fees,miss(){stats.missed++},reuse(n:number){
     if(n){stats.found++;fees.reused+=n;stats.used.fee=(stats.used.fee??0)+1}
   },commit(n:number){

@@ -1385,7 +1385,8 @@ test('Programme references require the requested disease at the publishing hospi
     // A pre-revision programme with no matched product is not a current
     // lymphoma budget, even if the centre recognises the disease.
     assert.equal(h.fee,'')
-    assert.ok(noticeRequests(r).includes('shRelmaIntl'))
+    assert.ok(!noticeRequests(r).includes('shRelmaIntl'))
+    assert.ok(noticeRequests(cellReview(q.replace('CAR-T','Carteyva CAR-T'),provider(newName,'上海'))).includes('shRelmaIntl'))
     assert.deepEqual(r.aning.budget.medical,before)
     attachProviderNotice(r,lang,[])
     assert.equal(h.fee,'')
@@ -1401,8 +1402,8 @@ test('Programme references require the requested disease at the publishing hospi
   ]){
     const r=cellReview(q,provider(newName,'上海'))
     const before=structuredClone(r.aning.budget.medical)
-    // Looking up a conditional price does not select that medicine.
-    assert.equal(noticeRequests(r).includes('shRelmaIntl'),!!cellProfile(q)?.comparison,q)
+    // An open request must not select a particular drug bulletin.
+    assert.equal(noticeRequests(r).includes('shRelmaIntl'),!!cellProfile(q)?.showDrug,q)
     attachProviderNotice(r,'en',[matched,notice()])
     assert.equal(r.aning.team.hospitals[1].fee,'',q)
     assert.deepEqual(r.aning.budget.medical,before)

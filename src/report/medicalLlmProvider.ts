@@ -10,6 +10,9 @@ export type MedicalLlmMessage = {
 }
 
 type RequestOptions = {
+  // Only the fee worker supplies this callback. Never include headers or
+  // unrestricted response bodies in a report or its generation event.
+  feeCapture?:(body:string,status:number,raw:string)=>Promise<void>
   purpose?: 'patient-copy'
   expertKnowledgeModules?: string[]
   messages: MedicalLlmMessage[]
@@ -581,6 +584,10 @@ export const requestMedicalChatCompletion = async (options: RequestOptions) => {
           break
         }
 
+        if(options.feeCapture){
+          try{await options.feeCapture(body,response.status,await response.clone().text())}
+          catch{console.warn('Unable to retain fee evidence')}
+        }
         if (!response.ok) {
           const responseBody = sanitizeProviderError(await response.text())
           lastError = `${settings.provider} ${settings.model} request failed: ${response.status} ${responseBody.slice(0, 500)}`

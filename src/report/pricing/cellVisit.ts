@@ -4,10 +4,11 @@ import {estimate} from '../aningBudget.js'
 import {team} from '../aningSchema.js'
 import {datedConsultationFee} from './initialConsultation.js'
 import {shortVisitAllowance,standardLiving} from './living.js'
+import {courseExamples} from './planView.js'
 import {cellProfile} from './cellScope.js'
 import {courseLabels,reviewedPackage} from './internationalCart.js'
-import {relmaRate,appliesToInfusion} from './relmaNotice.js'
-import {drugFact,activeFact,courseFact,type Fact} from './feeLedger.js'
+import {relmaRate} from './relmaNotice.js'
+
 
 type Ref=NonNullable<Evidence['references']>[number]
 type Profile=NonNullable<ReturnType<typeof cellProfile>>
@@ -80,10 +81,10 @@ export function cellConsultation(lang:Lang,request:string,profile:Profile,refs:R
   const sites=team.pick({hospitals:true,selection:true}).parse({hospitals,selection:next})
   return {budget,sites,courseReference:ref}
 }
-export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string,refs:Ref[]){
+export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string,refs:Ref[],birth?:string|null){
   const {budget:b,team:t,world:w}=report.aning
   if(b.standard!==clinicLabel(lang))return
-  const info=cellProfile(request)
+  const info=cellProfile(request,birth)
   if(!info?.listing)return
   const zh=lang==='zh'
   const sources=refs.filter(v=>v.id==='shSinoCourse')
@@ -146,11 +147,13 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
         'Send us your reports, scans and treatment dates. We can help request a remote review so you can decide whether to travel.'
       if(!info.strictReview)t.quoteNote=options.quote
     }
-    if(options.funding){
-      b.planComparison=options.consultation+(zh?'':' ')+options.funding.preview
-      b.costAdvice=options.funding.follow
-      t.quoteNote=options.funding.follow
-    }
+  }
+  const examples=courseExamples(request,lang,birth)
+  if(examples){
+    b.planComparison=examples.preview
+    b.costAdvice=examples.coverage
+    t.quoteNote=examples.follow
+    t.costFactors=examples.coverage
   }
   const steps=zh?[
     ['预约前','整理病历','准备病理、近期检查和历次用药记录，注明停药或换药原因。'],
@@ -210,15 +213,14 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
   if(!faq?.length)return
   faq[1]=[zh?'在华初诊费包含哪些项目？':'What does the visit fee cover?',b.standardNote]
   faq[2]=[zh?'后续治疗费用主要取决于什么？':'What determines the treatment budget?',
-    zh?'先确认病理亚型和靶点是否适合现有制剂。请接诊医院按选定制剂、采集、回输和住院监测分项报价。若需要桥接治疗或延长住院，还要预留相应费用。':
-    'The subtype and target markers help determine which product, if any, is appropriate. Ask one centre to price that product, collection, infusion and inpatient monitoring. Bridging therapy or extra hospital days can increase the cost.']
+    zh?'先确认病理亚型和靶点是否适合现有制剂。请接诊医院按选定制剂、采集、清淋、回输和住院监测分项报价。若需要桥接治疗或延长住院，还要预留相应费用。':
+    'The subtype and target markers help determine which product, if any, is appropriate. Ask one centre to price that product, collection, lymphodepletion, infusion and inpatient monitoring. Bridging therapy or extra hospital days can increase the cost.']
   if(options?.review&&remote&&!info.strictReview)faq[2]=[
     zh?'如何在出发前弄清治疗总费用？':'How can I find out the full cost before travelling?',
     options.clinical+(zh?'如适合治疗，请曜影列出制剂和两次住院费用，核对采集、回输、住院监测各含几天。桥接治疗、额外住院和并发症处理需另计。':
       ' If eligible, ask SinoUnited to itemise the product and both admissions, including collection, infusion and monitoring. Bridging therapy, extra days and care for complications cost extra.')]
-  if(options?.funding){
-    faq[2]=[zh?'做 CAR-T 预算时，除药费外还要核对哪些费用？':'Which costs should I check beyond the CAR-T medicine?',options.funding.answer]
-  }
+
+  if(examples)faq[2]=[examples.question,examples.answer]
   for(const pair of faq)if(/回家|回国等待|返家|中途|一直|回输前|return home during|continuous stay|between visits|until infusion/i.test(pair.join(' '))){
     pair[0]=zh?'采集后可以回家等待吗？':'May I go home after collection?'
     pair[1]=travel
@@ -250,12 +252,7 @@ function visitAnswer(lang:Lang,profile:Profile,refs:Ref[],request:string){
     '. Each fee covers one visit. Additional tests and pathology review are separate.'
   const providers=refs.filter(x=>x.id==='shSinoCourse')
   const offer=providers.length===1?reviewedPackage(providers[0]):undefined
-  const [bulletin,duplicate]=refs.filter(x=>x.id==='shRelmaIntl')
-  const current=profile.comparison&&bulletin&&!duplicate?drugFact(bulletin):undefined
-  const fact=current&&activeFact(current)
-  const funding=fact&&fact.effective&&appliesToInfusion(request,fact.effective)?
-    conditionalCost(zh,profile,fact.cny[0],fact.effective,courseFact(fact)):undefined
-  if(!offer)return {lead:consultation,consultation,funding}
+  if(!offer)return {lead:consultation,consultation}
   const duration=offer.reviewDays&&[...new Set(offer.reviewDays)].join('–')
   const review=zh?'上海曜影医院提供免费行前病历初评'+(duration?'，院方预计需 '+duration+' 天':'')+'。':
     'Shanghai SinoUnited Hospital offers a free remote records review'+
@@ -275,39 +272,5 @@ function visitAnswer(lang:Lang,profile:Profile,refs:Ref[],request:string){
     'If treated there, you may wait at home after collection and return for infusion if the doctor clears you to travel.'
   const lead=review+(profile.strictReview?clinical:offer.journey&&asksAboutWaiting?waiting:quote)
 
-  return {lead,consultation,review,quote,clinical,funding}
-}
-
-// Keep an unselected product explicitly conditional, outside all visit
-// totals. The notice belongs to its issuer, never the remote review centre.
-function conditionalCost(zh:boolean,profile:Profile,cny:number,effective:string,full?:Fact){
-  const amount=zh?(cny%1000===0?cny/10000+' 万元':cny.toLocaleString('en-US')+' 元'):
-    'CNY '+cny.toLocaleString('en-US')
-  const start=new Date(effective+'T00:00:00Z').toLocaleDateString(zh?'zh-CN':'en-GB',
-    {year:'numeric',month:'long',day:'numeric',timeZone:'UTC'})
-  const condition=profile.unspecified?
-    (zh?'先看病理分型。以倍诺达为例，这项药费仅供复发或难治的大 B 细胞、滤泡性或套细胞淋巴瘤成人患者在医生确认适用后参考。':
-      'First confirm the subtype. One example is Carteyva for adults with relapsed or refractory large B-cell, follicular or mantle cell lymphoma, if recommended by their specialist. '):
-    (zh?'以倍诺达为例，医生需先复核病理和既往治疗，确认是否适用。':
-      'If the team confirms that Carteyva is appropriate after reviewing your pathology and treatment history, ')
-  const preview=zh?
-    condition+'上海嘉会国际医院公布，符合条件的国际患者自'+start+'起回输，仅药品一项预计约 '+amount+'。采集、回输和住院监测的开支还需向接诊医院确认。':
-    condition+'Shanghai Jiahui International Hospital estimates about '+amount+' for the medicine alone for eligible international adults receiving an infusion from '+start+'. Ask the treating hospital to include cell collection, infusion and inpatient monitoring in a full estimate.'
-  const follow=zh?'请把病理、免疫组化和历次治疗记录发给我们。我们可以协助联系同一家医院，核对适用制剂和住院天数，取得分项报价后再安排行程。':
-    'Send your pathology, marker results and treatment history. We can help request an itemised estimate from one centre covering the selected product and length of stay before you travel.'
-  const decision=profile.transformed?
-    (zh?'带上转化前后的病理报告和每线治疗的效果。':'Include pathology from before and after transformation and your response to each line of treatment. '):
-    (zh?'请先确认淋巴瘤亚型、靶点和既往治疗反应。':'Confirm the subtype, target markers and response to previous treatment first. ')
-  const answer=zh?
-    decision+'确定制剂后，请接诊医院把药品、采集、回输和住院观察列在同一份预算里。若需要桥接治疗或延长住院，再请医院列出相应开支。我们可以协助你在订票前拿到这份报价。':
-    decision+'Once a product is selected, ask one centre for a quote covering the medicine, collection, infusion and hospital monitoring. Ask how bridging therapy or a longer stay would affect that total. We can help you obtain the quote before booking.'
-  if(full){
-    const total=[...new Set(full.cny)].map(n=>n.toLocaleString('en-US')).join('–')
-    return {follow,preview:condition+(zh?
-      '上海嘉会国际医院的国际自费方案合计 '+total+' 元，含制剂、采集、回输和住院监测。':
-      'the full self-pay programme at Shanghai Jiahui International Hospital costs CNY '+total+' including the product, collection, infusion and inpatient monitoring.'),
-      answer:zh?'桥接治疗、并发症处理、延长住院和复查另计。请在订票前让接诊团队结合病历确认疗程和报价。':
-      'Bridging therapy, complications, additional days and follow-up are separate. Ask the treating team to confirm the plan and price before booking.'}
-  }
-  return {preview,answer,follow}
+  return {lead,consultation,review,quote,clinical}
 }

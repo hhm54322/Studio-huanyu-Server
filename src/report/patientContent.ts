@@ -1,3 +1,4 @@
+import {renderSeparateQuote} from './pricing/planView.js'
 import {explainCellVisit} from './pricing/cellVisit.js'
 import {alignBillNarrative,alignTreatmentCharges,alignMedicationWindow} from './treatmentCharges.js'
 import {showStudyPhase,showStudyOutcome} from './studyPhase.js'
@@ -89,11 +90,13 @@ export function applyPatientContent(report: GeneratedReport, locale: string, vol
       // the checked clinical sources saved with the plan, preferring updates.
       answerTravelWindow(report,locale,request||'',[...references,...(report.aning.pricing?.references??[])])
       explainPublishedCourse(report,locale)
-      explainCellVisit(report,locale,request||'',references)
+      explainCellVisit(report,locale,request||'',references,input?.dateOfBirth)
       describeService(report,locale)
       explainEpisode(report.aning,locale,request||'')
       alignOrderGuidance(report,locale,request||'')
       particleQuestion(report.aning,locale,request||'')
+      if(!input?.hasRecords&&!report.aning.alert&&visitStage(b)==='consultation')
+        renderSeparateQuote(b,locale,request||'')
       compactPlanExplanation(b)
       if(edentulousSite(request||'',b.standard)){
         for(const role of report.aning.team.roles??[]){

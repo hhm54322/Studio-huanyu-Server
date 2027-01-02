@@ -51,7 +51,7 @@ for(const lang of ['zh','en'] as const)test(lang+' missing charge only, quaranti
   assert(!data.includes(req.basicInfo.chiefComplaint)&&!/Confidential|secret@|康复|rehab/i.test(data))
   const held=JSON.parse(data).item
   assert.equal(held.leads.length,1)
-  assert.equal(held.facts.length,0)
+  assert.equal(held.estimates.length,0)
   assert.equal(held.leads[0].unit,'course')
   await invoke()
   assert.equal(calls,1)
@@ -165,79 +165,11 @@ test('concurrent missing lines share one call and a changed source reopens the e
   assert.equal(n,2)
 }))
 
-import {checkedExtraction,reviewNotice} from './pricing/feeCompletion.js'
-import {agree,drugFact,feeHash,reconcileReviews,treatmentScope,saveReview,readReview,type Review} from './pricing/feeLedger.js'
-import {readRelmaNotice} from './pricing/relmaNotice.js'
+import {feeHash} from './pricing/feeLedger.js'
+import type {KnowledgeStats} from './reportKnowledge.js'
 import {alignTravelQuestion} from './patientContent.js'
-import {programmeCharge,programmeKey,parseBook} from './pricing/wholeQuotes.js'
 import type {GeneratedReport} from './types.js'
 
-function rawNotice(amount:number){
-  const text='Following its inclusion, the medication cost is expected to decrease to approximately RMB '+
-    amount.toLocaleString('en-US')+', the adjusted price will apply to infusions administered on or after January 1, 2026, and is also available to international patients. '+
-    'Carteyva® has three indications in adult patients: relapsed or refractory large B-cell lymphoma (r/r LBCL), relapsed or refractory follicular lymphoma (r/r FL), and relapsed or refractory mantle cell lymphoma (r/r MCL).'
-  return readRelmaNotice(text.replace(/\s/g,''),new Date().toISOString(),text)!
-}
-const extractionFor=(n:number)=>({amount:n,event:'infusion',scope:'medicine',effective:'2026-01-01',
-  groups:['FL','LBCL','MCL'],international:true,adult:true,missing:['monitoring','collection','infusion']})
-test('verified component shared across languages, incomplete course stays open and a different amount cannot survive a new source',()=>sandbox(async root=>{
-  const bulletin=rawNotice(214870)
-  const initial=drugFact(bulletin)!
-  assert.ok(initial)
-  let calls=0
-  const ask=async()=>{
-    calls++;recordMedicalCall()
-    return JSON.stringify(extractionFor(initial.cny[0]))
-  }
-  const submit=(lang:string)=>withReportKnowledge(input(lang),false,()=>reviewNotice(initial,bulletin.priceStatement!,ask))
-  assert.deepEqual(await submit('zh'),initial)
-  assert.deepEqual(await submit('en'),initial)
-  assert.equal(calls,1)
-  const path=join(root,'units','price-reviews'),files=await readdir(path)
-  assert.equal(files.length,1)
-  const id=files[0].slice(0,-5)
-  const record=readReview(id)!
-  assert.equal(record.facts[0].unit,'medicine')
-  assert(record.missing.includes('course'))
-  assert.equal(agree(record.leads[0],[initial]),undefined)
-  const replacement=rawNotice(initial.cny[0]+8997)
-  await reconcileReviews([], [replacement])
-  const updated=readReview(id)!
-  assert.deepEqual(updated.facts,[drugFact(replacement)])
-  assert(updated.missing.includes('course'))
-  assert.deepEqual(await withReportKnowledge(input('zh'),false,()=>reviewNotice(drugFact(replacement)!,replacement.priceStatement!,ask)),updated.facts[0])
-  assert.equal(calls,1)
-  for(const change of [{scope:'course'},{adult:false},{international:false},{groups:['FL']},{amount:1},
-    {event:'payment'},{effective:'2026-03-01'},{missing:['collection']}]){
-    assert.equal(checkedExtraction({...extractionFor(initial.cny[0]),...change},initial),undefined)
-  }
-}))
-test('verified full programme needs the same clinical, site, channel, unit and coverage contract',()=>{
-  const medicine=drugFact(rawNotice(243152))!,scope=treatmentScope(medicine)
-  const tariff={scope,kind:'provider-quotation',document:'https://test.invalid/price',digest:feeHash('proof'),checked:'2026-01-02',
-    effective:'2026-01-01',expires:'2099-03-01',locator:'p.1',cny:medicine.cny.map(v=>v+170000)}
-  const approval={request:programmeKey(scope),scope,tariff:'example',review:'test',validThrough:tariff.expires}
-  const book=parseBook({tariffs:{example:tariff},approvals:[approval]})
-  assert.deepEqual(programmeCharge(scope,medicine.effective!,book)?.cny,tariff.cny)
-  for(const alter of [{institution:'other'},{branch:'west'},{channel:'insurance'},{service:'other-product'},
-    {inclusions:['medicine'] as [string]},{quantity:2},{unit:'case'},{exclusions:[]}]){
-    assert(!programmeCharge({...scope,...alter},medicine.effective!,book))
-  }
-  assert(!programmeCharge(scope,'2026-01-02',book))
-})
-test('pending amount is automatically checked on new publications and never promoted on a partial match',()=>sandbox(async()=>{
-  const real=rawNotice(224835),fact=drugFact(real)!
-  const item:Review={key:feeHash('missing'),version:2,revision:feeHash('source'),checked:new Date().toISOString(),
-    leads:[{service:feeHash('request'),gap:'source',source:fact.source,unit:'medicine',quantity:1,contract:fact.scope,cny:fact.cny}],
-    missing:[feeHash('request')],facts:[]}
-  await saveReview(item)
-  await reconcileReviews([],[rawNotice(fact.cny[0]+1)])
-  assert.equal(readReview(item.key)?.facts.length,0)
-  await reconcileReviews([],[real])
-  assert.deepEqual(readReview(item.key)?.facts,[fact])
-  assert.equal(readReview(item.key)?.leads.some(l=>l.unit==='medicine'),false)
-  assert(!readReview(item.key)?.missing.includes(feeHash('request')))
-}))
 test('patient question keeps country scope unless the original request specified the city',()=>{
   for(const [request,question,expected] of [
     ['需要在中国等多久？','是否需要留京等回输？','是否需要留在中国等回输？'],
@@ -253,3 +185,29 @@ test('patient question keeps country scope unless the original request specified
     assert.equal(r.aning.budget.guide!.faq[0][1],'visit Shanghai')
   }
 })
+
+test('new third-party receipts settle an individual request without a fee learning event',()=>sandbox(async()=>{
+  const req=input('en'),b=draft(false),e=evidence(),need=req.basicInfo.chiefComplaint
+  b.medical.push({item:'Follow-up visit',note:'One visit',cny:null})
+  let calls=0
+  const run=async(approved:string[])=>{
+    let stats:KnowledgeStats|undefined
+    await withReportKnowledge(req,false,()=>completeFees(b,'en',need,e,async()=>{
+      calls++;recordMedicalCall()
+      return JSON.stringify({items:[0,1].map(index=>({index,source:0,unit:'course',quantity:1,cny:null,gap:'scope'}))})
+    },(_,row)=>approved.includes(row.item)?{id:row.item,digest:feeHash(row.item),unit:'course',
+      cny:[1251,1251],checkedAt:'2026-01-01',url:'urn:test'}:undefined),s=>{stats=s})
+    return stats?.fees
+  }
+  assert.equal((await run([]))?.pending,2)
+  const one=await run(['Rehabilitation'])
+  assert.equal(one?.pending,1)
+  assert.equal(one?.resolved.length,1)
+  assert.equal(one?.addedPrices,0)
+  assert.equal((await run(['Rehabilitation']))?.resolved.length,0)
+  assert.equal(calls,1)
+  assert.equal((await run(['Rehabilitation','Follow-up visit']))?.pending,0)
+  assert.equal(calls,1)
+  assert.equal((await run([]))?.pending,2)
+  assert.equal(calls,2)
+}))

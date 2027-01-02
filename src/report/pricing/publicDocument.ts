@@ -61,6 +61,7 @@ export async function publicDocument(
   let body: Buffer
   if (
     feeAnnex || url.endsWith('/fullTextXML') || Object.values(pathways).some(s => s.url === url) || [
+      'www.chinamedical.care',
       'www.jining.gov.cn',
       'ybj.huaibei.gov.cn',
       'ybj.fujian.gov.cn',

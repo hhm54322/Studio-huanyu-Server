@@ -80,7 +80,7 @@ export async function publishedCourse(request:string,lang:string,birth?:string|n
   if(lang!=='zh'&&lang!=='en')return
   const indication=cellProfile(request,birth)
   if(!indication)return
-  if(indication.listing)return cellConsultation(lang,request,indication,storedCellReferences(indication.listing,indication.showDrug||indication.comparison))
+  if(indication.listing)return cellConsultation(lang,request,indication,storedCellReferences(indication.listing,indication.showDrug))
   if(!indication.canBill)return
   return courseSections(lang,request,indication,await storedCourse())
 }

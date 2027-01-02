@@ -116,20 +116,21 @@ export function wholeQuote(b:Base,row:Line,lang:keyof Languages,need:string,book
     url:t.kind==='published-self-pay'?t.document:'urn:sha256:'+t.digest}
 }
 
-// A provider may supply a programme quotation for a complete, de-identified
-// service scope. It needs an explicit programme binding. A patient's private
-// approval, a tariff with a similar name or approval for a different scope
-// can never qualify. Amount changes are read with the document on every use.
-export function programmeKey(scope:ChargeScope){
-  return hash(['provider-programme-v1',identity.parse(scope)])
+// An assessment can be fully priced while a separately requested course
+// remains unpriced. Resolve only an approval for this very order, with the
+// treatment quantity and scope bound by the signed provider record.
+export function treatmentLine(service:string):Line{
+  return {item:service,cny:null,note:'Conditional treatment budget, separate from assessment',billing:'conditional'}
 }
-export function programmeCharge(scope:ChargeScope,effective:string,book=current()){
-  const today=new Date(Date.now()+28800000).toISOString().slice(0,10)
-  const request=programmeKey(scope)
-  const matches=book.approvals.filter(a=>a.request===request&&a.validThrough>=today&&isDeepStrictEqual(scope,a.scope))
-  if(matches.length!==1)return
-  const t=book.tariffs[matches[0].tariff]
-  if(t?.kind!=='provider-quotation'||!isDeepStrictEqual(scope,t.scope)||!t.effective||!t.expires||
-    t.checked>today||t.effective>today||t.effective<effective||t.expires<today)return
-  return {cny:t.cny,digest:t.digest,effective:t.effective}
+export function separateTreatment(b:Base,lang:'zh'|'en',need:string,book=current()){
+  if(!b.disease||!need.trim()||!book.approvals.length||process.env.REPORT_PRICE_LOOKUP==='false')return
+  const row=treatmentLine(b.disease)
+  const receipt=wholeQuote(b,row,lang,need,book)
+  if(!receipt)return
+  const tariff=book.tariffs[receipt.id]
+  const {scope}=tariff
+  if(tariff.kind!=='provider-quotation'||scope.unit!=='course'||scope.quantity!==1||
+     scope.charge!=='standalone'||scope.channel!=='international-self-pay'||
+     scope.service!==row.item||!scope.inclusions.includes('complete-course'))return
+  return receipt
 }

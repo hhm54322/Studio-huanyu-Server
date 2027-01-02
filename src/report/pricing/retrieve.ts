@@ -1,4 +1,4 @@
-import { reconcileReviews } from './feeLedger.js'
+import {collectResearch,researchIds} from './planningSources.js'
 import { pendingSources, collected } from './feeQueue.js'
 import { refreshClinicGuides } from './clinicPublication.js'
 import { refreshServiceGuides } from './servicePublication.js'
@@ -254,7 +254,6 @@ export async function refreshAll() {
       refs.flags,
       centreIds.filter((id) => !counts.some((c) => c.id === id)),
     )
-  await reconcileReviews(fees.records,refs.references).catch(()=>console.warn('Price knowledge reconciliation unavailable'))
   return { fees, counts, refs, exchange }
 }
 export function startPriceRefresh() {
@@ -265,14 +264,13 @@ export function startPriceRefresh() {
   let refreshing=false
   const stopGaps=schedule(async()=>{
     if(refreshing || stopped)return
-    const pending=await pendingSources([...sourceIds,...monitorIds])
+    const pending=await pendingSources([...sourceIds,...monitorIds,...researchIds])
     if(!pending.length||refreshing||stopped)return
-    const [fees,refs]=await Promise.all([
+    const [fees,refs,published]=await Promise.all([
       retrieve(sourceIds.filter(id=>pending.includes(id)&&canCollect(id)),refreshTariff),
-      refreshReferences(pending),
+      refreshReferences(pending),collectResearch(pending),
     ])
-    await reconcileReviews(fees.records,refs.references)
-    await Promise.all([...fees.records,...refs.references].map(r=>collected(r.id)))
+    await Promise.all([...fees.records,...refs.references].map(r=>collected(r.id)).concat(published.map(collected)))
   },5*60000)
   let cancelRecovery: (() => void) | undefined
   const processStartedAt = new Date().toISOString()
@@ -283,6 +281,7 @@ export function startPriceRefresh() {
     const previousStartedAt = lastStartedAt
     lastStartedAt = startedAt
     refreshing=true
+    void collectResearch().then(ids=>Promise.all(ids.map(collected))).catch(()=>console.warn('Fee evidence collection failed'))
     void refreshClinicGuides().catch(()=>console.warn('Clinic guide refresh unavailable'))
     void refreshServiceGuides().catch(()=>console.warn('Self-pay guide refresh unavailable'))
     void refreshDiscovery().catch(()=>console.warn('Literature discovery unavailable'))
@@ -291,7 +290,7 @@ export function startPriceRefresh() {
       refreshPharmacy().catch(()=>['pharmacy-sources']),
       refreshOrders().catch(()=>['order-sources']),
     ]).finally(()=>{refreshing=false})
-    const queued=await pendingSources([...sourceIds,...monitorIds])
+    const queued=await pendingSources([...sourceIds,...monitorIds,...researchIds])
     await Promise.all([...fees.records,...refs.references].filter(r=>queued.includes(r.id)).map(r=>collected(r.id)))
     const missing = [
       ...episodeMissing,
