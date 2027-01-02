@@ -5,7 +5,7 @@ import { budgetScope } from '../comparisonScope.js'
 import type { ArchiveIntake } from '../archiveReadiness.js'
 import type { GeneratedReport } from '../types.js'
 import type { Evidence } from './catalog.js'
-import { courseLabels, courseSource, hasCourseReceipt, reviewedPackage } from './internationalCart.js'
+import { coversPathway, courseLabels, courseSource, hasCourseReceipt, reviewedPackage } from './internationalCart.js'
 import { shortVisitAllowance, standardLiving } from './living.js'
 import { cellProfile } from './cellScope.js'
 import { cellConsultation, clinicLabel } from './cellVisit.js'
@@ -23,7 +23,7 @@ type Language='zh'|'en'
 function courseSections(lang:Language,request:string,indication:Indication,source?:Ref) {
   if(!source)return
   const offer=reviewedPackage(source)
-  if(!offer)return
+  if(!offer||!coversPathway(offer,indication.disease))return
   const zh=lang==='zh',names=courseLabels(lang)
   const ask=zh?'把每次治疗的药名、起止日期、换药原因和近期复查结果发给血液科，请医生核对治疗线数和复发情况。':
     'Send the names and dates of past treatments, why each changed and the latest results. Ask the haematologist to review the lines of therapy and evidence of relapse.'
@@ -80,7 +80,7 @@ export async function publishedCourse(request:string,lang:string,birth?:string|n
   if(lang!=='zh'&&lang!=='en')return
   const indication=cellProfile(request,birth)
   if(!indication)return
-  if(indication.listing)return cellConsultation(lang,request,indication,storedCellReferences(indication.listing))
+  if(indication.listing)return cellConsultation(lang,request,indication,storedCellReferences(indication.listing,indication.showDrug))
   if(!indication.canBill)return
   return courseSections(lang,request,indication,await storedCourse())
 }
@@ -88,7 +88,7 @@ export async function publishedCourse(request:string,lang:string,birth?:string|n
 export function bindCourseEvidence(e:Evidence,ref:Ref) {
   if(ref.id==='imsBlood'||ref.id==='imsLymphoma'){
     e.budgetBasis={kind:'posted',source:ref.id,checkedAt:ref.checkedAt,digest:ref.digest}
-    e.references=[...(e.references??[]).filter(r=>r.id!==ref.id&&r.id!==courseSource),ref]
+    e.references=[...(e.references??[]).filter(r=>r.id!==ref.id&&r.id!==courseSource&&r.id!=='shRelmaIntl'),ref]
     e.flags=e.flags.filter(f=>f!=='drug_cost_unconfirmed')
     delete e.optionalPrices
     delete e.scenarios
@@ -96,7 +96,7 @@ export function bindCourseEvidence(e:Evidence,ref:Ref) {
   }
   if(!reviewedPackage(ref))return
   e.budgetBasis={kind:'posted',source:ref.id,checkedAt:ref.checkedAt,digest:ref.digest}
-  e.references=[...(e.references??[]).filter(r=>r.id!==ref.id),ref]
+  e.references=[...(e.references??[]).filter(r=>r.id!==ref.id&&r.id!=='shRelmaIntl'),ref]
   e.flags=e.flags.filter(f=>f!=='drug_cost_unconfirmed')
   delete e.optionalPrices
   delete e.scenarios

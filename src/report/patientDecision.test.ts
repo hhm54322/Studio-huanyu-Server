@@ -283,7 +283,7 @@ test('different anatomic sites do not share a vascular-surgery citation or refer
 })
 
 
-const question='Relapsed diffuse large B-cell lymphoma. What does one commercial CAR-T course cost?'
+const question='Relapsed diffuse large B-cell lymphoma. What does one commercial CAR-T course with Carteyva cost?'
 function cellReview(q=question,clinic=provider('Jiahui International Cancer Center','Shanghai')) {
   const r=example(q,clinic)
   r.aning.team.hospitals.unshift(provider('Separate hospital','Shanghai'))
@@ -944,11 +944,23 @@ import { SourceStore } from './pricing/refresh.js'
 import { ensureCellProduct } from './pricing/stageBudget.js'
 import { noticeRequests, requestedInternationalCourse, serviceRequests } from './pricing/providerNotice.js'
 import { shanghaiCentre } from './pricing/centreIdentity.js'
+import {validatePathway} from './pricing/internationalCart.js'
+const centrePath=(key:'ball'|'dlbcl'|'myeloma')=>{
+  const terms={
+    ball:'Therapies here CNCT19 · Puzo-cel for adults with relapsed or refractory B-cell acute lymphoblastic leukemia.',
+    dlbcl:'Therapies here Four CD19 CAR-T Confirmed relapsed or refractory large B-cell lymphoma, including DLBCL. At least two prior lines of systemic therapy.',
+    myeloma:'Therapies here Equ-cel · Zevor-cel Confirmed relapsed or refractory multiple myeloma.',
+  }
+  const doc=terms[key]+
+    ' SinoUnited offers CAR-T as an all-inclusive “2+21” package. The full breakdown, and pricing, lives on the Costs page as a single source of truth.'+
+    "<a href=\"/costs\">See what's included</a>"
+  return validatePathway(key,doc,now())!
+}
 const courseRecord=(increase=0)=>{
   const product:[number,number]=[981000+increase,1001000+increase]
   const admissions=480000+increase
   const courseOffer:CourseOffer={published:'2026-11',product,admissions,deposit:410000,
-    total:[product[0]+admissions,product[1]+admissions],journey:true,eligibility:criteriaVersion}
+    total:[product[0]+admissions,product[1]+admissions],journey:true,eligibility:criteriaVersion,pathways:[centrePath('ball'),centrePath('myeloma'),centrePath('dlbcl')],reviewDays:[2,4]}
   return {...ref('shSinoCourse',internationalCourse.url,offerDigest(courseOffer)),courseOffer,
     summary:internationalCourse.zh,summaryEn:internationalCourse.en}
 }
@@ -974,9 +986,9 @@ test('a complete provider receipt supplies both sections and never discounts a p
   t.after(()=>{if(prior===undefined)delete process.env.REPORT_PRICE_LOOKUP;else process.env.REPORT_PRICE_LOOKUP=prior})
   const get=t.mock.method(SourceStore.prototype,'get',async(id:string)=>id==='shSinoCourse'?courseRecord():null)
   for(const [lang,q] of [
-    ['zh','多发性骨髓瘤三线治疗后复发，用过蛋白酶体抑制剂及免疫调节剂。来中国做CAR-T，从采集到住院观察一共要多少治疗费？'],
-    ['en','Relapsed multiple myeloma after three prior lines including a proteasome inhibitor and an immunomodulatory drug. How much is CAR-T including the hospital stays?'],
-    ['en','My B-ALL has relapsed after two lines of therapy. What does a full CAR-T course cost in China?'],
+    ['zh','多发性骨髓瘤三线治疗后复发，用过蛋白酶体抑制剂及免疫调节剂。来上海曜影医院做CAR-T，从采集到住院观察一共要多少治疗费？'],
+    ['en','Relapsed multiple myeloma after three prior lines including a proteasome inhibitor and an immunomodulatory drug. How much is CAR-T at SinoUnited including the hospital stays?'],
+    ['en','My B-ALL has relapsed after two lines of therapy. What does a full CAR-T course cost at Shanghai SinoUnited Hospital?'],
   ] as const) {
     const result=await publishedCourse(q,lang)
     assert.ok(result)
@@ -1349,5 +1361,45 @@ test('generic department and reason labels use a known care focus, but a real su
       alignProviders(r,lang)
       assert.equal(h.doctors[0].department,lang==='zh'?'血液肿瘤二科':'Lymphoma clinic')
     }
+  }
+})
+
+test('Programme references require the requested disease at the publishing hospital and can never fill a clinic bill',()=>{
+  const matched=courseRecord()
+  const variants=['My DLBCL relapsed after two prior lines. How much for a complete CAR-T course?',
+    '滤泡性淋巴瘤转化为弥漫大B细胞淋巴瘤，经两线全身治疗后复发。想咨询CAR-T全程费用。']
+  for(const q of variants){
+    const lang=/DLBCL/.test(q)?'en':'zh'
+    const r=cellReview(q,provider(newName,'上海'))
+    const h=r.aning.team.hospitals[1]
+    const before=structuredClone(r.aning.budget.medical)
+    for(const paths of [[centrePath('ball')],[],[centrePath('myeloma')],
+      [centrePath('dlbcl'),centrePath('dlbcl')],[{...centrePath('dlbcl'),url:centrePath('ball').url}]]){
+      const offer={...matched.courseOffer,pathways:paths}
+      const alternative={...matched,courseOffer:offer,digest:offerDigest(offer)}
+      attachProviderNotice(r,lang,[alternative])
+      assert.equal(h.fee,'')
+    }
+    attachProviderNotice(r,lang,[matched])
+    assert.ok(h.fee)
+    assert.deepEqual(r.aning.budget.medical,before)
+    attachProviderNotice(r,lang,[])
+    assert.equal(h.fee,'')
+  }
+  for(const q of [
+    'My lymphoma came back. What are the CAR-T costs and when can I return home?',
+    '复发淋巴瘤，医生还不能确定是否为弥漫大B细胞淋巴瘤，两线治疗后能做CAR-T吗？整个疗程预算？',
+    'Relapsed lymphoma. DLBCL is unconfirmed after two lines. Can we budget for the full CAR-T course?',
+    '复发淋巴瘤，用过两线药。可不可以先了解CAR-T多少钱？',
+    'Relapsed DLBCL after two cycles. What is the cost of the complete CAR-T course?',
+    'Relapsed DLBCL. Two lines planned. Full course price of CAR-T?',
+    'Relapsed lymphoma after three lines. I heard about Carteyva. How much?',
+  ]){
+    const r=cellReview(q,provider(newName,'上海'))
+    const before=structuredClone(r.aning.budget.medical)
+    assert.ok(!noticeRequests(r).includes('shRelmaIntl'),q)
+    attachProviderNotice(r,'en',[matched,notice()])
+    assert.equal(r.aning.team.hospitals[1].fee,'',q)
+    assert.deepEqual(r.aning.budget.medical,before)
   }
 })

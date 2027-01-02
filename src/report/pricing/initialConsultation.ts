@@ -102,6 +102,11 @@ export function consultationListing(raw:unknown, need:string) {
 }
 
 export function consultationFee(id:Listing, refs:References, department?:string, campus?:'west') {
+  const result=datedConsultationFee(id,refs,department,campus)
+  if(result)return {date:result.date,cny:result.cny}
+}
+
+export function datedConsultationFee(id:Listing, refs:References, department?:string, campus?:'west') {
   const matches=refs.filter(r=>r.id===id)
   if(matches.length!==1)return
   const ref=matches[0], today=chinaDay(Date.now())
@@ -120,7 +125,7 @@ export function consultationFee(id:Listing, refs:References, department?:string,
   if(!specialty || !internationalVisits[id].department.test(specialty) ||
       active.some(r=>r.clinic!==clinic))return
   const fees=active.map(r=>r.cny)
-  return {date:chinaDay(Date.parse(ref.checkedAt)), cny:[Math.min(...fees),Math.max(...fees)] as [number,number]}
+  return {date:chinaDay(Date.parse(ref.checkedAt)), cny:[Math.min(...fees),Math.max(...fees)] as [number,number], active}
 }
 
 // If an example explicitly names this clinic, use just that outpatient

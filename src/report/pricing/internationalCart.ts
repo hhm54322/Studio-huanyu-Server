@@ -38,17 +38,49 @@ const criteria=[
   "MantlecelllymphomaAtleasttwopriorlinesofsystemictherapy,includingaBruton'styrosinekinase(BTK)inhibitor",
   'DLBCL','B-ALL','PMBCL','Freeremoteassessment',
 ]
-const ballPage=centre+'conditions/b-all'
-const ballTerms=['CNCT19','foradultswithrelapsedorrefractoryB-cellacutelymphoblasticleukemia.',
-  'SinoUnitedoffersCAR-Tasanall-inclusive“2+21”package','pricing,livesonthecostspageasasinglesourceoftruth.']
-export const criteriaVersion=sha(JSON.stringify([criteriaPage,...criteria,ballPage,...ballTerms]))
+// Each treatment needs a clinical page pointing to this centre's cost
+// page. A site-wide menu link, or a match on "lymphoma", is insufficient.
+const routes={
+  ball:['b-all','TherapieshereCNCT19·Puzo-cel','foradultswithrelapsedorrefractoryB-cellacutelymphoblasticleukemia.'],
+  dlbcl:['dlbcl','TherapieshereFourCD19CAR-T','ConfirmedrelapsedorrefractorylargeB-celllymphoma,includingDLBCL.',
+    'Atleasttwopriorlinesofsystemictherapy.'],
+  myeloma:['multiple-myeloma','TherapieshereEqu-cel·Zevor-cel','Confirmedrelapsedorrefractorymultiplemyeloma.'],
+} as const
+type Route=keyof typeof routes
+type Proof=NonNullable<CourseOffer['pathways']>[number]
+const conditions=Object.keys(routes) as Route[]
+const routeUrl=(k:Route)=>centre+'conditions/'+routes[k][0]
+const priceLink='pricing,livesontheCostspageasasinglesourceoftruth.'
+const stages='SinoUnitedoffersCAR-Tasanall-inclusive“2+21”package'
+const quoteTerms='Throughafreeremoteassessment,eligiblepatientsreceiveawritten,itemizedquotebeforetheytravel.'
+export const criteriaVersion=sha(JSON.stringify([criteriaPage,...criteria,quoteTerms,stages,priceLink]))
+const routeDigest=(k:Route)=>sha(JSON.stringify([criteriaVersion,routeUrl(k),routes[k],internationalCourse.url]))
+export function validatePathway(k:Route,doc:string,checkedAt:string):Proof|undefined{
+  const html=doc.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi,' ')
+  const text=visible(html).replace(/\s/g,'')
+  if(![...routes[k].slice(1),stages,priceLink].every(s=>text.includes(s))||
+    /(?:nolonger(?:available|applies|offered)|withdrawn|package(?:is)?suspended)/i.test(text))return
+  const link=[...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].some(([,attrs,body])=>
+    ['/costs',internationalCourse.url].includes(attrs.match(/\shref\s*=\s*["']([^"']+)["']/i)?.[1]??'')&&
+      /see what[’']s included/i.test(visible(body)))
+  if(!link||!(Date.parse(checkedAt)<=Date.now()))return
+  return {disease:k,url:routeUrl(k),checkedAt,digest:routeDigest(k)}
+}
+export function coversPathway(offer:CourseOffer,disease:string){
+  const rows=offer.pathways?.filter(r=>r.disease===disease)
+  if(rows?.length!==1)return false
+  const r=rows[0]
+  return conditions.includes(r.disease)&&r.url===routeUrl(r.disease)&&r.digest===routeDigest(r.disease)&&
+    Date.parse(r.checkedAt)<=Date.now()
+}
+
 export function verifiedCriteria(doc:string){
   const page=visible(doc).replace(/\s/g,'').replaceAll('’',"'")
   return criteria.every(s=>page.includes(s))
 }
 export function offerDigest(o:CourseOffer){
   return sha(JSON.stringify([referringPage,internationalCourse.url,review.scope,o.eligibility,
-    o.published,o.total,o.product,o.admissions,o.deposit,
+    o.reviewDays,o.pathways?.map(p=>[p.disease,p.url,p.digest]),o.published,o.total,o.product,o.admissions,o.deposit,
     o.journey ? [centre+'journey',review.itinerary] : null]))
 }
 function validOffer(o:CourseOffer,checkedAt:string){
@@ -56,6 +88,9 @@ function validOffer(o:CourseOffer,checkedAt:string){
   if(!Number.isFinite(checked) || checked>Date.now() || typeof o.journey!=='boolean' ||
      !/^\d{4}-(0[1-9]|1[0-2])$/.test(o.published) || o.published<'2026-11' ||
      o.published>new Date(checked+8*3600000).toISOString().slice(0,7))return false
+  if(o.reviewDays&&(!Array.isArray(o.reviewDays)||o.reviewDays.length!==2||
+    o.reviewDays.some(v=>!Number.isSafeInteger(v)||v<1)||o.reviewDays[1]<o.reviewDays[0]))return false
+  if(o.pathways&&(!Array.isArray(o.pathways)||o.pathways.some(r=>!r||!coversPathway(o,r.disease))))return false
   if(!Array.isArray(o.total) || !Array.isArray(o.product) || o.total.length!==2 || o.product.length!==2 ||
      ![...o.total,...o.product,o.admissions,o.deposit].every(x=>Number.isSafeInteger(x)&&x>0))return false
   // The deposit is credited towards the bill. It is never an extra component.
@@ -137,17 +172,25 @@ export function linkedByHospital(doc:string){
 }
 export async function readInternationalCourse(get=publicDocument):Promise<Source|null>{
   const {url,zh,en}=internationalCourse
-  const [hospital,price,eligibility,ball,journey]=await Promise.all([get(referringPage),get(url),get(criteriaPage),get(ballPage),get(centre+'journey').catch(()=>null)])
+  const [hospital,price,eligibility,journey,paths]=await Promise.all([
+    get(referringPage),get(url),get(criteriaPage),get(centre+'journey').catch(()=>null),
+    Promise.all(conditions.map(async k=>{
+      const row=await get(routeUrl(k)).catch(()=>null)
+      return row&&validatePathway(k,row.doc,row.checkedAt)
+    })),
+  ])
   if(!linkedByHospital(hospital.doc)||!verifiedCriteria(eligibility.doc))return null
-  const pathway=visible(ball.doc).replace(/\s/g,'').toLowerCase()
-  if(!ballTerms.every(s=>pathway.includes(s.toLowerCase())))return null
   const terms=visible(price.doc).replace(/\s/g,'')
-  if(!internationalCourse.verify.every(term=>terms.includes(term)))return null
+  if(!terms.includes(quoteTerms)||!internationalCourse.verify.every(term=>terms.includes(term)))return null
   const matches=!!journey && sha(visible(journey.doc).replace(/\s/g,''))===review.itinerary
-  const dates=[hospital.checkedAt,price.checkedAt,eligibility.checkedAt,ball.checkedAt,...(matches?[journey.checkedAt]:[])]
+  const dates=[hospital.checkedAt,price.checkedAt,eligibility.checkedAt,...(matches?[journey.checkedAt]:[])]
   if(dates.some(t=>!Number.isFinite(Date.parse(t)) || Date.parse(t)>Date.now()))return null
   const checkedAt=dates.sort()[0],fields=courseFields(terms,checkedAt,matches)
   if(!fields || fields.scope!==review.scope)return null
   fields.offer.eligibility=criteriaVersion
+  fields.offer.pathways=paths.filter((row):row is Proof=>!!row)
+  const timing=/Recordsreviewtakes(\d+)[–-](\d+)days\.Remote·free/i.exec(visible(eligibility.doc).replace(/\s/g,''))
+  if(timing&&Number(timing[1])>0&&Number(timing[2])>=Number(timing[1]))
+    fields.offer.reviewDays=[Number(timing[1]),Number(timing[2])]
   return {id:'shSinoCourse',url,checkedAt,digest:offerDigest(fields.offer),courseOffer:fields.offer,summary:zh,summaryEn:en}
 }

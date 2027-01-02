@@ -52,7 +52,15 @@ export function cellProfile(request:string,birth?:string|null){
   if(!cart.test(q)||excluded.test(q)||paediatricRequest(birth,q)||
       differentSubtype.test(topic)||/(?:^|[^非])霍奇金淋巴瘤|(?<!non[ -])\bhodgkin['’s ]*lymphoma|(?:NK|T)\s*淋巴瘤|伯基特|NK[- ]?T|T[- ]ALL|(?:疑似|可能|possibly|suspect|might be|possible).{0,15}(?:淋巴瘤|lymphoma|DLBCL)/iu.test(topic))return
   const recurrent=recurrence.test(q)
-  const hits=indications.filter(([re])=>re.test(q))
+  // Mentioning a possible or unconfirmed subtype is not a diagnosis.
+  const hits=indications.filter(([re])=>{
+    const m=re.exec(q)
+    if(!m)return false
+    const preceding=q.slice(Math.max(0,m.index-22),m.index)
+    const following=q.slice(m.index+m[0].length,m.index+m[0].length+28)
+    return !/(?:是否|可能|不确定|不清楚|未明确|并非|排除|比如|例如|假如|假设|如果|尚不知|待查|what if|whether|maybe|possibly|suspected|such as|e\.g\.|not sure if|not)(?:是|为|属于|考虑|确诊|转化|成|\s+(?:it|this|is|could|be|into|a|the))*\s*$/i.test(preceding)&&
+      !/^\s*(?:尚未确认|还未确定|未明确|待定|待排|(?:is |has )?(?:unconfirmed|not confirmed|not been confirmed|ruled out))/i.test(following)
+  })
   const [first,second]=hits
   const converted=first?.[3]==='dlbcl'&&second?.[3]==='fl'&&hits.length===2&&transformed.test(q)&&
     !/并非转化|没有转化|未转化|未见转化|是否转化|可能转化|no transformation|possible transformation|not transformed/i.test(q)
@@ -83,28 +91,26 @@ export function cellProfile(request:string,birth?:string|null){
   if(otherCity||named&&jiahui||/\b(?:other hospital|elsewhere)\b|在别处/i.test(q))return
   const specific=!!named||!!jiahui||shanghai
   const eligiblePattern=recurrent&&!!first&&!tooFew&&!poorFit&&extra
-  // Changing regimens alone proves neither line count nor prior exposure.
-  // A named centre's conditional example may answer a planning question,
-  // but never turns unknown eligibility into a bill.
+  // A public programme can inform a requested full-course comparison.
+  // Only a named provider with documented intake criteria may own a bill.
+  // Product-specific enquiries always need a product-specific source.
+  const requestsCycle=price&&!strictReview&&!narrow.test(q)
+  const documented=eligiblePattern&&lines!==undefined
   const conditionalMyeloma=myeloma&&recurrent&&!tooFew&&!poorFit&&
     !/未用|没用|从未|未接受|不足三线|未满三线|without|never|fewer than three|no prior/i.test(q)
-  // A provider-wide package predating a product price change cannot
-  // stand in for a current lymphoma course, even with a confirmed subtype.
-  const showOffer=!product&&!jiahui&&treatment&&(myeloma||disease==='ball')&&(eligiblePattern||conditionalMyeloma)
-  const lymphomaCycle=(!first||['dlbcl','fl','mcl'].includes(disease))&&recurrent&&!tooFew&&!poorFit&&extra
-  const showCycle=lymphomaCycle&&!specific&&!otherDrug&&!strictReview&&!narrow.test(q)&&price&&
-    !/仅药|药品单价|复诊费|只.{0,5}(?:咨询费|评估费|药价)|(?:drug|medicine|medication|vial|product) (?:price|cost) only|fee for (?:a |the )?(?:consultation|assessment) only|no (?:prior )?(?:therapy|treatment)|未经过治疗|未接受过治疗|之前没治疗|未用过药|没有治疗史/i.test(q)
-  // A patient asking for an assessment needs an independent visit amount.
-  // Only an unambiguous whole course can own the main bill.
-  const canBill=showOffer&&eligiblePattern&&lines!==undefined&&!forReview&&
+  const showOffer=!product&&!jiahui&&treatment&&(
+    disease==='ball'&&eligiblePattern||conditionalMyeloma||
+    disease==='dlbcl'&&documented&&whole.test(q))
+  const canBill=showOffer&&!!named&&documented&&!forReview&&disease!=='dlbcl'&&
     !/评估费|诊查费|单项|hospital fees only|for collection only/i.test(q)
-  const visit=!specific&&!canBill&&price&&!narrow.test(q)&&(forReview||showCycle||!product&&(!first||treatment||/planning|规划|预算/i.test(q)))
-  const showDrug=!named&&!otherDrug&&!strictReview&&eligiblePattern&&['dlbcl','fl','mcl'].includes(disease)&&
-    (relma||treatment)&&!/(?:曾经|历史|过往|prior invoice|retrospective|already infused)/i.test(q)
+  const visit=!specific&&!canBill&&price&&!narrow.test(q)&&(forReview||
+    requestsCycle&&(!product||relma)&&(!first||recurrent||treatment||/planning|规划|预算/i.test(q)))
+  const showDrug=relma&&!named&&!otherDrug&&!strictReview&&eligiblePattern&&
+    ['dlbcl','fl','mcl'].includes(disease)&&!/(?:曾经|历史|过往|prior invoice|retrospective|already infused)/i.test(q)
   return {
     zh:converted?'滤泡性淋巴瘤转化为弥漫大 B 细胞淋巴瘤':first?.[1]??(recurrent?'复发或难治性淋巴瘤（分型待明确）':'淋巴瘤（分型待明确）'),
     en:converted?'Diffuse large B-cell lymphoma transformed from follicular lymphoma':first?.[2]??(recurrent?'Relapsed or refractory lymphoma, subtype to be confirmed':'Lymphoma, subtype to be confirmed'),
-    recurrent,transformed:converted,unspecified:!first,myeloma,disease,lines,tooFew,poorFit,extra,showOffer,canBill,showCycle,showDrug,forReview,
+    recurrent,transformed:converted,unspecified:!first,myeloma,disease,lines,tooFew,poorFit,extra,showOffer,canBill,showDrug,forReview,strictReview,
     namedProduct:product,relma,
     listing:visit?(myeloma||disease==='ball'?'imsBlood' as const:'imsLymphoma' as const):undefined,
   }

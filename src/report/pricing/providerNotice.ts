@@ -1,11 +1,10 @@
-import {internationalCycle} from './cellCycle.js'
 import {approvedReference} from './references.js'
 import {cellProfile} from './cellScope.js'
 import {clinicLabel} from './cellVisit.js'
 import {relmaRate,appliesToInfusion} from './relmaNotice.js'
 export {requestedInternationalCourse} from './cellScope.js'
 import { shanghaiCentre } from './centreIdentity.js'
-import { reviewedPackage, type CourseOffer } from './internationalCart.js'
+import { coversPathway, reviewedPackage, type CourseOffer } from './internationalCart.js'
 import type { GeneratedReport } from '../types.js'
 import type { ArchiveIntake } from '../archiveReadiness.js'
 import type { Evidence } from './catalog.js'
@@ -102,12 +101,11 @@ export function noticeFor(raw:unknown,input?:ArchiveIntake){
 }
 export function noticeRequests(raw:unknown,input?:ArchiveIntake){
   const r=raw as GeneratedReport
-  const requests:('imsBlood'|'imsLymphoma'|'shSinoCourse'|'shRelmaIntl'|'relmaCycle')[]=[]
+  const requests:('imsBlood'|'imsLymphoma'|'shSinoCourse'|'shRelmaIntl')[]=[]
   const profile=profileFor(r,input)
   const source=r?.aning?.pricing?.budgetBasis?.source
   if(profile?.listing&&!input?.hasRecords)requests.push(profile.listing)
-  if(profile?.showDrug||profile?.showCycle)requests.push('shRelmaIntl')
-  if(profile?.showCycle)requests.push('relmaCycle')
+  if(profile?.showDrug)requests.push('shRelmaIntl')
   if(profile?.listing||profile?.showOffer||source==='shSinoCourse')requests.push('shSinoCourse')
   return requests
 }
@@ -115,11 +113,11 @@ export function noticeRequests(raw:unknown,input?:ArchiveIntake){
 function attachProduct(r:GeneratedReport,lang:PatientLanguage,refs:Source[],input?:ArchiveIntake){
   const profile=profileFor(r,input)
   if(!profile?.showDrug)return
-  if(profile.showCycle&&internationalCycle(refs,submitted(r,input))&&(lang==='zh'||lang==='en')&&r.aning.budget.standard===clinicLabel(lang))return
   const id='shRelmaIntl'
   const b=r.aning.budget
   const visit=(lang==='zh'||lang==='en')&&b.standard===clinicLabel(lang)
-  if(!visit&&!profile.relma&&!b.medical?.some(x=>cart.test(x.item)&&!x.cny&&/制剂|产品|药品|药费|制备|product|preparat|preparação|produto|produk|pembuatan|pengeluaran|ubat|obat/i.test(x.item)))return
+  if(!visit&&b.medical?.some(m=>m.cny&&cart.test(m.item)))return
+  if(!visit&&!b.medical?.some(x=>cart.test(x.item)&&!x.cny&&/制剂|产品|药品|药费|制备|product|preparat|preparação|produto|produk|pembuatan|pengeluaran|ubat|obat/i.test(x.item)))return
   const [record,duplicate]=refs.filter(x=>x.id===id)
   if(!record||duplicate)return
   const n=relmaRate(record)
@@ -175,7 +173,7 @@ function attachCourse(r:GeneratedReport,lang:PatientLanguage,refs:Source[],input
   const [source,duplicate]=refs.filter(x=>x.id==='shSinoCourse')
   if(!source || duplicate)return
   const offer=reviewedPackage(source)
-  if(!offer)return
+  if(!offer||!coversPathway(offer,profile.disease))return
   const {published,label,total,product,admissions}=courseAmounts(lang,offer)
   const age=Date.now()-Date.parse(source.checkedAt)
   if(!Number.isFinite(age)||age<0)return
@@ -220,29 +218,35 @@ function attachCourse(r:GeneratedReport,lang:PatientLanguage,refs:Source[],input
       (zh?'至少两线全身治疗史':'at least two prior lines of systemic treatment')
     const condition=zh?'中心通常要求'+threshold+'，须经专科评估后选择制剂。':'The centre generally requires '+threshold+'. Its team selects the product after review.'
     h.fit=condition
+    if(profile.disease==='dlbcl'){
+      h.profile=zh?'曜影为复发或难治的弥漫大 B 细胞淋巴瘤提供多种细胞治疗选择。需结合新病理和既往治疗反应评估。':
+        'SinoUnited offers several CAR-T options for relapsed or refractory diffuse large B-cell lymphoma. The team reviews the latest biopsy and previous treatment responses.'
+    }
     if(profile.disease==='ball'){
       h.profile=zh?'上海曜影医院为复发或难治的成人 B 细胞急性淋巴细胞白血病患者提供纳基奥仑赛治疗评估。':
         'Shanghai SinoUnited Hospital assesses adults with relapsed or refractory B-ALL for treatment with CNCT19.'
     }
     if(visit){
-      h.feeLabel=zh?'国际患者套餐参考（'+label+'）':'Package example · '+label
-      h.fee=zh?'约 '+total+'，含制剂和两次住院医疗费。具体制剂与当前价格以该院评估后的报价为准。':
-        'About '+total+' for the product and both admissions. Request a current quote for the selected product from this hospital.'
+      h.feeLabel=zh?'院方历史套餐（'+label+'）':'Published package · '+label
+      h.fee=zh?'当时约 '+total+'，含制剂和两次住院医疗费。选药后请该院重新报价。':
+        'The historical package was about '+total+' for the product and both admissions. Ask for a new quote after product selection.'
     }
     if(visit&&b.guide?.faq?.[2]){
-      const title=zh?'如果适合治疗，一次疗程大概要多少钱？':'If eligible, what could one course cost?'
-      const terms=zh?'上海曜影医院于'+published+'公布的国际患者套餐约'+total+'。':
-        'Shanghai SinoUnited Hospital listed a package of '+total+' in '+published+'. '
-      const split=zh?'一人份制剂约 '+product+'，两次住院医疗服务共 '+admissions+'。桥接、并发症、延长住院与复诊另计。':
-        'The product accounts for '+product+', plus '+admissions+' for both admissions. Bridging, complications, extra days and follow-up are separate. '
-      b.guide.faq[2]=[title,terms+split+condition]
-      const indication=profile.disease==='ball'?(zh?'成人 B 细胞急性淋巴细胞白血病可请该院评估纳基奥仑赛，行前应确认实际制剂与最新总价。':
-        'For adult B-ALL, ask whether CNCT19 is suitable and request a current quote for that product and both admissions.'):
-        (zh?'请在行前确认制剂及最新报价。':'Confirm the product and current price before travel.')
-      b.planComparison=zh?'下表只算北京协和医院初诊费。若符合治疗条件，'+terms+indication:
-        'The table covers one visit at PUMCH. '+terms+indication
-      b.uncertainty=zh?'如符合治疗条件，'+terms+'其中已包含制剂和两次住院。':
-        'If eligible, you can use the '+published+' package at Shanghai SinoUnited Hospital as a guide. '+total+' covers the product and both admissions.'
+      const title=zh?'如何分别预算制剂和住院费用？':'How do the product and hospital costs break down?'
+      const scope=profile.disease==='dlbcl'?
+        (zh?'弥漫大 B 细胞淋巴瘤有多种制剂可选。':'Several products are used for diffuse large B-cell lymphoma. '):
+        profile.disease==='ball'?(zh?'成人 B 细胞急性淋巴细胞白血病需先核对骨髓和免疫分型结果。':
+          'For adult B-ALL, the team first reviews marrow and immunophenotyping results. '):''
+      const split=zh?'上海曜影医院 '+published+' 的国际患者套餐中，制剂为 '+product+'，两次住院合计 '+admissions+'，当时总价为 '+total+'。':
+        'In '+published+', Shanghai SinoUnited Hospital listed '+product+' for the product and '+admissions+' for both admissions, totalling '+total+'. '
+      const limits=profile.disease==='dlbcl'?
+        (zh?'原套餐没有按制剂列出现价。选药后请医院按预计回输日重新分项报价。':
+          'These historical figures do not give current prices for each product. Request an itemised quote for the selected product and infusion date.'):
+        (zh?'请按所选制剂确认现价。若仍缺一项价格，已知部分只能作为小计。':
+          'Confirm current prices for the selected product. If either charge is missing, the known amount is only a subtotal.')
+      b.guide.faq[2]=[title,scope+split+limits]
+      // Do not repeat the package beside the patient's clinic bill.
+      // The programme, its date and the split stay on its own card and FAQ.
     }
   }
   if(offer.journey)h.wait=tx(

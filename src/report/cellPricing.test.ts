@@ -1,6 +1,5 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {internationalCycle,readCycleGuide,verifiedCycle} from './pricing/cellCycle.js'
 import {cellProfile, requestedInternationalCourse} from './pricing/cellScope.js'
 import {appliesToInfusion,relmaRate} from './pricing/relmaNotice.js'
 import {readReference} from './pricing/references.js'
@@ -28,8 +27,8 @@ test('A request for evaluation is not a treatment order, even when the next step
     assert.equal(p.canBill,false,term)
   }
   for(const q of [
-    'B细胞急性淋巴细胞白血病经过二线治疗后复发，CAR-T疗程要多少钱？',
-    'B-ALL relapsed after two lines of therapy. How much would a complete CAR-T course cost?',
+    'B细胞急性淋巴细胞白血病经过二线治疗后复发，曜影医院CAR-T疗程要多少钱？',
+    'B-ALL relapsed after two lines of therapy. How much would a complete CAR-T course at SinoUnited cost?',
   ])assert.ok(requestedInternationalCourse(q),q)
   for(const q of [
     'Relapsed follicular lymphoma after two lines. What does a CAR-T course cost?',
@@ -111,7 +110,7 @@ test('Myeloma treatment history separates a conditional example from a complete 
   }
 })
 
-test('A cost question permits a conditional example without giving an unknown subtype a diagnosis or a package',()=>{
+test('Planning a visit cannot select a medicine, facility or course for the patient',()=>{
   for(const q of [
     '家人淋巴瘤又犯了，想先评估 CAR-T，若能做要备多少？',
     'My lymphoma came back after treatment. How much should I budget for a CAR T evaluation in China?',
@@ -121,13 +120,13 @@ test('A cost question permits a conditional example without giving an unknown su
     'Relapsed mantle cell lymphoma after two lines including a BTK inhibitor. Total cost of CAR-T?',
   ]){
     const p=cellProfile(q)
-    assert.ok(p?.showCycle&&!p.showOffer&&!p.canBill,q)
+    assert.ok(p?.listing&&!p.canBill,q)
     assert.equal(p.listing,'imsLymphoma',q)
-    if(p.unspecified)assert.ok(!p.showDrug)
+    if(p.unspecified)assert.ok(!p.showDrug&&!p.showOffer)
   }
   const q='Refractory lymphoma. How much should we budget for CAR-T?'
   for(const request of [
-    q+' T-cell lymphoma.',q+' B-ALL',q+' CD19 is negative',q+' Only the consultation.',
+    q+' T-cell lymphoma.',q+' Possible DLBCL',q+' CD19 is negative',q+' Only the consultation.',
     q+' Axi-cel',q+' At Jiahui only',q+' At Shanghai SinoUnited Hospital',q+' after one line.',
     'Lymphoma, CAR T, assessment only. Cost?', 'My child has relapsed lymphoma. CAR-T costs?',
     '复发淋巴瘤，只问CAR-T评估费。','难治性淋巴瘤，想知道倍诺达单独药费，不算治疗。',
@@ -135,49 +134,5 @@ test('A cost question permits a conditional example without giving an unknown su
     'Refractory DLBCL after two lines. What does the CAR-T drug alone cost?',
     '化疗后淋巴瘤复发，想问协和的CAR-T费用。','T细胞淋巴瘤复发，CAR-T费用？',
     'Hodgkin lymphoma, relapsed. CAR-T treatment cost?', 'After CAR-T, my lymphoma returned. Cost of treatment?',
-  ])assert.ok(!cellProfile(request)?.showCycle,request)
-})
-
-test('One complete self-pay cycle, unbound to any hospital, follows fresh figures and infusion terms',async()=>{
-  const checkedAt=new Date().toISOString()
-  const date=chinaDay(Date.now())
-  const listing=internationalVisits.imsLymphoma
-  const q='Refractory lymphoma. What is the cost of CAR T treatment in China?'
-  const profile=cellProfile(q)!
-  const display=(v:number)=>v.toLocaleString('en-US')
-  const consult={id:'imsLymphoma',url:listing.url,checkedAt,digest:'a'.repeat(64),summary:listing.zh,summaryEn:listing.en,
-    visitRates:[{clinic:'国际医疗(血液科)',cny:817,date}]}
-  const bulletin=await readReference('shRelmaIntl',async()=>({doc:'Carteyva® (relmacabtagene autoleucel, relma-cel) the medication cost is expected to decrease to approximately RMB 340,000, the adjusted price will apply to infusions administered on or after January 1, 2026, and is also available to international patients. three indications in adult patients: relapsed or refractory large B-cell lymphoma (r/r LBCL), relapsed or refractory follicular lymphoma (r/r FL), and relapsed or refractory mantle cell lymphoma (r/r MCL).',digest:'test',checkedAt}))
-  assert.ok(bulletin)
-  for(const amount of [342350,336200]){
-    const values=[amount+124120,amount+270180]
-    const range=values.map(display).join('–')
-    const doc='Updated 2025-11-02 (effective 1 January 2026), relmacabtagene autoleucel (Carteyva) lowered its listed drug price to RMB '+display(amount)+'; for eligible self-pay cases, an illustrative full medical course is roughly RMB '+range+' (approx. USD 1), subject to hospital confirmation. '+
-      'Relmacabtagene autoleucel (Carteyva, CD19 B-cell lymphomas): Following the national update (effective 1 January 2026), the listed drug price dropped to RMB '+display(amount)+' (approx. USD 1). Keeping hospital care estimates constant, an illustrative full medical cycle is roughly RMB '+range+' (approx. USD 1), subject to each hospital’s international self-pay billing policy. '+
-      'CAR-T cell product Work-up, imaging & apheresis Lymphodepletion & infusion Inpatient stay & routine labs CRS / ICANS & supportive care Pre-departure follow-up Non-medical travel & lodging'
-    const guide=readCycleGuide(doc,checkedAt)
-    assert.ok(guide)
-    const refs:Parameters<typeof internationalCycle>[0]=[consult,guide,bulletin]
-    assert.deepEqual(internationalCycle(refs,q)?.total,values)
-    for(const text of [doc.replace(range,'1,000–2,000'),doc.replace('apheresis',''),doc.replace('self-pay','insured'),doc+' withdrawn',doc+doc])
-      assert.equal(readCycleGuide(text,checkedAt),null)
-    assert.equal(verifiedCycle({...guide,cycleEstimate:{...guide.cycleEstimate!,listedCny:amount+1}}),undefined)
-    for(const r of [[guide],[bulletin],[...refs,guide],[...refs,bulletin],[...refs.slice(0,2),{...bulletin,url:'https://example.com'}]])
-      assert.equal(internationalCycle(r,q),undefined)
-    assert.equal(internationalCycle(refs,'infusion on 2025-12-31'),undefined)
-    assert.equal(internationalCycle(refs,'infusion in December 2025'),undefined)
-    assert.equal(internationalCycle(refs,'2025年12月回输'),undefined)
-    for(const lang of ['zh','en'] as const){
-      const result=cellConsultation(lang,q,profile,refs)!
-      assert.deepEqual(result.budget.medical.map(m=>m.cny),[[consult.visitRates[0].cny,consult.visitRates[0].cny]])
-      assert.equal(result.budget.alternativeCny,null)
-      for(const value of values){
-        const printed=lang==='zh'?String(value/10000):display(value)
-        assert.ok(result.budget.uncertainty.includes(printed))
-        assert.ok(result.budget.planComparison!.includes(printed))
-        assert.ok(!JSON.stringify(result.sites).includes(printed))
-        assert.ok(!cellConsultation(lang,q,profile,[consult,bulletin])!.budget.planComparison!.includes(printed))
-      }
-    }
-  }
+  ])assert.ok(!cellProfile(request)?.showOffer,request)
 })

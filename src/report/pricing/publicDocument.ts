@@ -86,7 +86,7 @@ export async function publicDocument(
       'scottishmedicines.org.uk',
       'www.londonspine.com',
       'www.cicams-sz.org.cn', 'www.qqhryxyfsdryy.org.cn', 'm.thepaper.cn',
-      'chinamedservices.com', 'www.chinamedical.care',
+      'chinamedservices.com',
     ].includes(new URL(url).hostname)
   ) {
     const download = () => promisify(execFile)(

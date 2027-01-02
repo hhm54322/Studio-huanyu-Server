@@ -681,7 +681,7 @@ test('two public price statements must agree before a live benchmark changes', (
 
 test('international drug notice preserves product, infusion cutoff and scope', async () => {
   const id = 'shRelmaIntl'
-  assert.equal(matchesReference(id, '复发淋巴瘤 CAR-T'), true)
+  assert.equal(matchesReference(id, '复发淋巴瘤 CAR-T'), false)
   assert.equal(matchesReference(id, 'CAR-T for myeloma'), false)
   assert.equal(matchesReference(id, 'CAR-T lymphoma axi-cel only'), false)
   const article = '2026-11-18 Carteyva® (relmacabtagene autoleucel, relma-cel) the medication cost is expected to decrease to approximately RMB 300,000, the adjusted price will apply to infusions administered on or after January 1, 2027, and is also available to international patients.'

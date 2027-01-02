@@ -2,11 +2,10 @@ import type {Evidence} from './catalog.js'
 import type {GeneratedReport} from '../types.js'
 import {estimate} from '../aningBudget.js'
 import {team} from '../aningSchema.js'
-import {consultationFee} from './initialConsultation.js'
+import {datedConsultationFee} from './initialConsultation.js'
 import {shortVisitAllowance,standardLiving} from './living.js'
 import {cellProfile} from './cellScope.js'
 import {courseLabels,reviewedPackage} from './internationalCart.js'
-import {internationalCycle} from './cellCycle.js'
 import {relmaRate} from './relmaNotice.js'
 
 type Ref=NonNullable<Evidence['references']>[number]
@@ -19,7 +18,7 @@ export function cellConsultation(lang:Lang,request:string,profile:Profile,refs:R
   const id=profile.listing
   if(!id)return
   const ref=refs.find(v=>v.id===id)
-  const price=consultationFee(id,refs,'血液科')??consultationFee(id,refs,'血液内科')
+  const price=datedConsultationFee(id,refs,'血液科')??datedConsultationFee(id,refs,'血液内科')
   if(!ref||!price)return
   const zh=lang==='zh'
   const department=zh?'血液科':'Haematology'
@@ -54,8 +53,8 @@ export function cellConsultation(lang:Lang,request:string,profile:Profile,refs:R
     medical:[{item:zh?'血液科国际门诊诊查费（一次）':'International haematology consultation (one visit)',note:scope,cny:price.cny,billing:'separate'}],
     living:standardLiving(lang,request)??shortVisitAllowance(lang),extras:[],costAdvice:advice,reminders:[scope,advice,timing],
   })
-  const scenario=cycleAnswer(lang,profile,request,refs)
-  if(scenario)Object.assign(budget,{uncertainty:scenario.lead,planComparison:scenario.summary})
+  const options=visitAnswer(lang,profile,refs,request)
+  if(options)Object.assign(budget,{uncertainty:options.lead,planComparison:options.consultation})
   const site={
     name,city:zh?'北京':'Beijing',level:department,profile:scope,tech:focus,international:timing,reason:advice,
     fit:zh?'希望先由血液科评估下一步治疗选择的患者。':'People seeking a specialist review of their next treatment options.',
@@ -71,7 +70,7 @@ export function cellConsultation(lang:Lang,request:string,profile:Profile,refs:R
       wait:zh?'先远程评估，获接诊确认后再安排行程。':'Request a remote review before arranging travel.'})
   }
   const drugs=refs.filter(v=>v.id==='shRelmaIntl')
-  if(profile.showDrug&&!(profile.showCycle&&internationalCycle(refs,request))&&drugs.length===1&&relmaRate(drugs[0])){
+  if(profile.showDrug&&drugs.length===1&&relmaRate(drugs[0])){
     const confirm=zh?'请血液科确认是否符合倍诺达的适用条件，并分别列出药费和住院服务费。':
       'Ask the team to check eligibility for Carteyva and quote the medicine and hospital services separately.'
     hospitals.push({...site,name:zh?'上海嘉会国际医院':'Jiahui International Hospital',city:zh?'上海':'Shanghai',
@@ -90,7 +89,7 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
   const offer=sources.length===1&&reviewedPackage(sources[0])
   const duration=zh?'本次按血液科初诊安排，另留时间给医生建议的补查。':'Allow time for the first visit and any tests the specialist recommends.'
   const travel=offer&&offer.journey?
-    (zh?'如后续在上海曜影医院接受治疗，首次住院采集 2 天，经医生同意可回家等候制备约 3 至 4 周。再次来沪回输，套餐含住院观察 21 天。若需桥接治疗，先与医生安排好用药和复查。':
+    (zh?'如果在上海曜影医院接受治疗，不一定需要一直留在中国。首次住院采集 2 天，经医生同意可回家等候制备约 3 至 4 周。再次来沪回输，套餐含住院观察 21 天。若需桥接治疗，先与医生安排好用药和复查。':
     'For later treatment at Shanghai SinoUnited Hospital, the programme covers 2 days for collection and 21 for infusion and monitoring. You may wait at home for 3–4 weeks between admissions if cleared by the doctor. Arrange any bridging therapy and checks before leaving.'):
     (zh?'初诊不代表要一直留在中国。若日后进入治疗阶段，请与接诊团队确认采集和回输日期，以及等待期间能否安全出行。':
     'The first visit does not require a continuous stay through infusion. If treatment goes ahead, ask the centre about travel between collection and infusion.')
@@ -134,11 +133,18 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
     'If the centre has not priced the product or one of the admissions, ask for both in writing before setting a full treatment budget.'):b.standardNote
   t.costFactors=b.costAdvice
   if(report.plan)report.plan.duration=duration
-  const scenario=cycleAnswer(lang,info,request,refs)
-  if(scenario){
-    b.uncertainty=scenario.lead
-    b.planComparison=scenario.summary
-    t.quoteNote=scenario.ask
+  const options=visitAnswer(lang,info,refs,request)
+  if(options&&physician){
+    b.uncertainty=options.lead
+    b.planComparison=options.consultation
+    if(remote&&options.review){
+      remote.profile=options.review
+      remote.reason=options.quote
+      remote.tech=options.clinical
+      b.next=zh?'把最近的病理报告、影像和每次用药的起止时间发给我们。我们可以协助申请行前初评，再按接诊意见决定是否来华。':
+        'Send us your reports, scans and treatment dates. We can help request a remote review so you can decide whether to travel.'
+      if(!info.strictReview)t.quoteNote=options.quote
+    }
   }
   const steps=zh?[
     ['预约前','整理病历','准备病理、近期检查和历次用药记录，注明停药或换药原因。'],
@@ -151,6 +157,8 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
     ['First appointment','Discuss options',criteria],
     ['After the visit','Plan the next step','Ask which tests matter and what they cost. Confirm acceptance and dates before booking further travel.'],
   ]
+  if(options?.review&&remote)steps[1]=zh?['出发前','先做远程初评','可先请曜影免费初评病历。如选择北京协和医院面诊，另行确认门诊日期和诊查费。']:
+    ['Before travel','Request a remote review','You can start with a free records review at SinoUnited. If you prefer a visit at PUMCH, confirm the date and consultation fee separately.']
   t.timeline=steps.map(([time,title,description])=>({time,title,description}))
   const tasks=zh?[
     ['后续就诊协调','整理医生建议、可能的补查和复诊安排。'],
@@ -198,7 +206,10 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
   faq[2]=[zh?'后续治疗费用主要取决于什么？':'What determines the treatment budget?',
     zh?'先确认病理亚型和靶点是否适合现有制剂。请接诊医院按选定制剂、采集、回输和住院监测分项报价。若需要桥接治疗或延长住院，还要预留相应费用。':
     'The subtype and target markers help determine which product, if any, is appropriate. Ask one centre to price that product, collection, infusion and inpatient monitoring. Bridging therapy or extra hospital days can increase the cost.']
-  if(scenario)faq[2]=[scenario.title,scenario.answer]
+  if(options?.review&&remote&&!info.strictReview)faq[2]=[
+    zh?'如何在出发前弄清治疗总费用？':'How can I find out the full cost before travelling?',
+    options.clinical+(zh?'如适合治疗，请曜影列出制剂和两次住院费用，核对采集、回输、住院监测各含几天。桥接治疗、额外住院和并发症处理需另计。':
+      ' If eligible, ask SinoUnited to itemise the product and both admissions, including collection, infusion and monitoring. Bridging therapy, extra days and care for complications cost extra.')]
   for(const pair of faq)if(/回家|回国等待|返家|中途|一直|回输前|return home during|continuous stay|between visits|until infusion/i.test(pair.join(' '))){
     pair[0]=zh?'采集后可以回家等待吗？':'May I go home after collection?'
     pair[1]=travel
@@ -210,50 +221,44 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
   }
 }
 
-// The guide publishes one intact medical-cycle estimate. The remainder
-// below describes what is left within that same budget after the listed
-// product, never a separate hospital tariff or a billable line.
-function cycleAnswer(lang:Lang,profile:Profile,request:string,refs:Ref[]){
-  if(!profile.showCycle)return
-  const cycle=internationalCycle(refs,request)
-  if(!cycle)return
+// Show the two actual choices before travel. A roster is evidence for
+// one consultation, never for a diagnostic panel or treatment.
+function visitAnswer(lang:Lang,profile:Profile,refs:Ref[],request:string){
+  if(!profile.listing)return
+  const fee=datedConsultationFee(profile.listing,refs,'血液科')??datedConsultationFee(profile.listing,refs,'血液内科')
+  if(!fee)return
   const zh=lang==='zh'
-  const amounts=(from:number,to:number)=>{
-    const vals=from===to?[from]:[from,to]
-    return zh?vals.map(v=>v/10000).join(' 万至 ')+' 万元':
-      'CNY '+vals.map(v=>v.toLocaleString('en-US')).join('–')
-  }
-  const range=amounts(...cycle.total)
-  const dose=amounts(cycle.listedCny,cycle.listedCny)
-  const effective=new Date(cycle.effective+'T00:00:00Z').toLocaleDateString(zh?'zh':'en-GB',
-    {year:'numeric',month:'short',day:'numeric',timeZone:'UTC'})
-  const rest=(total:number)=>Math.round((total-cycle.listedCny)/10000)*10000
-  const care=amounts(rest(cycle.total[0]),rest(cycle.total[1]))
-  const subtype=profile.unspecified
-    ?(zh?'以成人大 B 细胞淋巴瘤为例，需先确认病理分型和至少两线全身治疗后的复发或难治情况':
-      'If pathology confirms large B-cell lymphoma in an adult with relapsed or refractory disease after at least two lines of systemic treatment')
-    :profile.disease==='fl'?(zh?'需确认成人患者经至少两线治疗后仍属难治或在 24 个月内复发':
-      'If an adult has refractory disease or relapse within 24 months after at least two lines of therapy')
-    :profile.disease==='mcl'?(zh?'需确认成人患者接受过含 BTK 抑制剂的至少两线治疗后复发或难治':
-      'If an adult has relapsed or refractory disease after at least two lines including a BTK inhibitor')
-    :(zh?'需确认成人患者经至少两线全身治疗后复发或难治':
-      'If the team confirms relapsed or refractory disease in an adult after at least two lines of systemic treatment')
-  const lead=zh?
-    (profile.unspecified?'以符合条件的成人大 B 细胞淋巴瘤为例，':'')+
-      '若医生选用倍诺达，一次疗程的自费医疗预算约 '+range+'，已含制剂。':
-    (profile.unspecified?'The subtype matters. For example, in eligible adults with large B-cell lymphoma, a':'If your team selects Carteyva, a')+
-      ' self-pay course '+(profile.unspecified?'with Carteyva ':'')+'may cost about '+range+', including the product.'
-  const summary=zh?
-    '下表只算一次初诊。'+subtype+'。若适合用倍诺达，一次疗程医疗费约 '+range+'。病房类型和不良反应处理会影响总额，差旅生活费另计。':
-    'The table covers one visit only. '+subtype+' and the team selects Carteyva, allow about '+range+
-      ' for one treatment course in China. Ward type and side-effect care affect the total. Travel and living costs are separate.'
-  const title=zh?'如果选用倍诺达，整疗程费用包括什么？':'What would a course with Carteyva include?'
-  const answer=zh?
-    '以 '+effective+'起回输为例，一次疗程约 '+range+'，其中制剂按 '+dose+'估算，其余医疗开支约 '+care+
-      '，包括检查、采集、清淋、回输和住院监测。若需重症监护，费用可能更高。换用其他制剂需重新估价。':
-    'For infusions from '+effective+', the estimated '+range+' includes the listed product price of '+dose+'. The remaining '+care+
-      ' or so covers tests, cell collection, conditioning chemotherapy, infusion and inpatient monitoring. Intensive care can raise the total. A different product needs a new estimate.'
-  const ask=zh?'把病理、免疫组化和历次治疗记录发给我们，可先请接诊团队确认适用制剂，再核对含采集、回输和住院的整疗程报价。':
-    'Send us the pathology, marker results and treatment history. We can check eligibility and request a quote covering the product, collection, infusion and inpatient monitoring.'
-  return {lead,summary,title,answer,ask}
+  const days=[...fee.active].sort((a,b)=>a.date.localeCompare(b.date))
+  const examples=days.filter((slot,i)=>fee.cny.includes(slot.cny)&&days.findIndex(v=>v.cny===slot.cny)===i).map(slot=>{
+    const price=slot.cny
+    const label=new Date(slot.date+'T00:00:00Z').toLocaleDateString(zh?'zh-CN':'en-GB',
+      {year:'numeric',month:'short',day:'numeric',timeZone:'UTC'})
+    const value=price.toLocaleString('en-US')
+    return zh?label+' '+value+' 元':label+' at CNY '+value
+  }).join(zh?'、':' and ')
+  const consultation=zh?'若选择到北京协和医院国际门诊面诊，血液科出诊示例为 '+examples+'。每个价格只含一次诊查，补查和病理会诊另计。':
+    'Peking Union Medical College Hospital lists international haematology visits on '+examples+
+    '. Each fee covers one visit. Additional tests and pathology review are separate.'
+  const providers=refs.filter(x=>x.id==='shSinoCourse')
+  const offer=providers.length===1?reviewedPackage(providers[0]):undefined
+  if(!offer)return {lead:consultation,consultation}
+  const duration=offer.reviewDays&&[...new Set(offer.reviewDays)].join('–')
+  const review=zh?'上海曜影医院提供免费行前病历初评'+(duration?'，院方预计需 '+duration+' 天':'')+'。':
+    'Shanghai SinoUnited Hospital offers a free remote records review'+
+    (duration?' that usually takes '+duration+' days':'')+'. '
+  const quote=zh?'符合接诊条件后，可在订票前拿到该院的分项书面报价。':
+    'If eligible, you can get an itemised written quote from the hospital before booking travel.'
+  const clinical=profile.unspecified?
+    (zh?'先用病理和免疫组化结果确认亚型，再核对每一线治疗及复发时间，才能判断能否用 CAR-T、适合哪种制剂。':
+      'The pathology, marker results and dates of past treatments help determine whether any CAR-T product fits your lymphoma subtype.'):
+    profile.transformed?
+    (zh?'把转化前后的病理、近期影像和历次治疗反应一起提交，便于评估转化后的治疗选择。':
+      'Send both biopsy reports, recent imaging and the response to each treatment to review options after transformation.'):
+    (zh?'医生会结合既往治疗反应和近期检查判断能否进入采集和回输阶段。':
+      'The team can review prior treatment responses and recent results before deciding whether collection and infusion are an option.')
+  const asksAboutWaiting=/一直|等到回输|制备期|中途|等候|回家|回国|between (?:admissions|visits)|stay (?:in China )?(?:until|throughout)|wait (?:in China|at home)|go home|return home/i.test(request)
+  const waiting=zh?'若后续在该院治疗，采集后经医生同意可回家等候制备，再来回输。':
+    'If treated there, you may wait at home after collection and return for infusion if the doctor clears you to travel.'
+  const lead=review+(profile.strictReview?clinical:offer.journey&&asksAboutWaiting?waiting:quote)
+  return {lead,consultation,review,quote,clinical}
 }
