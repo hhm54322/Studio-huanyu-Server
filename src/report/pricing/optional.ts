@@ -1,5 +1,5 @@
 import { coveredOption, scopeNote, unitMismatch } from './optionalServices.js'
-import { wholeQuote, type Base } from './wholeQuotes.js'
+import { wholeQuote, consistentReceipt, type Base } from './wholeQuotes.js'
 import type { Evidence } from './catalog.js'
 import type { Languages } from './unitLabels.js'
 
@@ -16,6 +16,7 @@ export function applyOptionalRates(b:Base,lang:keyof Languages,evidence?:Sources
   const refs:typeof previous=[]
   const oldSlides=evidence?.scenarios?.filter(s=>s.unit==='slide-review') ?? []
   const restored=new Set<string>()
+  const candidates=new Map<Row,NonNullable<ReturnType<typeof wholeQuote>>>()
   for (const raw of inputs) {
     const prior=previous.find(x=>x.item===raw.item)
     const original=prior?.original
@@ -33,14 +34,18 @@ export function applyOptionalRates(b:Base,lang:keyof Languages,evidence?:Sources
     if(/[¥￥$]|\b(?:CNY|RMB|USD)\b|\d\s*元/i.test(row.note))row.note='—'
     row.note=scopeNote(row,lang)
     const quote=evidence && !unitMismatch(row) && wholeQuote(b,row,lang,need)
-    if(quote && !refs.some(x=>x.source===quote.id) && !b.medical.some(m=>m.item===row.item)) {
+    if(quote && !b.medical.some(m=>m.item===row.item))candidates.set(row,quote)
+    rows.push(row)
+  }
+  const claims=[...candidates.values()]
+  for(const [row,quote] of candidates){
+    if(consistentReceipt(quote,claims)){
       row.cny=[...quote.cny]
       const {id,...receipt}=quote
       const {item,note,billing}=row
       refs.push({...receipt,source:id,item,original:{item,note,
         ...(billing==='conditional'||billing==='separate'||billing==='upgrade'?{billing}:{})}})
     }
-    rows.push(row)
   }
   if(b.extras)b.extras=rows
   if(evidence) {

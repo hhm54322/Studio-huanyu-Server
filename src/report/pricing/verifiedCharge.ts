@@ -1,4 +1,4 @@
-import { type Base, wholeQuote } from './wholeQuotes.js'
+import { type Base, wholeQuote, consistentReceipt } from './wholeQuotes.js'
 import type { Evidence } from './catalog.js'
 import { unitMismatch } from './optionalServices.js'
 
@@ -10,7 +10,8 @@ type Quote=typeof wholeQuote
 export function confirmedCharges(b:Base,lang:Language,need:string,quote:Quote=wholeQuote){
   const missing=b.medical.filter(m=>m.cny===null&&(!m.billing||m.billing==='separate')&&!unitMismatch(m))
   const checked=missing.map(row=>({row,receipt:quote(b,row,lang,need)}))
-  const priced=checked.filter(({receipt})=>receipt&&checked.filter(c=>c.receipt?.id===receipt.id).length===1)
+  const receipts=checked.flatMap(({receipt})=>receipt?[receipt]:[])
+  const priced=checked.filter(({receipt})=>receipt&&consistentReceipt(receipt,receipts))
   return {priced,missing:missing.filter(row=>!priced.some(c=>c.row===row))}
 }
 

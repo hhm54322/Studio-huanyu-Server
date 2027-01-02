@@ -7,15 +7,16 @@ import type { GeneratedReport } from '../types.js'
 import type { Evidence } from './catalog.js'
 import { coversPathway, courseLabels, courseSource, hasCourseReceipt, reviewedPackage } from './internationalCart.js'
 import { shortVisitAllowance, standardLiving } from './living.js'
-import { cellProfile } from './cellScope.js'
+import { cellReview } from './cellScope.js'
 import { cellConsultation, clinicLabel } from './cellVisit.js'
+import {programmeExample} from './planningSources.js'
 import { cart } from './projects.js'
 import { storedCourse,storedCellReferences } from './references.js'
 import { shanghaiCentre } from './centreIdentity.js'
 import { asksAboutStay } from '../patientQuestions.js'
 
 type Ref=NonNullable<Evidence['references']>[number]
-type Indication=NonNullable<ReturnType<typeof cellProfile>>
+type Indication=NonNullable<ReturnType<typeof cellReview>>
 type Language='zh'|'en'
 
 // The clinical criteria belong to this provider, not to the drug class.
@@ -23,7 +24,7 @@ type Language='zh'|'en'
 function courseSections(lang:Language,request:string,indication:Indication,source?:Ref) {
   if(!source)return
   const offer=reviewedPackage(source)
-  if(!offer||!coversPathway(offer,indication.disease))return
+  if(!offer||!programmeExample([source],indication.disease))return
   const zh=lang==='zh',names=courseLabels(lang)
   const ask=zh?'把每次治疗的药名、起止日期、换药原因和近期复查结果发给血液科，请医生核对治疗线数和复发情况。':
     'Send the names and dates of past treatments, why each changed and the latest results. Ask the haematologist to review the lines of therapy and evidence of relapse.'
@@ -78,7 +79,7 @@ function courseSections(lang:Language,request:string,indication:Indication,sourc
 
 export async function publishedCourse(request:string,lang:string,birth?:string|null) {
   if(lang!=='zh'&&lang!=='en')return
-  const indication=cellProfile(request,birth)
+  const indication=cellReview(request,birth)
   if(!indication)return
   if(indication.listing)return cellConsultation(lang,request,indication,storedCellReferences(indication.listing,indication.showDrug))
   if(!indication.canBill)return
@@ -141,8 +142,12 @@ export function retireWithdrawnCourse(data:GeneratedReport['aning'],extra:Ref[])
 export function restoreCourseQuote(report:GeneratedReport,lang:string,extra:Ref[],request:string,input?:ArchiveIntake){
   if(lang!=='zh'&&lang!=='en'||input?.hasRecords)return
   const {budget:b,pricing:e,team:t,world:w}=report.aning
-  const profile=cellProfile(request,input?.dateOfBirth)
-  const previousVisit=b.standard===clinicLabel(lang)&&['imsBlood','imsLymphoma'].includes(e?.budgetBasis?.source??'')
+  const profile=cellReview(request,input?.dateOfBirth)
+  const receipt=e?.budgetBasis
+  const previousVisit=!!receipt?.source&&['imsBlood','imsLymphoma'].includes(receipt.source)&&
+    (b.standard===clinicLabel(lang)||receipt.kind==='posted'&&profile?.listing===receipt.source&&
+      b.singlePlan&&b.schedule?.reviewOnly&&b.medical.length===1&&
+      e?.references?.some(ref=>ref.id===receipt.source&&ref.digest===receipt.digest))
   const previousPackage=b.standard===courseLabels(lang).service && e?.budgetBasis?.source===courseSource
   if(!e||report.aning.alert||b.scoreBasis&&'status'in b.scoreBasis&&['urgent','mismatch'].includes(b.scoreBasis.status))return
   if(!previousVisit&&!previousPackage&&(

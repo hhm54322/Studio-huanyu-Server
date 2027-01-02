@@ -3,6 +3,7 @@ import { companionAdvice } from './guideReview.js'
 import assert from 'node:assert/strict'
 import { asksForRemoteReview, patientQuestions, answerIssue, faqIssue, englishFaqIssue, unsupportedNarrativeNumber } from './patientQuestions.js'
 import { alignContactStep, impliesPrerequisite, promisesRecordReview, visitConfirmedByProvider } from './guideCards.js'
+import {dentalImplantPriceItems} from './dentalKnowledge.js'
 import { catalogueExample, bindPackage } from './quoteContext.js'
 import { reviewCopy } from './writePatientGuide.js'
 import { auditGuide } from './auditGuide.js'
@@ -163,11 +164,21 @@ test('catalogue amounts do not leak to competing or unrequested procedures', () 
     '半口穿颧种植',
     '仅评估是否需要治疗',
     'single arch implant with 4 implants',
+    '去北京大学口腔医院做半口种植',
+    '想了解上海鼎植半口种植费用',
+    '深圳鼎植半口种植的价格包含植骨吗？',
+    'Single arch implants at another hospital',
+    'Single arch implant including bone graft',
+    'A binding quote for my single arch implants',
+    '在深圳鼎植福田门店半口种植要花多少钱？',
   ])
     assert.equal(catalogueExample('dental', text), undefined, text)
   assert.equal(catalogueExample('other', '半口种植'), undefined)
   const offer = catalogueExample('dental', '考虑半口种植修复')!
-  assert.deepEqual(offer.amount, [98000, 98000])
+  const [published]=dentalImplantPriceItems.filter(row=>row.item===offer.source)
+  assert.ok(published?.cny)
+  assert.deepEqual(offer.amount,[published.cny,published.cny])
+  assert.deepEqual(catalogueExample('dental','想咨询深圳鼎植半口种植方案和费用')?.amount,offer.amount)
   const b = {
     standard: '单颌All-on-6即刻负重',
     standardNote: '含全部服务',
@@ -180,6 +191,8 @@ test('catalogue amounts do not leak to competing or unrequested procedures', () 
   assert.equal(b.extras[0].cny, null)
   assert.equal(b.alternativeCny, null)
   assert.doesNotMatch(b.standardNote, /含全部服务/)
+  assert.throws(()=>bindPackage(b,{...offer,amount:[offer.amount[0],offer.amount[1]+1]},'zh'),/SCOPE_MISMATCH/)
+  assert.throws(()=>bindPackage(b,{...offer,source:'另一家机构的同名单项'},'zh'),/SCOPE_MISMATCH/)
   b.standard = '双颌即刻负重'
   assert.throws(() => bindPackage(b, offer, 'zh'), /SCOPE_MISMATCH/)
 })

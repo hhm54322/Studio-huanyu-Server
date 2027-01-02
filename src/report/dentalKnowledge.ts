@@ -1,3 +1,6 @@
+import {specifiesSite} from './pricing/requestedSite.js'
+import {chargeContext,excludedSelection} from './pricing/chargeContext.js'
+
 const usd = (cny: number) => Math.round(cny / 7.2 / 100) * 100
 
 const cny = (value: number) => `¥${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format(value)}`
@@ -86,7 +89,7 @@ export const isVeneerNeed = (text: string) => /贴面|美学修复|瓷贴面|ven
 
 // Catalogue prices are indicative until the clinic confirms scope and validity.
 export function partnerEstimate(standard:string){
-  if(complexImplant.test(standard) || /全口|双颌|both arches|delayed loading|不(?:做|建议)?即刻|without immediate/i.test(standard)) return
+  if(!compatibleArchRequest(standard)||complexImplant.test(standard) || /全口|双颌|both arches|delayed loading|不(?:做|建议)?即刻|without immediate/i.test(standard)) return
   if(!/半口|单颌|full.arch|all[ -]?on/i.test(standard)||!/即刻负重|immediate loading|carga imediata/i.test(standard))return
   if(/all[ -]?on[ -]?(?!6\b)\d|[四五七八4578][颗枚]|穿颧|穿翼|复杂|zygomatic|pterygoid/i.test(standard))return
   return dentalImplantPriceItems.find(row=>row.item.includes('一般All-on-6'))
@@ -94,7 +97,22 @@ export function partnerEstimate(standard:string){
 
 // Match the patient's requested scope, not a plan inferred by the writer.
 // Never turn a generic first consultation into a binding treatment quote.
+const archOwner=/(?:深圳市?\s*)?鼎植(?:口腔|医生集团)?(?:门诊部|医院|诊所)?|(?:Shenzhen\s+)?Dingzhi(?: Dental)?(?: Clinic| Hospital)?/i
+// An indicative partner package is never a current branch quote. Do not
+// add the package to a different clinic, a different jaw or a named upgrade.
+export function compatibleArchRequest(text:string){
+  const q=text.normalize('NFKC')
+  const c=chargeContext(q)
+  if(c.historical||c.period||c.payer!=='self-pay'||c.visits||c.late||
+    Object.values(c.stages).some(v=>v==='completed'||v==='conflict')||
+    excludedSelection(q,archOwner))return false
+  const remaining=q.replace(new RegExp(archOwner,'gi'),' ')
+  if(specifiesSite(remaining)||/分院|福民|罗湖|莲塘|福田|其他机构|门店|第二家|别家|别的机构|现价|最终报价|正式报价|结算价|已付款|(?:other|different) (?:provider|practice)|\b(?:branch|campus|current price|binding quote|final quote|written quote|invoice|quote from)\b/i.test(remaining))return false
+  if(/(?:含|包括|加上|连同).{0,14}(?:植骨|拔牙|上颌窦|永久牙|最终修复)|\b(?:including|with|plus).{0,32}(?:bone graft|extraction|sinus lift|final bridge|permanent teeth)/i.test(q))return false
+  return true
+}
 export function singleArchOffer(text: string) {
+  if(!compatibleArchRequest(text))return
   if (complexImplant.test(text) || !/半口|单颌|single[ -]arch/i.test(text) || !/种植|植体|implant/i.test(text)) return
   if (/双颌|上下颌|全口|双侧|穿颧|穿翼|复杂|分期种植|延期|延迟|传统|单颗|不要|拒绝|不愿|暂不|不考虑|不做|不想|仅(?:咨询|想|评估|检查)|只(?:咨询|想|做|考虑)|比较|对比|还是|all[\s-]*on[\s-]*(?!6\b)\d|(?:\d{2,}|[一二三四五七八九十012345789])\s*(?:颗|枚|根)|\b(?!6\b)\d+ implants\b|both arches|\b(?:without|no|not|delayed|only|vs)\b|zygomatic|pterygoid/i.test(text)) return
   return dentalImplantPriceItems[0]

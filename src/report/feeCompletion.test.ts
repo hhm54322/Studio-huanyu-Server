@@ -51,7 +51,9 @@ for(const lang of ['zh','en'] as const)test(lang+' missing charge only, quaranti
   assert(!data.includes(req.basicInfo.chiefComplaint)&&!/Confidential|secret@|康复|rehab/i.test(data))
   const held=JSON.parse(data).item
   assert.equal(held.leads.length,1)
-  assert.equal(held.estimates.length,0)
+  assert.equal(held.version,5)
+  assert.equal(held.rules.length,0)
+  assert(!('estimates' in held))
   assert.equal(held.leads[0].unit,'course')
   await invoke()
   assert.equal(calls,1)
@@ -210,4 +212,30 @@ test('new third-party receipts settle an individual request without a fee learni
   assert.equal(calls,1)
   assert.equal((await run([]))?.pending,2)
   assert.equal(calls,2)
+}))
+test('a malformed candidate cannot close an unpriced order or erase independent research for another service',()=>sandbox(async root=>{
+  const req=input('en'),need=req.basicInfo.chiefComplaint
+  const b=draft(false),e=evidence()
+  b.medical[1].cny=null
+  const run=async (payload:string)=>{
+    let recorded
+    await withReportKnowledge(req,false,()=>completeFees(b,'en',need,e,async()=>{
+      recordMedicalCall()
+      return payload
+    }),v=>{recorded=v.fees?.pending})
+    assert.equal(recorded,2)
+  }
+  await run('invalid response')
+  await run(JSON.stringify({items:[
+    {index:0,gap:'source',unit:'course',quantity:1,source:0,cny:[111,222]},
+    {index:1,unit:'visit',cny:'malformed'},
+  ]}))
+  const ledger=join(root,'units','price-reviews')
+  const files=await readdir(ledger)
+  assert.equal(files.length,1)
+  const {item}=JSON.parse(await readFile(join(ledger,files[0]),'utf8'))
+  assert.equal(item.missing.length,2)
+  assert.equal(item.leads.length,1)
+  assert.equal(item.leads[0].cny,null)
+  assert.deepEqual(b.medical.map(m=>m.cny),[null,null])
 }))

@@ -174,7 +174,9 @@ function sections(
       priorities: context.priorities, materials: context.materials,
       urgent: context.urgent, mismatch: context.mismatch,
     },
-    example,
+    // The catalogue amount is bound server-side after the clinical scope
+    // is known. No reference amount or prior offer is a model input.
+    example:example&&{label:example.label,scope:example.scope},
     // A partner directory is for referrals. Only a matched package supplies a price.
     clinicalContext: knowledge.summary,
     ...(child && {ageGroup:'儿童，仅按明确提供儿童服务的机构和科室匹配，不使用成人收费或成人诊疗案例推断本次费用和安排。'}),
@@ -211,6 +213,14 @@ function sections(
       ...(!selectedPlan.singlePlan&&selectedPlan.alternativeCny?{otherOption:selectedPlan.alternative}:{}),
     }
     const count = centres?.length ?? 3
+    // When repairing shape or scope, keep valid prices in the local draft.
+    // Only the field names and the non-monetary context go back on the wire.
+    const withoutAmounts=(value:unknown,field=''):unknown=>{
+      if(/^(?:cny|usd|amount|total|alternativeCny|estimatedCost|price|fee)$/i.test(field))return null
+      if(Array.isArray(value))return value.map(x=>withoutAmounts(x))
+      if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,withoutAmounts(v,k)]))
+      return value
+    }
     const repairable =
       key === 'budget' ? estimate.shape : team.shape
     function budgetShape(fields?: string[]) {
@@ -263,7 +273,7 @@ function sections(
         responseFormat: !patch && attempt % 2 && key !== 'budget' ? '' : 'json_object',
         maxAttempts: 2,
         expertKnowledgeModules:
-          patch ? [] : key === 'pathway' ? ['assessment','itinerary'] : key === 'hospitals'
+          patch||key==='budget' ? [] : key === 'pathway' ? ['assessment','itinerary'] : key === 'hospitals'
             ? ['hospitals', 'itinerary']
             : ['assessment', 'cost'],
         messages: [
@@ -298,12 +308,12 @@ function sections(
                             ...(key === 'budget'
                               ? { course:repair.original.course, alternative:repair.original.alternative,
                                   standardNote:repair.original.standardNote, alternativeNote:repair.original.alternativeNote,
-                                  medical:repair.original.medical,
+                                  medical:withoutAmounts(repair.original.medical),
                                   extras:repair.fields.includes('medical') && !repair.fields.includes('extras')
-                                    ? undefined : repair.original.extras }
+                                    ? undefined : withoutAmounts(repair.original.extras) }
                               : { timeline:repair.original.timeline }),
                             previous: Object.fromEntries(
-                              repair.fields.map((k) => [k, repair!.original[k]]),
+                              repair.fields.map((k) => [k, key==='budget'?withoutAmounts(repair!.original[k],k):repair!.original[k]]),
                             ),
                           }
                         : undefined,
@@ -347,7 +357,7 @@ function sections(
               {role:'system',content:sectionPrompt({key,locale:input.locale,urgent:!!context?.urgent,fields,treatment,assessmentOnly,dual,preTravel,
                 count,fixedCentres:!!centres,example:!!example,knownLiving:!!travel,
                 correction:'仅返回本组要求的字段。已知内容用于保持前提一致，不能重复、改写或另立计价单位。'})},
-              {role:'user',content:JSON.stringify({...source,requiredShape:shape,correctionContext:{...known,fields}})},
+              {role:'user',content:JSON.stringify({...source,requiredShape:shape,correctionContext:{...withoutAmounts(known) as object,fields}})},
             ]
           }).catch((err:unknown)=>{
             if(err instanceof Error && err.message==='Incomplete medical response')return null

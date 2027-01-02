@@ -4,14 +4,15 @@ import {estimate} from '../aningBudget.js'
 import {team} from '../aningSchema.js'
 import {datedConsultationFee} from './initialConsultation.js'
 import {shortVisitAllowance,standardLiving} from './living.js'
-import {courseExamples} from './planView.js'
-import {cellProfile} from './cellScope.js'
+import {courseAdvice} from './planView.js'
+import {planningIntent} from './planScope.js'
+import {cellReview} from './cellScope.js'
 import {courseLabels,reviewedPackage} from './internationalCart.js'
 import {relmaRate} from './relmaNotice.js'
 
 
 type Ref=NonNullable<Evidence['references']>[number]
-type Profile=NonNullable<ReturnType<typeof cellProfile>>
+type Profile=NonNullable<ReturnType<typeof cellReview>>
 type Lang='zh'|'en'
 export function clinicLabel(lang:Lang){
   return lang==='zh'?'北京协和医院国际门诊血液科初诊':'First haematology visit at PUMCH International Clinic'
@@ -84,13 +85,22 @@ export function cellConsultation(lang:Lang,request:string,profile:Profile,refs:R
 export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string,refs:Ref[],birth?:string|null){
   const {budget:b,team:t,world:w}=report.aning
   if(b.standard!==clinicLabel(lang))return
-  const info=cellProfile(request,birth)
+  const info=cellReview(request,birth)
   if(!info?.listing)return
   const zh=lang==='zh'
   const sources=refs.filter(v=>v.id==='shSinoCourse')
   const offer=sources.length===1&&reviewedPackage(sources[0])
   const duration=zh?'本次按血液科初诊安排，另留时间给医生建议的补查。':'Allow time for the first visit and any tests the specialist recommends.'
-  const travel=offer&&offer.journey?
+  const intent=planningIntent(request,birth)
+  const purpose=intent?.purpose
+  const onlyReview=info.strictReview||purpose==='visit'||purpose==='historic'||intent?.context.excludedB===true
+  const questionsOnly=onlyReview||purpose==='remaining'
+  const checkRecords=zh?'请准备最近的病理报告、免疫组化结果和历次治疗清单。有原始影像时可一并提供。':
+    'Bring the latest pathology and marker reports and a list of past treatments. Include the original scans if available.'
+  const travel=purpose==='remaining'?
+    (zh?'请先让接诊团队核对已完成的步骤、细胞保存情况和后续安排，再由医生评估能否出行。':
+      'Ask the team to review completed steps, storage arrangements and remaining appointments before deciding when travel is safe.'):
+    offer&&offer.journey?
     (zh?'如果在上海曜影医院接受治疗，不一定需要一直留在中国。首次住院采集 2 天，经医生同意可回家等候制备约 3 至 4 周。再次来沪回输，套餐含住院观察 21 天。若需桥接治疗，先与医生安排好用药和复查。':
     'For later treatment at Shanghai SinoUnited Hospital, the programme covers 2 days for collection and 21 for infusion and monitoring. You may wait at home for 3–4 weeks between admissions if cleared by the doctor. Arrange any bridging therapy and checks before leaving.'):
     (zh?'初诊不代表要一直留在中国。若日后进入治疗阶段，请与接诊团队确认采集和回输日期，以及等待期间能否安全出行。':
@@ -148,9 +158,15 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
       if(!info.strictReview)t.quoteNote=options.quote
     }
   }
-  const examples=courseExamples(request,lang,birth)
+  const examples=courseAdvice(request,lang,birth)
   if(examples){
-    b.planComparison=examples.preview
+    if(questionsOnly){
+      b.message=examples.preview
+      b.uncertainty=examples.coverage
+      b.next=examples.follow
+      if(remote)remote.reason=examples.follow
+    }
+    b.planComparison=questionsOnly?(options?.consultation??b.standardNote):examples.preview
     b.costAdvice=examples.coverage
     t.quoteNote=examples.follow
     t.costFactors=examples.coverage
@@ -184,7 +200,19 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
   ]
   const titles=new Set(t.roles?.map(role=>role.title))
   const used=new Set<string>()
+  const clinicalStage=/桥接|bridg(?:ing|e treatment)|回输|细胞采集|单采|治疗护理|移植护理|infusion|collection|apheresis|transplant nursing|cell therapy nurs/i
+  if(questionsOnly){
+    for(const row of [...(t.preparation??[]),...(report.plan?.preparation??[])]){
+      if(clinicalStage.test(row.description??""))row.description=zh?
+        '帮助医生核对既往用药和治疗反应。':'Help the specialist review previous medicines and treatment responses.'
+    }
+  }
   for(const role of t.roles??[]){
+    if(questionsOnly&&clinicalStage.test(role.title+' '+role.description)){
+      role.title=zh?'病历衔接':'Records coordination'
+      role.description=zh?'整理既往治疗资料，核对已有检查，协助向接诊团队说明本次问题。':
+        'Organise past treatment records and existing tests, and share your questions with the receiving team.'
+    }
     const key=role.title.trim().toLowerCase()
     const duplicate=used.has(key)
     used.add(key)
@@ -208,7 +236,10 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
   guide.courseTitle=zh?'本次就诊内容':'Purpose of this visit'
   guide.captions[0]=zh?'仅含一次国际门诊诊查费':'One international clinic visit only'
   guide.captions[3]=zh?'后续检查和治疗另排':'Tests and treatment are separate'
-  for(const card of guide.family??[])if(/stay|accommodat|lodging|continuous|住宿|停留|连续|全程/i.test(card[1]))card[1]=family
+  for(const card of guide.family??[])if(/stay|accommodat|lodging|continuous|住宿|停留|连续|全程/i.test(card[1])||questionsOnly&&clinicalStage.test(card[1])){
+    card[1]=questionsOnly?(zh?'陪同初诊时，记录仍需补交的资料、复诊时间和取报告的方式。':
+      'During the visit, note any missing records, when to follow up and how to get the report.'):family
+  }
   const faq=guide.faq
   if(!faq?.length)return
   faq[1]=[zh?'在华初诊费包含哪些项目？':'What does the visit fee cover?',b.standardNote]
@@ -221,7 +252,21 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
       ' If eligible, ask SinoUnited to itemise the product and both admissions, including collection, infusion and monitoring. Bridging therapy, extra days and care for complications cost extra.')]
 
   if(examples)faq[2]=[examples.question,examples.answer]
-  for(const pair of faq)if(/回家|回国等待|返家|中途|一直|回输前|return home during|continuous stay|between visits|until infusion/i.test(pair.join(' '))){
+  if(onlyReview){
+    if(!examples)faq[2]=[zh?'已有检查能否带去初诊？':'Can I use my existing results?',checkRecords]
+    const remoteAnswer=options?.review??(zh?'可以先把病历发给我们，协助确认科室、门诊时间和需携带的资料。':
+      'Send us your records so we can help check the department, available appointments and what to bring.')
+    if(faq.length>=7)faq[6]=[zh?'订票前可以先了解接诊条件吗？':'Can I check the intake requirements before booking travel?',remoteAnswer]
+    if(faq.length>=6)faq[5]=[zh?'初诊后怎么拿到医生意见？':'How do I get the specialist’s opinion after my visit?',
+      zh?'初诊时问清书面意见的领取时间，以及能否在线补交资料和安排复诊。':
+      'Ask when the written opinion will be available and whether you can share further records or arrange follow-up remotely.']
+    return
+  }
+  if(purpose==='remaining'&&faq.length>=7){
+    faq[6]=[zh?'后续安排确定前可以订票吗？':'When should I book travel for the remaining steps?',travel]
+    return
+  }
+  for(const pair of faq)if(/回家|回国等待|返家|中途|一直|回输前|return home (?:during|while|between)|go home (?:during|while|between)|continuous stay|between visits|until infusion/i.test(pair.join(' '))){
     pair[0]=zh?'采集后可以回家等待吗？':'May I go home after collection?'
     pair[1]=travel
   }
@@ -272,5 +317,5 @@ function visitAnswer(lang:Lang,profile:Profile,refs:Ref[],request:string){
     'If treated there, you may wait at home after collection and return for infusion if the doctor clears you to travel.'
   const lead=review+(profile.strictReview?clinical:offer.journey&&asksAboutWaiting?waiting:quote)
 
-  return {lead,consultation,review,quote,clinical}
+  return {lead,consultation,review:review.trim(),quote,clinical}
 }

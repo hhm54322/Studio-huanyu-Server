@@ -15,6 +15,7 @@ import {reportExchange} from './pricing/exchange.js'
 import {reconcileRoutePrices} from './routeReview.js'
 import {restoreDailyLiving, tripAllowance} from './pricing/living.js'
 import { alignVisitDescription } from './pricing/visitItems.js'
+import {isVisitListing} from './pricing/internationalVisits.js'
 import { alignConsultation } from './pricing/initialConsultation.js'
 import { restoreReadiness, type ArchiveIntake } from './archiveReadiness.js'
 import { selectedTopic } from './knowledgeScope.js'
@@ -168,7 +169,14 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: Pat
   if (planningOnly) alignVisitDescription(b,locale as keyof typeof copy)
   // Mark an assessment of an operation as such on every priced row. It has
   // no comparable foreign procedure price, even if the procedure names match.
-  const limited = review && !evaluationOnly(b.standard)
+  // A verified visit is identified by the price source, stage and actual
+  // charge, including translated titles. A generic suffix used to destroy
+  // the visit identity and overwrite later treatment guidance on reopen.
+  const binding=a.pricing?.budgetBasis
+  const postedVisit=binding?.kind==='posted'&&!!binding.source&&isVisitListing(binding.source)&&
+    b.singlePlan&&b.schedule?.reviewOnly&&b.medical.length===1&&visitCharge(b.medical[0].item)&&
+    visitCharge(b.standard)&&!interventionCharge(b.standard)
+  const limited = review && !postedVisit && !evaluationOnly(b.standard)
   const suffix = assessmentLabels[locale]
   const assessmentTitle = (s: string) => !s || /评估|复核|assessment|avaliação|penilaian|evaluasi/i.test(s) ? s : s + ' · ' + suffix
   const oldAlternative = b.alternative

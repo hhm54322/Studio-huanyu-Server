@@ -26,8 +26,8 @@ const chemotherapy=/化疗|chemo|quimio|k[ei]moterapi/iu
 // range spanning two interventions, or an optional major intervention, one
 // self-pay course. A slash in a test panel is not sufficient evidence either.
 const option=/或(?:者)?|\b(?:or|ou|atau)\b/iu
-const visit=/初诊|首诊|专科问诊|门诊咨询|评估|适用性|consultation|assessment|consult[aá]|avaliação|penilaian|evaluasi|konsultasi/iu
-const intervention=/疗程|手术|切除|植入|修复|延期种植|搭桥|治疗全程|放疗照射|\b(?:with|and|plus) (?:surgery|treatment)|surgery|resect|arthroplast|reconstruction|implant placement|cirurgia|ressecção|reconstrução|operasi|pembedahan|rekonstruksi/iu
+const visit=/\b(?:first|initial) (?:[a-z-]+ ){0,2}visit\b|初诊|首诊|专科问诊|门诊咨询|评估|适用性|consultation|assessment|consult[aá]|avaliação|penilaian|evaluasi|konsultasi/iu
+const intervention=/(?:或|\bor\s+)(?:加做|另做|an? |additional )?(?:活检|检查|治疗|移植|(?:CT|biopsy|scan|imaging|tests?|treatment|transplant)\b)|疗程|手术|切除|植入|修复|延期种植|搭桥|治疗全程|放疗照射|\b(?:with|and|plus) (?:surgery|treatment)|surgery|resect|arthroplast|reconstruction|implant placement|cirurgia|ressecção|reconstrução|operasi|pembedahan|rekonstruksi/iu
 const optionalProcedure=/±|\+\/-|(?:视情况|按需|必要时)(?:加|另做|联合)?(?:手术|重建|活检|化疗|放疗|移植)|(?:with or without|com ou sem|dengan atau tanpa)\b/iu
 const mixedModalities=/保乳\s*[/／]\s*(?:全切|乳房切除)|(?:化疗|放疗|免疫治疗|手术|穿颧|植骨|消融|IMRT)\s*[/／]\s*(?:穿翼|手术|放疗|化疗|免疫治疗|适形放疗|消融|介入)|(?:biops\w*|resection|mastectomy|mastectomia|chemotherapy|radiotherapy|zygomatic|pterygoid)\s*[/／]\s*(?:mri|ct|reconstruction|lumpectomy|chemotherapy|radiotherapy|zygomatic|pterygoid)/iu
 function mixedCharges(method:string){

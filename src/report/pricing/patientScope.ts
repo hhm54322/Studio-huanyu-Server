@@ -107,12 +107,9 @@ function optionalLabels(items: string[], lang: string) {
         /^影像(?:复阅|重读|复核)[（(]((?:[\u3400-\u9fff]{1,4})?[A-Za-z0-9/-]+(?:、[A-Za-z0-9/-]+)*)原始影像[）)]$/u,
       )
       if (images) return images[1] + '影像复核'
-      if (/^术中(?:特殊|专用)?耗材(?:[与及、和](?:吻合器|钉仓|缝线|止血材料))+等?$/.test(title)) return '术中耗材'
-      if (/^术后(?:(?:镇痛|抗感染|止吐|支持|止痛)[与、及和]?)+用药$/.test(title)) return '术后用药'
-      if (/^(?:国际医疗部|院内)?(?:翻译|口译)(?:与|和|及)?陪诊(?:服务)?$/.test(title)) return '翻译陪诊'
-      if (/^(?:术前|放疗前|化疗前)(?:常规)?(?:检查|化验)(?:与|和|及)麻醉评估$/.test(title))
-        return title.replace('常规', '')
-      if (/^病理切片复阅/.test(title)) return title.replace('病理切片复阅', '病理复阅')
+      // A device, a medicine, a consultation channel or a list of
+      // included services is part of what the patient may have to pay for.
+      // Never shorten these to a broader category.
     }
     return title
   })

@@ -1,4 +1,3 @@
-import {scenario} from './planningTypes.js'
 import {createHash,randomUUID} from 'node:crypto'
 import {lstatSync,readFileSync} from 'node:fs'
 import {mkdir,rename,writeFile,unlink} from 'node:fs/promises'
@@ -22,17 +21,30 @@ const line=z.object({
 }).strict()
 const lead=z.object({
   service:stamp,gap:z.enum(['source','clinical','quantity','scope']),source:code.nullable(),
-  unit:units,quantity:count.nullable(),cny:pair.nullable(),
+  unit:units,quantity:count.nullable(),cny:z.null(),
   // A claim with no provider contract can be researched but never promoted.
   contract:stamp.optional(),
 }).strict()
 export type FeeLead=z.infer<typeof lead>
 export type Fact=z.infer<typeof line>
+// A proposal may queue research but cannot become a public fee. The bytes
+// of the model response stay in the private audit, not in reusable content.
+export const rule=z.object({
+  stage:code,source:code,section:code,digest:stamp,passage:stamp,
+}).strict()
+export type Rule=z.infer<typeof rule>
+const verifiedReference=z.object({
+  claim:stamp,source:stamp,digest:stamp,scope:stamp,
+}).strict()
+export type VerifiedReference=z.infer<typeof verifiedReference>
 const review=z.object({
-  version:z.literal(4),key:stamp,checked:z.string().datetime(),
+  version:z.literal(5),key:stamp,checked:z.string().datetime(),
   leads:z.array(lead).max(9),
   missing:z.array(code).max(32),revision:stamp,
-  estimates:z.array(scenario).max(8).default([]),
+  rules:z.array(rule).max(24),
+  candidateDigests:z.array(stamp).max(24),
+  corroborated:z.array(verifiedReference).max(12),
+
 }).strict()
 export type Review=z.infer<typeof review>
 export const canonicalReview=(value:Review)=>review.parse(value)

@@ -8,7 +8,8 @@ import { reportExchange, convertUsd } from './pricing/exchange.js'
 import { chinaDay, internationalVisits } from './pricing/internationalVisits.js'
 import { primaryVisitListing, simpleVisitLabel, singleVisitBudget, applyVisitExample, showVisitAtClinic } from './pricing/visitExample.js'
 import { comparisonSources, requestedComparisons, addComparisonVisit, verifyComparisonSource, type ComparisonSource } from './pricing/comparisonVisit.js'
-import { unpricedMarket } from './routeReview.js'
+import { readVisitEvidence, reportedRate } from './pricing/visitProof.js'
+import { matchedSelfPay, unpricedMarket } from './routeReview.js'
 import type { GeneratedReport } from './types.js'
 import type { PatientLanguage } from './patientContext.js'
 import type { ReportSubmissionInput } from '../validators/reportSubmission.js'
@@ -28,7 +29,21 @@ function clinic(id:'imsBreast'|'imsLung'='imsBreast',department='乳腺外科'){
   return {id,url:internationalVisits[id].url,summary:'',summaryEn:'',checkedAt:now(),digest,
     visitRates:[630,820].map(cny=>({date,cny,clinic:department+'门诊(西院国际医疗)'}))}
 }
+const mockPrices={first:[351.12,264.25,190.70],follow:[222.22,200.16,124.41]}
+const table='Singapore General Hospital Specialist Consultation Charges Private Patient '+
+  'Non-Resident Consultation By: First Consultation Repeat Consultation '+
+  ['Senior Consultant','Consultant','Associate Consultant/Registrar'].map((title,i)=>
+    title+' $'+mockPrices.first[i].toFixed(2)+' $'+mockPrices.follow[i].toFixed(2)).join(' ')+
+  ' Updated as of 1 Oct 2025 Note For private & non-residents, charges are inclusive of GST'
+const offerSamples={
+  elginVisit:'Office Consultations: New Patient Evaluation $<cost> Comprehensive surgical consultation, review of imaging, and treatment planning Established Patient Follow-up $140',
+  welbeckBreast:'Initial Consultation (18+) Self-pay available from £<cost> Health insurance 30 mins consultation Follow-up Consultation',
+  rireVisit:'診察料項目料金（税込）初診料（自費）<cost>円再診料（自費）2,126円',
+}
+const proof=(id:keyof typeof offerSamples,amount:string)=>comparisonSources[id].verify.join(' ')+' '+offerSamples[id].replace('<cost>',amount)
 function receipt(id:ComparisonSource) {
+  if(id==='sgSpecialist')return readVisitEvidence(id,table,now(),digest)!
+  if(Object.hasOwn(offerSamples,id))return readVisitEvidence(id,proof(id as keyof typeof offerSamples,'4182'),now(),digest)!
   const {url,zh,en}=comparisonSources[id]
   return {id,url,summary:zh,summaryEn:en,checkedAt:now(),digest}
 }
@@ -73,7 +88,7 @@ test('one specialist visit uses the reviewed campus and exact live range, never 
     home.visitQuote={scope:'consultation',facility}
     addComparisonVisit(r,lang,[receipt('sgSpecialist'),receipt('sgBreast')],input)
     finishComparison(r.aning,lang)
-    assert.deepEqual(w.routes[2].local,[221.62,288.78])
+    assert.deepEqual(w.routes[2].local,[Math.min(...mockPrices.first),Math.max(...mockPrices.first)])
     assert.equal(w.routes[2].priceComparable,true)
     assert.equal(w.interpretation.length,3)
     assert.equal(w.interpretation[0].match(/USD/g)?.length,2)
@@ -166,17 +181,23 @@ test('different scope, future or conflicting page evidence and cross-currency nu
     assert.equal(row.local,null)
   }
   for(const [country,currency,id] of [['美国','USD','elginVisit'],['英国','GBP','welbeckBreast'],['日本','JPY','rireVisit']] as const){
-    const meta=comparisonSources[id]
-    const page=meta.verify.join(' ')
-    assert.equal(verifyComparisonSource(id,page),true,id)
-    assert.equal(verifyComparisonSource(id,page.replace(/350|330|3,300/,'974')),false,id)
+    for(const price of ['1927','4723']){
+      const page=proof(id,price)
+      const ref=readVisitEvidence(id,page,now(),digest)!
+      assert.deepEqual(reportedRate(ref),[Number(price),Number(price)])
+      assert.equal(reportedRate({...ref,digest:'c'.repeat(64)}),undefined)
+      assert.equal(reportedRate({...ref,url:comparisonSources.sgSpecialist.url}),undefined)
+      assert.equal(verifyComparisonSource(id,page.replace(price,'100-200')),false,id)
+      assert.equal(verifyComparisonSource(id,page+page),false,id)
+      assert.equal(verifyComparisonSource(id,page+' surcharge'),false,id)
+    }
     const original={...row,country,currency}
     w.routes[2]=original
     // Welbeck publishes the specialty, adult age limit, duration and
     // lower bound together. The other providers use two separate pages.
     addComparisonVisit(r,'zh',[receipt(id)],input)
     if(currency==='GBP'){
-      assert.deepEqual(original.local,[330,330])
+      assert.deepEqual(original.local,reportedRate(receipt(id)))
       assert.equal(original.visitQuote?.from,true)
       assert.equal(original.priceComparable,false)
       addComparisonVisit(r,'zh',[],input)
@@ -229,6 +250,25 @@ test('an initial fee follows only the same clinic, campus, specialty, current ra
       mutate(sample)
       showVisitAtClinic(sample,lang,[fresh])
       assert.equal(sample.aning.team.hospitals[0].fee,'Q')
+    }
+  }
+})
+
+test('a women’s diagnostic intake needs a matching complaint, never a selected disease alone or an established treatment request',()=>{
+  for(const [lang,symptom] of [['en','I have found a breast lump'],['zh','乳腺结节，想请医生看看']] as const){
+    for(const [chiefComplaint,eligible] of [[symptom,true],['',false],['乳腺癌已确诊，乳腺结节',false],
+      ['No breast lump, no symptoms',false],['Breast cancer',false],['Abnormal breast screen',true]] as const){
+      const r=report(cases.find(t=>t[0]===lang)),row=r.aning.world.routes[2]
+      row.country=lang==='en'?'Japan':'日本'
+      row.currency='JPY'
+      addComparisonVisit(r,lang,[receipt('rireVisit'),receipt('rireBreast')],{...input,chiefComplaint})
+      assert.equal(!!row.local,eligible,chiefComplaint)
+      if(eligible){
+        assert.ok(matchedSelfPay(row))
+        assert.equal(row.priceComparable,false)
+        assert.deepEqual(row.local,reportedRate(receipt('rireVisit')))
+        assert.equal(matchedSelfPay({...row,method:'First visit or biopsy'}),false)
+      }
     }
   }
 })

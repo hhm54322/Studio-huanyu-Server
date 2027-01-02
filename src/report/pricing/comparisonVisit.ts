@@ -5,66 +5,15 @@ import type { Evidence } from './catalog.js'
 import { convertUsd, reportExchange } from './exchange.js'
 import { paediatricRequest, peripheralVaricosities } from './serviceTopics.js'
 import { recordsVisit } from '../visitGuidance.js'
-import { visible } from './projects.js'
 import { isPublishedGuide } from './clinicPublication.js'
 import { accessMarkets, describeMarket, guideFor, type Guide } from './marketAccess.js'
 import { marketCurrency, unpricedMarket } from '../routeReview.js'
 import { singleVisitBudget, simpleVisitLabel, submittedVisit } from './visitExample.js'
-import { foreignVisitSource, foreignVisitSources, verifiedVisitPage, visitMarkets, hasVisitMarket, visitOffer } from './overseasVisits.js'
+import { visitMarkets, hasVisitMarket, visitOffer } from './overseasVisits.js'
 
+import { comparisonSources, isVisitTable, reportedRate, type ComparisonClinic, type ComparisonSource } from './visitProof.js'
+export { comparisonSources, verifyComparisonSource, comparisonSource, type ComparisonSource, type ComparisonClinic } from './visitProof.js'
 type Ref=NonNullable<Evidence['references']>[number]
-const base='https://www.sgh.com.sg/'
-const service=(slug:string,name:string,terms:string[])=>({
-  url:base+'our-specialties/'+slug,
-  match:()=>false, verify:terms, zh:'新加坡中央医院 · '+name, en:'Singapore General Hospital · '+slug,
-})
-
-// This evidence belongs only to an expressly named overseas comparator.
-// It is never a resource for ranking China, a domestic fee or a treatment.
-const singaporeSources={
-  sgSpecialist:{
-    url:base+'clinic-visit/charges-and-payments/outpatient-charges',
-    match:()=>false, verify:['SpecialistConsultationCharges','Non-Resident'],
-    zh:'新加坡中央医院非居民首次专科门诊', en:'SGH non-resident specialist first consultation',
-  },
-  sgHaematology:service('haematology/blood-cancer','血液科',['Lymphoma','Multiple Myeloma','Acute Leukemias']),
-  sgRespiratory:service('respiratory-and-critical-care-medicine','呼吸科',['Respiratory and Critical Care Medicine','Lung Cancer']),
-  sgUrology:service('urology-centre','泌尿科',['Urology Centre','Prostate Diseases','Genitourinary Cancers']),
-  sgBreast:service('breast-surgery','乳腺外科',['Breast Surgery','breast cancer']),
-  sgVascular:service('vascular-surgery','血管外科',['Vascular Surgery','Varicose Vein']),
-  sgGastro:service('gastroenterology-and-hepatology','消化科',['Gastroenterology','Liver cancer','Pancreatic cancer']),
-}
-export const comparisonSources={...singaporeSources,...foreignVisitSources}
-export type ComparisonSource=keyof typeof comparisonSources
-export type ComparisonClinic=Exclude<keyof typeof singaporeSources,'sgSpecialist'>
-export function comparisonSource(id:string):id is ComparisonSource {
-  return Object.hasOwn(comparisonSources,id)
-}
-
-// Rows are first visit / repeat visit. Verify the complete reviewed table,
-// including all three professional grades. A moved header, changed price,
-// new exception or revised effective date requires a fresh source review.
-const grades=[['SeniorConsultant',288.78,207.31],['Consultant',252.23,182.65],
-  ['AssociateConsultant/Registrar',221.62,154.17]] as const
-const range=grades.map(([,first])=>first)
-function checkedFees(text:string){
-  const section=text.split('SpecialistConsultationCharges')
-  if(section.length!==2)return false
-  const table=section[1].split('EmergencyDepartmentAttendanceFee')[0]
-  const headers=table.split('Non-ResidentConsultationBy:FirstConsultationRepeatConsultation')
-  if(headers.length!==2 || !headers[0].includes('PrivatePatient'))return false
-  const expected=grades.map(([title,first,repeat])=>title+'$'+first.toFixed(2)+'$'+repeat.toFixed(2)).join('')
-  return headers[1].startsWith(expected+'Updatedasof1Oct2026Note') &&
-    headers[1].includes('Forprivate&non-residents,chargesareinclusiveofGST') &&
-    !/surcharge|superseded|withdra(?:wn|wal)|no longer valid|pricesrevised|additionalcharge|exclud(?:es|ing)GST/i.test(headers[1])
-}
-export function verifyComparisonSource(id:ComparisonSource,html:string) {
-  const page=visible(html).replace(/[\s\u200b\uFEFF]/gu,'')
-  if(foreignVisitSource(id))return verifiedVisitPage(id,page)
-  if(!/SingaporeGeneralHospital/i.test(page))return false
-  return id==='sgSpecialist'? checkedFees(page)
-    : comparisonSources[id].verify.every(t=>page.toLowerCase().includes(t.replace(/\s/g,'').toLowerCase()))
-}
 const indications:[ComparisonClinic,RegExp][]=[
   ['sgHaematology',/淋巴瘤|骨髓瘤|白血病|lymphoma|DLBCL|leuk[ae]+mia|myeloma|linfoma|limfoma|leucemia|mieloma/i],
   ['sgRespiratory',/肺癌|肺部肿瘤|肺结节|肺部结节|肺腺癌|lung (?:cancer|lesion|nodule|tumou?r)|NSCLC|SCLC|câncer (?:de|do) pulmão|kan[ks]er paru/i],
@@ -141,7 +90,7 @@ export function currentComparison(id:ComparisonSource,sources:Ref[],now=Date.now
   const [ref]=applicable
   const elapsed=now-Date.parse(ref.checkedAt)
   return ref.url===comparisonSources[id].url && /^[a-f0-9]{64}$/i.test(ref.digest) &&
-    ref.summary===comparisonSources[id].zh && elapsed>=0
+    ref.summary===comparisonSources[id].zh && elapsed>=0 && (!isVisitTable(id)||!!reportedRate(ref))
 }
 
 // Admit one first visit only. "Assessment" on its own is not enough: the
@@ -162,6 +111,12 @@ function singleVisit(r:GeneratedReport,index:number) {
 }
 function diagnosticIntake(r:GeneratedReport,input?:ArchiveIntake){
   const {request}=submittedVisit(r,input)
+  // A menu selection alone does not establish a lump, pain or an abnormal
+  // screen. Do not infer these from a comparison row generated by the model.
+  const submitted=input?.chiefComplaint!==undefined
+    ? [input.chiefComplaint,input.careNeedOther].filter(Boolean).join(' ') : request
+  if(!/乳(?:房|腺)(?:有|发现|摸到|出现)?(?:肿块|结节|包块|疼痛|症状|异常)|乳头溢液|筛查.{0,5}异常|乳腺.{0,12}(?:可疑|异常)|钼靶.{0,9}异常|(?:breast|mammary).{0,15}(?:lump|mass|symptom|pain|nodule|abnormalit)|(?:lump|mass|pain).{0,15}breast|nipple discharge|abnormal.{0,16}(?:screen|mammograph)|(?:screen|mammogra\w*).{0,15}abnormal|benjolan.{0,12}payudara|nódulo.{0,12}mama/iu.test(submitted)||
+    /否认|无症状|无肿块|无异常|无结节|no (?:breast )?(?:symptoms?|lumps?|abnormalit)|asymptomatic|\bnormal mammogram/iu.test(submitted))return false
   const context=[request,r.disease,r.aning.budget.disease].join(' ')
     .replace(/(?:未|待|尚未)(?:病理)?确诊|(?:not (?:yet )?|un)confirmed|not diagnosed|未分期|待分期|分期.{0,2}待确认/giu,'')
   return input?.gender!=='male' &&
@@ -198,6 +153,8 @@ export function addComparisonVisit(r:GeneratedReport,lang:PatientLanguage,source
   if(!clinic)return
   if(clinic==='sgBreast')addClinicExamples(r,lang,sources,input)
   if(!currentComparison('sgSpecialist',sources) || !currentComparison(clinic,sources))return
+  const rate=reportedRate(sources.find(v=>v.id==='sgSpecialist'))
+  if(!rate)return
   const slots=w.routes.map((_,index)=>index).filter(i=>i>=2 && singapore(w.routes[i]) && singleVisit(r,i))
   if(slots.length!==1 || w.routes.some(v=>singapore(v) && simpleVisitLabel(v.method) && v.local))return
   const i=slots[0], row=w.routes[i]
@@ -213,7 +170,7 @@ export function addComparisonVisit(r:GeneratedReport,lang:PatientLanguage,source
     'Discuta o que os resultados já mostram. Novos exames à parte.',
     'Bahas informasi yang sudah ada. Tes baru dikenakan biaya terpisah.',
     'Bincangkan hasil yang ada. Ujian baharu dicaj berasingan.')
-  row.local=[Math.min(...range),Math.max(...range)]
+  row.local=rate
   row.usd=convertUsd(row.local,'SGD',reportExchange(r.aning.pricing?.exchange))
   row.priceComparable=false
   row.scores=[null,null,null,null,null]
@@ -242,16 +199,17 @@ function addClinicExamples(r:GeneratedReport,lang:PatientLanguage,sources:Ref[],
         !singleVisit(r,i) ||
         !visitMarkets[currency].every(id=>currentComparison(id,sources)))continue
     if(currency==='JPY' && !diagnosticIntake(r,input))continue
-    const {value,...offer}=visitOffer(currency,lang)
-    Object.assign(row,offer)
-    row.local=[value,value]
+    const rate=reportedRate(sources.find(v=>v.id===visitMarkets[currency][0]))
+    if(!rate || rate[0]!==rate[1])continue
+    Object.assign(row,visitOffer(currency,lang))
+    row.local=rate
     row.usd=convertUsd(row.local,currency,reportExchange(r.aning.pricing?.exchange))
     row.priceComparable=false
     row.days=null
     row.scores=[null,null,null,null,null]
     const c=r.countries?.[i]
     if(c?.name===row.country){
-      c.fee=currency+' '+value+(row.visitQuote?.from?'+':'')
+      c.fee=currency+' '+rate[0]+(row.visitQuote?.from?'+':'')
       c.tech=row.tech
       c.wait=row.wait
       c.service=row.experience

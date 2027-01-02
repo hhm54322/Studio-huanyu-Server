@@ -64,7 +64,7 @@ export async function candidates(id: string, get = publicDocument) {
 // This marker contains only a catalogue ID. Network work is scheduled independently.
 export async function queueDiscovery(standard: string) {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return
-  const id = topicFor(standard)
+  const id = topics.has(standard) ? standard : topicFor(standard)
   if (!id) return
   await mkdir(dir(), { recursive: true, mode: 0o700 })
   await writeFile(join(dir(), id + '.topic'), '1', { mode: 0o600 })

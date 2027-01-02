@@ -15,7 +15,7 @@ import { technology } from './technology.js'
 import { departmental, dentalDirectory } from './departmentProfiles.js'
 import { publicDocument, PublicSourceError } from './publicDocument.js'
 import { accessMarket, type Guide } from './marketAccess.js'
-import { comparisonSource, comparisonSources, verifyComparisonSource, type ComparisonSource } from './comparisonVisit.js'
+import { comparisonSource, comparisonSources, readVisitEvidence, isVisitTable, reportedRate, type ComparisonSource } from './visitProof.js'
 import { isDentalGuide, type GuideKey } from './clinicGuideSources.js'
 import { internationalCourse, readInternationalCourse } from './internationalCart.js'
 import { publishedGuides } from './clinicPublication.js'
@@ -667,11 +667,15 @@ export function benchmarkInDate(row:Pick<Ref,'id'|'checkedAt'|'summary'|'summary
 const store = new SourceStore<Ref>(undefined, undefined, row => row.courseOffer?.published,
   (id, row) => row.id === id && monitorIds.includes(id as Monitor) &&
     evidence.shape.references.unwrap().element.safeParse(row).success &&
-    approvedReference(id as Monitor, row.url) && (id!=='shRelmaIntl'||!!relmaRate(row)) && !!row.summary && !!row.summaryEn && benchmarkInDate(row))
+    approvedReference(id as Monitor, row.url) && (!isVisitTable(id)||!!reportedRate(row)) && (id!=='shRelmaIntl'||!!relmaRate(row)) && !!row.summary && !!row.summaryEn && benchmarkInDate(row))
 // Compare the billed facts for both first visits and saved reports. In
 // particular, a standard-clinic fee can change without a change to the
 // international fee in visitRates. The collection timestamp is not a change.
 export function referenceVersion(v:Ref){
+  if(isVisitTable(v.id))return JSON.stringify([v.id,v.url,v.summary,v.summaryEn,reportedRate(v),
+    // An issuer can change an unrelated page element on every request.
+    // Compare the exact reviewed table, including the repeat visit column.
+    (()=>{try{return JSON.parse(v.priceStatement??'[]')[1]}catch{return null}})()])
   if(v.id==='xhBeam')return JSON.stringify([v.id,v.url,v.digest,v.departmentProof?.url,v.departmentProof?.digest,v.summary,v.summaryEn])
   if(v.id==='shRelmaIntl')return JSON.stringify([v.id,v.url,v.digest,v.drugNotice,v.priceStatement])
   if(v.id==='shSinoCourse')return JSON.stringify([v.id,v.url,v.digest,v.courseOffer],
@@ -681,6 +685,10 @@ export function referenceVersion(v:Ref){
     v.visitSheets?.map(s=>[s.profile,s.url])])
 }
 
+export function storedComparison(id:ComparisonSource){
+  if(process.env.REPORT_PRICE_LOOKUP==='false')return
+  return store.local(id)??undefined
+}
 export function storedCellReferences(id:'imsBlood'|'imsLymphoma',withProduct=false){
   if(process.env.REPORT_PRICE_LOOKUP==='false')return []
   return [id,'shSinoCourse',...(withProduct?['shRelmaIntl']:[])].map(key=>store.local(key)).filter((v):v is Ref=>!!v)
@@ -875,10 +883,8 @@ export function readReference(id: Monitor, get = publicDocument, previous?: Ref)
 async function readFromPublisher(id: Monitor, get:typeof publicDocument, previous: Ref|undefined, allowAlternate: boolean): Promise<Ref | null> {
   if(id==='xhBeam')return readBeamExample(get)
   if(comparisonSource(id)){
-    const {url,zh,en}=comparisonSources[id]
-    const {doc,checkedAt,digest}=await get(url)
-    if(!verifyComparisonSource(id,doc))return null
-    return {id,url,checkedAt,digest,summary:zh,summaryEn:en}
+    const {doc,checkedAt,digest}=await get(comparisonSources[id].url)
+    return readVisitEvidence(id,doc,checkedAt,digest)??null
   }
   if (id === 'shSinoCourse') return readInternationalCourse(get)
   if (id === 'btScreen') return readScreeningMenu(get)

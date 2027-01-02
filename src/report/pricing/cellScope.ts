@@ -2,6 +2,7 @@ import {paediatricRequest} from './serviceTopics.js'
 import {hasOtherSite} from './providerSheet.js'
 import {priceTerms,selfPayQuestion} from '../patientQuestions.js'
 import {asksForWholeService} from '../serviceScope.js'
+import {chargeContext,chargeChanges,excludedSelection} from './chargeContext.js'
 import {cart} from './projects.js'
 
 const recurrence = /复治后进展|再次发作|又复发|治疗后进展|又长出来|came back|returned after|progressed after|复发|复燃|又发作|又犯了|再度进展|再次进展|反复发作|(?:came|come|coming) back|has returned|recur(?:red|rent|rence)|resistant to (?:chemo|treatment)|难治|耐药|relaps|refractor|refratári|recidiv|recaída|recorrente|kambuh|refraktori|berulang/iu
@@ -69,6 +70,7 @@ export function cellProfile(request:string,birth?:string|null){
   const relma=brands.relma.test(q)
   const otherDrug=brands.axi.test(q)||brands.cnct.test(q)||brands.puzo.test(q)||brands.other.test(q.replace(new RegExp(brands.relma,'giu'),''))
   const product=relma||otherDrug
+  const rejectedProduct=product&&Object.values(brands).some(term=>excludedSelection(q,term))
   const myeloma=disease==='myeloma'
   const lines=priorLines(q)
   const tooFew=lines!==undefined&&lines<(myeloma?3:2)
@@ -108,21 +110,46 @@ export function cellProfile(request:string,birth?:string|null){
   const documented=eligiblePattern&&lines!==undefined
   const conditionalMyeloma=myeloma&&recurrent&&!tooFew&&!poorFit&&
     !/未用|没用|从未|未接受|不足三线|未满三线|without|never|fewer than three|no prior/i.test(q)
-  const showOffer=!product&&!jiahui&&treatment&&(
+  const care=chargeContext(q)
+  const priceRestricted=chargeChanges(care)||care.excludedB||
+    /不适用|不能用|拒绝|过敏|不选|不想用|not (?:eligible|suitable)|contraindicat|allergic to|cannot receive/i.test(q)
+  const showOffer=!priceRestricted&&!product&&!jiahui&&treatment&&(
     disease==='ball'&&eligiblePattern||conditionalMyeloma||
     disease==='dlbcl'&&!comparison&&documented&&whole.test(q))
   const canBill=showOffer&&!!named&&documented&&!forReview&&disease!=='dlbcl'&&
     !/评估费|诊查费|单项|hospital fees only|for collection only/i.test(q)
   const visit=!specific&&!canBill&&price&&!narrow.test(q)&&(forReview||
     requestsCycle&&(!product||relma)&&(!first||recurrent||treatment||/planning|规划|预算/i.test(q)))
-  const showDrug=relma&&!named&&!otherDrug&&!strictReview&&eligiblePattern&&
-    ['dlbcl','fl','mcl'].includes(disease)&&!/(?:曾经|历史|过往|prior invoice|retrospective|already infused)/i.test(q)
+  const asksAboutDrug=!!(!first&&recurrent&&price&&relma&&!otherDrug&&!poorFit&&!tooFew&&
+    !strictReview&&!specific&&/(?:价格|药费|费用|多少钱|治疗费|自费|预算|price|cost|budget|out.of.pocket)/i.test(q))
+  const showDrug=!rejectedProduct&&!care.unconfirmedB&&!care.targetConflict&&!care.excludedB&&!care.historical&&care.payer==='self-pay'&&!/不适用|不能用|不选|不想用|拒绝|过敏|not (?:eligible|suitable)|cannot receive|allergic to/i.test(q)&&relma&&!named&&!otherDrug&&!strictReview&&
+    (asksAboutDrug||eligiblePattern&&['dlbcl','fl','mcl'].includes(disease))&&!/(?:曾经|历史|过往|prior invoice|retrospective|already infused)/i.test(q)
   return {
     zh:converted?'滤泡性淋巴瘤转化为弥漫大 B 细胞淋巴瘤':first?.[1]??(recurrent?'复发或难治性淋巴瘤（分型待明确）':'淋巴瘤（分型待明确）'),
     en:converted?'Diffuse large B-cell lymphoma transformed from follicular lymphoma':first?.[2]??(recurrent?'Relapsed or refractory lymphoma, subtype to be confirmed':'Lymphoma, subtype to be confirmed'),
     recurrent,transformed:converted,unspecified:!first,myeloma,disease,lines,tooFew,poorFit,extra,showOffer,canBill,showDrug,forReview,strictReview,planning,comparison,
-    namedProduct:product,relma,
+    namedProduct:product,rejectedProduct,relma,selectedSite:specific,
     listing:visit?(myeloma||disease==='ball'?'imsBlood' as const:'imsLymphoma' as const):undefined,
+  }
+}
+// A specifically requested institution, or an explicit exclusion, may
+// prevent use of a treatment package. Never fall through to an archived
+// treatment subtotal or transform a negative finding into an indication.
+export function cellReview(request:string,birth?:string|null){
+  const matched=cellProfile(request,birth)
+  if(matched)return matched
+  const q=request.normalize('NFKC').replace(/[‐‑‒–—]/gu,'-')
+  const context=chargeContext(q)
+  if(!cart.test(q)||paediatricRequest(birth,q)||!lymphomaUnspecified.test(q)||
+    !recurrence.test(q)||!(priceTerms.test(q)||selfPayQuestion.test(q)||/费用|多少钱|价格|花费|预算|\b(?:cost|price|budget|fees?)\b/i.test(q))||
+    !(context.excludedB||context.unconfirmedB||context.targetConflict||hasOtherSite(q)||context.historical)||
+    !context.unconfirmedB&&indications.some(([re])=>re.test(q))||
+    /家族史|未复发|临床试验|试验组|无复发|非霍奇金以外|family history|not relapsed|trial|no evidence of/i.test(q))return
+  return {
+    zh:'复发淋巴瘤（分型待明确）',en:'Relapsed lymphoma, subtype to be confirmed',recurrent:true,
+    transformed:false,unspecified:true,myeloma:false,disease:'unspecified',lines:priorLines(q),tooFew:false,
+    poorFit:false,extra:false,showOffer:false,canBill:false,showDrug:false,forReview:true,strictReview:true,
+    planning:false,comparison:false,namedProduct:false,rejectedProduct:false,relma:false,selectedSite:hasOtherSite(q),listing:'imsLymphoma' as const,
   }
 }
 export function requestedInternationalCourse(request:string,birth?:string|null){

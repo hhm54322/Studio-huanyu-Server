@@ -1,44 +1,6 @@
 import { patientCopy, type PatientLanguage, type ReportContent } from '../patientContext.js'
 
 type Route = ReportContent['world']['routes'][number]
-const service=(url:string,zh:string,en:string,verify:string[])=>({url,zh,en,verify,match:()=>false})
-
-// Verify both the billing page and the provider's specialty. A first-visit
-// floor, a consultation with planning, and a diagnostic intake are distinct.
-export const foreignVisitSources = {
-  elginVisit:service('https://advancedsurgerywellness.com/flat-fee-pricing-self-pay-services/',
-    '美国埃尔金外科新患者自费评估，含查看影像及拟订计划','Elgin new patient surgical evaluation, imaging review and planning',
-    ['AdvancedSurgery&Wellness','flat-feecashprices','professionalservicerenderedinouroffice',
-      'OfficeConsultations:NewPatientEvaluation$350Comprehensivesurgicalconsultation,reviewofimaging,andtreatmentplanningEstablishedPatientFollow-up$200']),
-  elginBreast:service('https://advancedsurgerywellness.com/services/elgin-breast-disorders-treatment-surgeon/',
-    '美国埃尔金乳腺外科服务','Elgin breast surgery service',
-    ['ElginBreast','BreastCancerSurgerySurgeon','breastdisordersincludingbreastcancer','AdvancedSurgeryWellness']),
-  welbeckBreast:service('https://welbeck.com/find-a-specialist/miss-christina-choy',
-    '伦敦维尔贝克成人乳腺外科初诊起价，30 分钟','Welbeck adult breast surgery appointment, initial 30-minute self-pay minimum',
-    ['ChristinaChoy','ReconstructiveBreastSurgeon','breastcancersurgery','1WelbeckStreet,London',
-      'InitialConsultation(18+)Self-payavailablefrom£330Healthinsurance30minsconsultationFollow-upConsultation']),
-  rireVisit:service('https://www.rire-womensclinic.com/price/',
-    '东京东新宿女性门诊，含税自费初诊，不含检查或第二意见','Tokyo Rire initial self-pay visit including tax, excluding tests and second opinions',
-    ['東新宿Rire乳腺・婦人科','本ページの料金内容は、全て自費診療の価格になります',
-      '診察料項目料金（税込）初診料（自費）3,300円再診料（自費）2,200円','セカンドオピニオン/30分ごと11,000円']),
-  rireBreast:service('https://www.rire-womensclinic.com/information/',
-    '东京东新宿乳腺外科初步检查及转诊','Tokyo Rire breast assessment and onward referral',
-    ['東新宿Rire乳腺・婦人科','当院の乳腺外科','乳がん検診・人間ドックで異常','治療が必要な場合は適切な連携医療機関へ速やかにご紹介']),
-}
-
-type Source=keyof typeof foreignVisitSources
-export function foreignVisitSource(id:string): id is Source {
-  return Object.hasOwn(foreignVisitSources,id)
-}
-export function verifiedVisitPage(id:Source,page:string) {
-  const body=page.toLowerCase()
-  if(/pricesrevised|newpricing|feeswillchange|surcharge|superseded|料金改定|価格改定|料金変更|料金が変更|外国人加算/i.test(body))return false
-  if(!foreignVisitSources[id].verify.every(v=>body.includes(v.toLowerCase())))return false
-  const labels:Partial<Record<Source,string>>={elginVisit:'newpatientevaluation$',welbeckBreast:'initialconsultation(18+)self-pay',rireVisit:'初診料（自費）'}
-  const label=labels[id]
-  return !label || body.split(label).length===2
-}
-
 export const visitMarkets = {
   USD: ['elginVisit','elginBreast'],
   GBP: ['welbeckBreast'],
@@ -50,12 +12,12 @@ export const hasVisitMarket=(key:string):key is Market=>Object.hasOwn(visitMarke
 // Offers are clinic examples only. Their eligibility and inclusions are
 // visible even in the PDF, and broader services are never ranked on price.
 type Offer=Pick<Route,'tech'|'wait'|'experience'|'outcome'|'method'> &
-  {value:number; visitQuote:NonNullable<Route['visitQuote']>}
+  {visitQuote:NonNullable<Route['visitQuote']>}
 export function visitOffer(currency:Market,lang:PatientLanguage):Offer {
   const tx=patientCopy(lang)
   switch(currency){
     case 'USD': return {
-      value:350,visitQuote:{scope:'surgicalPlan',facility:tx('埃尔金先进外科与健康中心','Advanced Surgery & Wellness, Elgin',
+      visitQuote:{scope:'surgicalPlan',facility:tx('埃尔金先进外科与健康中心','Advanced Surgery & Wellness, Elgin',
         'Advanced Surgery & Wellness, Elgin','Advanced Surgery & Wellness, Elgin','Advanced Surgery & Wellness, Elgin')},
       method:tx('外科初诊与方案评估','First surgical visit and planning','Primeira consulta cirúrgica e planejamento',
         'Konsultasi bedah awal dan perencanaan','Konsultasi pembedahan pertama dan perancangan'),
@@ -75,7 +37,7 @@ export function visitOffer(currency:Market,lang:PatientLanguage):Offer {
         'Bincangkan pilihan pembedahan. Ujian baharu dan pembedahan dicaj berasingan.'),
     }
     case 'GBP': return {
-      value:330,visitQuote:{scope:'consultation',from:true,facility:tx('伦敦维尔贝克医疗中心','Welbeck, London',
+      visitQuote:{scope:'consultation',from:true,facility:tx('伦敦维尔贝克医疗中心','Welbeck, London',
         'Welbeck, Londres','Welbeck, London','Welbeck, London')},
       method:tx('成人乳腺外科初诊','Adult breast surgery consultation','Primeira consulta com especialista em cirurgia da mama',
         'Konsultasi awal bedah payudara dewasa','Konsultasi awal pembedahan payudara dewasa'),
@@ -94,7 +56,7 @@ export function visitOffer(currency:Market,lang:PatientLanguage):Offer {
         'Bincangkan pilihan berdasarkan keputusan sedia ada. Susulan dicaj berasingan.'),
     }
     case 'JPY': return {
-      value:3300,visitQuote:{scope:'initialAssessment',facility:tx('东京东新宿女性诊所','Higashi-Shinjuku Rire, Tokyo',
+      visitQuote:{scope:'initialAssessment',facility:tx('东京东新宿女性诊所','Higashi-Shinjuku Rire, Tokyo',
         'Higashi-Shinjuku Rire, Tóquio','Higashi-Shinjuku Rire, Tokyo','Higashi-Shinjuku Rire, Tokyo')},
       method:tx('乳腺症状或筛查异常初诊','First visit for symptoms or an abnormal breast screen',
         'Consulta por sintomas ou rastreamento mamário alterado','Kunjungan awal untuk keluhan atau hasil skrining payudara abnormal',

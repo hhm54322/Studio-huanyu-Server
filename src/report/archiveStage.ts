@@ -5,28 +5,13 @@ import { patientCopy } from './patientContext.js'
 import { oralCancer } from './pricing/serviceTopics.js'
 import { internationalVisits } from './pricing/internationalVisits.js'
 import { consultationTopic } from './consultationTopics.js'
-import { hasOtherSite } from './pricing/providerSheet.js'
-import { complexImplant, dentalImplantPriceItems } from './dentalKnowledge.js'
+import {specifiesSite} from './pricing/requestedSite.js'
+export {withoutGenericRequest,specifiesSite} from './pricing/requestedSite.js'
+import { complexImplant, dentalImplantPriceItems, compatibleArchRequest } from './dentalKnowledge.js'
 
 type Line = Budget['medical'][number]
 type Listing = keyof typeof internationalVisits
 export const archiveVisit = 'archive:initial-visit'
-
-// Asking for hospital recommendations does not bind a price to a site.
-// Leave names, cities, campuses, branded packages and explicit preferences
-// intact. Never use a generic service for an explicitly named institution.
-export function withoutGenericRequest(request:string) {
-  // A standalone list item is a request for options. Do not strip named hospitals.
-  return request
-    .replace(/\b(?:recommend|advise on|suggest|which|what|list|find|suitable|recommended) (?:the |a )?hospitals?\b(?!\s+(?:called|named|of)\b)/gi,' ')
-    .replace(/(^|[,;:]\s*|\b(?:my|the|a|one|an|and|or|expected|estimated|total|about|for|of|during|long|typical)\s+)hospital (?:stay|days?|admission|time|length of stay|fees?|costs?|expenses?)\b/gi,'$1')
-    .replace(/(^|[,;:]\s*|\band\s+|\bor\s+)hospitals\b(?=\s*(?:[,;.!?]|$|and\b|or\b))/gi,'$1').replace(/推荐(?:哪些|哪家|合适的|的)?医院|医院(?:推荐|选择|建议|对比|安排|比较|排名|情况)|(?:哪家|哪些|什么|合适的|国内的?|中国的?)医院|(?:^|[、，,；;：:。和与及\s])(?:想?了解|咨询|推荐|想知道|看看)?医院(?:(?:和|及|与)?(?:专家|医生))?(?=[、，,；;和与及。！？\s]|$)|\bhospital (?:recommendations?|options?|selection)\b|\b(?:suitable|recommended|possible|which|what|recommend) hospitals?\b/gi,' ')
-}
-
-export function specifiesSite(request:string) {
-  const names=withoutGenericRequest(request)
-  return hasOtherSite(names) || /附属|指定|只考虑|仅限|鼎植|瑞金|和睦家|复旦|华西|中山|嘉会|\b(?:PUMCH|Fudan|Ruijin|Jiahui|Dingzhi|United Family|West China)\b/i.test(names)
-}
 
 export function clinicTopic(disease:string):Listing|undefined {
   if(oralCancer.test(disease))return
@@ -121,11 +106,11 @@ export function archiveStage(r:GeneratedReport,lines:Line[],lang:PatientLanguage
   if(core && lang==='zh' && !oralCancer.test(disease) && /牙|口腔|正畸/.test(disease)){
     const single=dentalImplantPriceItems[0]
     const standard=lines.find(x=>/半口即刻负重/.test(x.item) && !complexImplant.test(x.item) && /all[ -]?on[ -]?6/i.test(x.item))
-    if(standard && /半口/.test(disease) && !/穿颧|穿翼|复杂种植|全口|双颌/.test(request) &&
-        /深圳/.test(core.tip||'') && /鼎植/.test(core.tip||'') && standard.cny?.every(n=>n===single.cny) &&
+    if(standard && compatibleArchRequest(request) && /半口/.test(disease) && !/穿颧|穿翼|复杂种植|全口|双颌/.test(request) &&
+        /深圳/.test(core.tip||'') && /鼎植/.test(core.tip||'') && standard.cny?.length===2 && standard.cny.every(n=>n===single.cny) &&
         r.hospitals.length===1 && r.hospitals[0].name.includes('鼎植') && r.hospitals[0].city==='深圳') {
       const name='深圳鼎植单颌常规即刻负重（All-on-6）'
-      return {name,lines:[{...standard,item:name,note:single.note}],scope:'按一侧牙弓的常规方案估算。医生需结合口腔影像评估骨量，并确认临时牙和最终修复体的费用。'}
+      return {name,lines:[{...standard,item:name,note:single.note}],scope:'合作目录中的单颌常规即刻负重参考价。请门诊结合骨量确认方案、临时牙和最终修复体的费用。'}
     }
     const examination=lines.find(x=>x.cny && (oral.test(x.item) || (opinion.test(x.item) && /口腔检查|牙髓活力测试/.test(x.note))))
     if(examination){

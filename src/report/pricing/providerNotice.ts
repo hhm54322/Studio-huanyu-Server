@@ -1,10 +1,11 @@
 import {approvedReference} from './references.js'
-import {cellProfile} from './cellScope.js'
+import {cellReview} from './cellScope.js'
 import {clinicLabel} from './cellVisit.js'
 import {relmaRate,appliesToInfusion} from './relmaNotice.js'
 export {requestedInternationalCourse} from './cellScope.js'
 import { shanghaiCentre } from './centreIdentity.js'
-import { coversPathway, reviewedPackage, type CourseOffer } from './internationalCart.js'
+import {programmeExample} from './planningSources.js'
+import { reviewedPackage, type CourseOffer } from './internationalCart.js'
 import type { GeneratedReport } from '../types.js'
 import type { ArchiveIntake } from '../archiveReadiness.js'
 import type { Evidence } from './catalog.js'
@@ -93,7 +94,7 @@ function submitted(r:GeneratedReport,input?:ArchiveIntake){
 }
 function profileFor(r:GeneratedReport,input?:ArchiveIntake){
   if(!r?.aning?.budget||r.aning.alert)return
-  return cellProfile(submitted(r,input),input?.dateOfBirth)
+  return cellReview(submitted(r,input),input?.dateOfBirth)
 }
 export function noticeFor(raw:unknown,input?:ArchiveIntake){
   const r=raw as GeneratedReport
@@ -138,7 +139,10 @@ function attachProduct(r:GeneratedReport,lang:PatientLanguage,refs:Source[],inpu
     'Bagi pesakit yang layak dengan infusi mulai '+formatted('ms')+', kira-kira '+amount+' untuk ubat sahaja. Kemasukan ke hospital berasingan.')
   if(matched.length){
     matched[0].feeLabel=label
-    matched[0].fee=fee
+    matched[0].fee=profile.unspecified&&lang==='zh'?
+      '这项药价仅供咨询倍诺达时参考，需先由血液科确认淋巴瘤亚型和适用条件。'+fee:
+      profile.unspecified&&lang==='en'?
+      'Your subtype and eligibility for this product need specialist review. '+fee:fee
   }else if(profile.relma&&(lang==='zh'||lang==='en')&&b.guide?.faq?.[2]&&
       !b.medical.some(m=>m.cny&&cart.test(m.item))){
     // The patient has named the drug. Keep the notice at its own issuer,
@@ -173,7 +177,7 @@ function attachCourse(r:GeneratedReport,lang:PatientLanguage,refs:Source[],input
   const [source,duplicate]=refs.filter(x=>x.id==='shSinoCourse')
   if(!source || duplicate)return
   const offer=reviewedPackage(source)
-  if(!offer||!coversPathway(offer,profile.disease))return
+  if(!offer||!programmeExample(refs,profile.disease))return
   const {published,label,total,product,admissions}=courseAmounts(lang,offer)
   const age=Date.now()-Date.parse(source.checkedAt)
   if(!Number.isFinite(age)||age<0)return

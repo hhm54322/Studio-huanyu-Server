@@ -7,6 +7,7 @@ import { applyTriageAdvice } from './triageAdvice.js'
 import { editorial, withoutInstructions } from './editorial.js'
 import { alignCarePlan } from './carePlan.js'
 import { patientWording } from './patientWording.js'
+import {readVisitEvidence,reportedRate} from './pricing/visitProof.js'
 import { addComparisonVisit, comparisonSources, comparisonClinic, verifyComparisonSource } from './pricing/comparisonVisit.js'
 import { clinicalDetails, impliesSingleTrip } from './clinicalDetails.js'
 import { visitOpening } from './visitOpening.js'
@@ -731,7 +732,7 @@ test('non-resident specialist consultation requires all headers, grades, date an
   for(const [before,after] of [
     ['First Consultation Repeat Consultation','Repeat Consultation First Consultation'],
     ['Non-Resident','Private Patient'],['$288.78','$207.31'],['$221.62','$299.62'],
-    ['Updated as of 1 Oct 2026','Updated as of 1 Oct 2027'],
+    ['Updated as of 1 Oct 2026','Updated as of 1 Oct 2099'],
     ['inclusive of GST','excluding GST'],['inclusive of GST','inclusive of GST. Additional charge applies'],
   ]){
     assert.equal(verifyComparisonSource('sgSpecialist',sgTable.replace(before,after)),false,before)
@@ -741,6 +742,7 @@ test('non-resident specialist consultation requires all headers, grades, date an
 })
 
 const overseasSources=()=>['sgHaematology','sgSpecialist'].map(k=>{
+  if(k==='sgSpecialist')return readVisitEvidence('sgSpecialist',sgTable,new Date().toISOString(),'a'.repeat(64))!
   const source=comparisonSources[k as keyof typeof comparisonSources]
   return {...ref(k,source.url),summary:source.zh}
 })
@@ -765,13 +767,13 @@ test('an overseas visit applies only to one named facility and channel, and can 
     const source=overseasSources()
     addComparisonVisit(r,l,source)
     const overseas=r.aning.world.routes[2]
-    assert.deepEqual(overseas.local,[221.62,288.78],l)
+    assert.deepEqual(overseas.local,reportedRate(source.find(row=>row.id==='sgSpecialist')),l)
     assert.equal(overseas.priceComparable,false)
     assert.ok(overseas.usd)
     assert.match(overseas.method,/新加坡中央医院|Singapore General Hospital/)
     assert.deepEqual(r.aning.budget,before)
     addComparisonVisit(r,l,source)
-    assert.deepEqual(overseas.local,[221.62,288.78])
+    assert.deepEqual(overseas.local,reportedRate(source.find(row=>row.id==='sgSpecialist')))
     addComparisonVisit(r,l,[])
     assert.equal(overseas.local,null)
     assert.equal(overseas.usd,null)

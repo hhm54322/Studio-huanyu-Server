@@ -6,7 +6,7 @@ export const selfPayQuestion=/\bwhat (?:would|will|might|should|do|does|could|ca
 
 // The brief and the charge scope must agree on whether money was asked
 // about, regardless of which of the two free-text controls contains it.
-export const priceTerms = /费用|预算|价[钱格]|报价|多少钱|花费|费钱|收费|(?:花|付|准备)多少(?:钱)?|(?:手术|治疗|住院|放疗|化疗|药|咨询|评估|门诊|会诊|初诊)费|how much|\b(?:cost|price|quote|budget|estimate|fee|charge)s?\b|custa|custo|orçamento|estimativa|preço|biaya|kos|anggaran|harga/i
+export const priceTerms = /费用|预算|成本|开销|自费多少|大约要花|大概要花|得准备多少钱|花销|价[钱格]|报价|多少钱|花费|费钱|收费|(?:花|付|准备)多少(?:钱)?|(?:手术|治疗|住院|放疗|化疗|药|咨询|评估|门诊|会诊|初诊)费|how much|\b(?:cost|price|quote|budget|estimate|fee|charge)s?\b|custa|custo|orçamento|estimativa|preço|biaya|kos|anggaran|harga/i
 
 // Availability of a pre-travel review belongs to the receiving clinic.
 // An existing scan, a request for a second opinion or a price question

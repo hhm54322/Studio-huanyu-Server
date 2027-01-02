@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { parseBook,readBook,requestKey,wholeQuote,type Base } from './pricing/wholeQuotes.js'
+import { parseBook,readBook,requestKey,wholeQuote,consistentReceipt,type Base } from './pricing/wholeQuotes.js'
 import { checkSource,wholeSources } from './pricing/wholeSources.js'
 import { applyOptionalRates } from './pricing/optional.js'
 import type { Evidence } from './pricing/catalog.js'
@@ -77,4 +77,38 @@ test('a changed hospital tariff or unit cannot silently update the knowledge bas
   const book=parseBook({tariffs:{},approvals:[]})
   assert.deepEqual(Object.keys(book.tariffs).sort(),['pkuph-expert','pkuph-ward'])
   assert.equal(wholeQuote(base,row,'en','case',book),undefined)
+})
+
+test('unrelated issuers, reused locators and cross-channel lines cannot make up one order',()=>{
+  const other={...row,item:'Mobility assessment'}
+  const second={...scope,service:'mobility-assessment',unit:'visit',inclusions:['mobility']}
+  const all=[row,other],b={...base,medical:all}
+  function inspect(change:object,locator='p.3'){
+    const revised={...second,...change}
+    const book=parseBook({tariffs:{test:rate,two:{...rate,scope:revised,locator}},approvals:[
+      {...approval,request:requestKey(b,row,'en','case')},
+      {...approval,request:requestKey(b,other,'en','case'),scope:revised,tariff:'two'},
+    ]})
+    const receipts=all.map(item=>wholeQuote(b,item,'en','case',book)!)
+    assert.ok(receipts.every(Boolean))
+    assert.ok(receipts.every(v=>!JSON.stringify(v).includes('Identity')))
+    return receipts.filter(v=>consistentReceipt(v,receipts))
+  }
+  assert.equal(inspect({}).length,2)
+  for(const x of [{branch:'south'},{institution:'Another'},{channel:'self-pay'},{service:scope.service}])
+    assert.equal(inspect(x).length,0)
+  assert.equal(inspect({},'Ｐ.１').length,0)
+})
+test('an explicit payer or travel period cannot be overridden by an old quote approval',()=>{
+  const check=(need:string,channel='international')=>{
+    const service={...scope,channel}
+    const a={...approval,scope:service,request:requestKey(base,row,'zh',need)}
+    return wholeQuote(base,row,'zh',need,parseBook({tariffs:{test:{...rate,scope:service}},approvals:[a]}))
+  }
+  assert.ok(check('自费康复疗程'))
+  assert.ok(!check('康复预算','insurance'))
+  assert.ok(!check('医保报销后康复费用多少'))
+  assert.ok(!check('治疗费用，计划于 2099年5月来华'))
+  assert.ok(!check('以前实际支付的治疗费用，2025年3月的账单'))
+  assert.throws(()=>parseBook({tariffs:{test:{...rate,scope:{...scope,exclusions:['ＣＯＮＳＵＭＡＢＬＥＳ']}}},approvals:[]}))
 })

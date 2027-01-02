@@ -35,7 +35,10 @@ const terms = {
 }
 export function bindPackage(b: Budget, offer: PackageExample, locale: string) {
   const [title,label,desc,alternative] = terms[locale as keyof typeof terms] ?? terms.en
-  if (!partnerEstimate(b.standard)) throw Error('REPORT_SCOPE_MISMATCH: partner method')
+  const source=partnerEstimate(b.standard)
+  if(!source||offer.source!==source.item||
+      offer.amount.length!==2||!offer.amount.every(value=>value===source.cny))
+    throw Error('REPORT_SCOPE_MISMATCH: partner method')
   b.medical = [
     {
       item: title,
