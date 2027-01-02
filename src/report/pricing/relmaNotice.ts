@@ -9,7 +9,7 @@ const sha=(v:Drug)=>createHash('sha256').update(JSON.stringify([relmaPage,v.prod
 
 // The effective event is infusion. Neither payment nor the publication date
 // determines the amount. Only an explicit international drug-only notice counts.
-export function readRelmaNotice(page:string,checkedAt:string):Ref|null{
+export function readRelmaNotice(page:string,checkedAt:string,original?:string):Ref|null{
   const prices=[...page.matchAll(/themedicationcostisexpectedtodecreasetoapproximatelyRMB(\d{1,3}(?:,\d{3})+),/gi)]
   const dates=[...page.matchAll(/theadjustedpricewillapplytoinfusionsadministeredonorafter([A-Za-z]+)(\d{1,2}),(\d{4}),andisalsoavailabletointernationalpatients\./gi)]
   if(prices.length!==1 || dates.length!==1 || /withdrawn|revoked|superseded|cancelled|canceled|expired|no(?:t|longer)(?:valid|available|applicable)|(?:revised|corrected|updated)price/i.test(page))return null
@@ -19,7 +19,11 @@ export function readRelmaNotice(page:string,checkedAt:string):Ref|null{
   if(!Number.isFinite(Date.parse(effective)) || new Date(effective).toISOString().slice(0,10)!==effective ||
     !Number.isSafeInteger(cny)||cny<=0)return null
   const drugNotice:Drug={product:'relma-cel',scope:'international-infusion-drug',effective,cny}
-  return {id:'shRelmaIntl',url:relmaPage,checkedAt,digest:sha(drugNotice),drugNotice,
+  // Keep the bounded public evidence, not the page or its navigation. A
+  // title, reimbursement figure or a search snippet cannot define scope.
+  const excerpt=original?.replace(/\s+/g,' ').match(/Following its inclusion.{0,920}?mantle cell lymphoma\s*\(r\/r MCL\)\./i)?.[0]
+  const priceStatement=excerpt&&excerpt.includes(cny.toLocaleString('en-US'))?excerpt:undefined
+  return {...(priceStatement?{priceStatement}:{}),id:'shRelmaIntl',url:relmaPage,checkedAt,digest:sha(drugNotice),drugNotice,
     summary:'上海嘉会国际医院，瑞基奥仑赛预计药费约 '+cny+' 元。适用于 '+year+' 年 '+(months.indexOf(month)+1)+' 月 '+Number(day)+' 日起回输的国际患者。仅限该药。',
     summaryEn:'Jiahui estimates CNY '+cny.toLocaleString('en-US')+' for relma-cel for eligible international patients receiving infusion from '+effective+'. Drug only.'}
 }

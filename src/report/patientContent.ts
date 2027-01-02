@@ -106,5 +106,33 @@ export function applyPatientContent(report: GeneratedReport, locale: string, vol
     if(executive)applyScreeningMenu(report,locale,request,input?.dateOfBirth,input)
     if(safety&&!b.message?.toLowerCase().includes(safety.toLowerCase().slice(0,-1)))b.message+='\n'+safety
   }
+  if(locale==="zh"||locale==="en")alignTravelQuestion(report,request||"")
   syncBillingSummary(report)
+}
+
+// Only normalize the patient's side of the conversation. Addresses,
+// referral centres and centre-specific itineraries must keep their cities.
+export function alignTravelQuestion(report:GeneratedReport,request:string){
+  if(!/来华|在中国|留在国内|在国内|中国境内|留在中国|\b(?:in|to|throughout|leave) (?:mainland )?China\b/i.test(request))return
+  const {team,budget}=report.aning
+  const cities=new Set((team.hospitals??[]).map(h=>h.city?.trim()).filter(Boolean))
+  const places=[['北京','Beijing','京'],['上海','Shanghai','沪'],['广州','Guangzhou','穗'],['深圳','Shenzhen','深'],
+    ['成都','Chengdu','蓉'],['杭州','Hangzhou','杭'],['天津','Tianjin','津'],['武汉','Wuhan','汉']]
+  for(const city of cities){
+    if(/^[\p{Script=Han}]{2,8}$/u.test(city)&&!places.some(p=>p.includes(city)))places.push([city,'',''])
+    if(/^[A-Za-z]{3,24}$/u.test(city)&&!places.some(p=>p.includes(city)))places.push(['',city,''])
+  }
+  const clean=(line:string)=>{
+    let value=line
+    for(const [cn,en,abbr] of places){
+      if((cn&&request.includes(cn))||(abbr&&request.includes('留'+abbr))||(en&&request.toLowerCase().includes(en.toLowerCase())))continue
+      if(abbr)value=value.replaceAll('留'+abbr,'留在中国')
+      if(cn)value=value.replace(new RegExp('(留在|待在|逗留在|停留在|住在)'+cn+'市?(?!医院|大学|协和|市第)','g'),'$1中国')
+      if(en)value=value.replace(new RegExp('\\b((?:stay|staying|remain|remaining|wait|waiting|be) in )'+en+'\\b(?! (?:hospital|university|clinic|centre|center))','gi'),'$1China')
+    }
+    return value
+  }
+  for(const key of ['upgradeIntro','advancedQuestion'] as const)if(team[key])team[key]=clean(team[key])
+  for(const entry of report.concerns??[])entry.concern=clean(entry.concern)
+  for(const pair of budget.guide?.faq??[])pair[0]=clean(pair[0])
 }

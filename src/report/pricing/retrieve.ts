@@ -1,3 +1,4 @@
+import { reconcileReviews } from './feeLedger.js'
 import { pendingSources, collected } from './feeQueue.js'
 import { refreshClinicGuides } from './clinicPublication.js'
 import { refreshServiceGuides } from './servicePublication.js'
@@ -253,6 +254,7 @@ export async function refreshAll() {
       refs.flags,
       centreIds.filter((id) => !counts.some((c) => c.id === id)),
     )
+  await reconcileReviews(fees.records,refs.references).catch(()=>console.warn('Price knowledge reconciliation unavailable'))
   return { fees, counts, refs, exchange }
 }
 export function startPriceRefresh() {
@@ -269,6 +271,7 @@ export function startPriceRefresh() {
       retrieve(sourceIds.filter(id=>pending.includes(id)&&canCollect(id)),refreshTariff),
       refreshReferences(pending),
     ])
+    await reconcileReviews(fees.records,refs.references)
     await Promise.all([...fees.records,...refs.references].map(r=>collected(r.id)))
   },5*60000)
   let cancelRecovery: (() => void) | undefined

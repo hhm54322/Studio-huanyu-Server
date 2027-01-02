@@ -1,3 +1,4 @@
+import {cellProfile} from './pricing/cellScope.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { alignProviders } from './providerGuidance.js'
@@ -1381,7 +1382,10 @@ test('Programme references require the requested disease at the publishing hospi
       assert.equal(h.fee,'')
     }
     attachProviderNotice(r,lang,[matched])
-    assert.ok(h.fee)
+    // A pre-revision programme with no matched product is not a current
+    // lymphoma budget, even if the centre recognises the disease.
+    assert.equal(h.fee,'')
+    assert.ok(noticeRequests(r).includes('shRelmaIntl'))
     assert.deepEqual(r.aning.budget.medical,before)
     attachProviderNotice(r,lang,[])
     assert.equal(h.fee,'')
@@ -1397,7 +1401,8 @@ test('Programme references require the requested disease at the publishing hospi
   ]){
     const r=cellReview(q,provider(newName,'上海'))
     const before=structuredClone(r.aning.budget.medical)
-    assert.ok(!noticeRequests(r).includes('shRelmaIntl'),q)
+    // Looking up a conditional price does not select that medicine.
+    assert.equal(noticeRequests(r).includes('shRelmaIntl'),!!cellProfile(q)?.comparison,q)
     attachProviderNotice(r,'en',[matched,notice()])
     assert.equal(r.aning.team.hospitals[1].fee,'',q)
     assert.deepEqual(r.aning.budget.medical,before)

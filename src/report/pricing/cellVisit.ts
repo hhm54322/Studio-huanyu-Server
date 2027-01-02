@@ -5,8 +5,9 @@ import {team} from '../aningSchema.js'
 import {datedConsultationFee} from './initialConsultation.js'
 import {shortVisitAllowance,standardLiving} from './living.js'
 import {cellProfile} from './cellScope.js'
-import {courseLabels,reviewedPackage,coversPathway,paymentExample} from './internationalCart.js'
-import {relmaRate} from './relmaNotice.js'
+import {courseLabels,reviewedPackage} from './internationalCart.js'
+import {relmaRate,appliesToInfusion} from './relmaNotice.js'
+import {drugFact,activeFact,courseFact,type Fact} from './feeLedger.js'
 
 type Ref=NonNullable<Evidence['references']>[number]
 type Profile=NonNullable<ReturnType<typeof cellProfile>>
@@ -144,15 +145,11 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
       b.next=zh?'把最近的病理报告、影像和每次用药的起止时间发给我们。我们可以协助申请行前初评，再按接诊意见决定是否来华。':
         'Send us your reports, scans and treatment dates. We can help request a remote review so you can decide whether to travel.'
       if(!info.strictReview)t.quoteNote=options.quote
-      if(options.funding){
-        remote.feeLabel=options.funding.caption
-        remote.fee=options.funding.breakdown
-        remote.tech=options.funding.conditions
-        remote.reason=zh?'行前可以免费初评。符合接诊条件后，院方能在订票前列明制剂和两次住院各需多少钱，方便你决定是否来华。':
-          'A free review lets you check eligibility before travelling. If accepted, you can compare the product and hospital charges in a written quote before booking.'
-        remote.profile=options.review+options.funding.terms
-        b.planComparison=options.consultation+(zh?'':' ')+options.funding.preview
-      }
+    }
+    if(options.funding){
+      b.planComparison=options.consultation+(zh?'':' ')+options.funding.preview
+      b.costAdvice=options.funding.follow
+      t.quoteNote=options.funding.follow
     }
   }
   const steps=zh?[
@@ -219,8 +216,8 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
     zh?'如何在出发前弄清治疗总费用？':'How can I find out the full cost before travelling?',
     options.clinical+(zh?'如适合治疗，请曜影列出制剂和两次住院费用，核对采集、回输、住院监测各含几天。桥接治疗、额外住院和并发症处理需另计。':
       ' If eligible, ask SinoUnited to itemise the product and both admissions, including collection, infusion and monitoring. Bridging therapy, extra days and care for complications cost extra.')]
-  if(remote&&options?.funding){
-    faq[2]=[zh?'如果能做 CAR-T，治疗费要准备多少？':'If CAR-T is an option, how should I budget for treatment?',options.funding.answer]
+  if(options?.funding){
+    faq[2]=[zh?'做 CAR-T 预算时，除药费外还要核对哪些费用？':'Which costs should I check beyond the CAR-T medicine?',options.funding.answer]
   }
   for(const pair of faq)if(/回家|回国等待|返家|中途|一直|回输前|return home during|continuous stay|between visits|until infusion/i.test(pair.join(' '))){
     pair[0]=zh?'采集后可以回家等待吗？':'May I go home after collection?'
@@ -253,7 +250,12 @@ function visitAnswer(lang:Lang,profile:Profile,refs:Ref[],request:string){
     '. Each fee covers one visit. Additional tests and pathology review are separate.'
   const providers=refs.filter(x=>x.id==='shSinoCourse')
   const offer=providers.length===1?reviewedPackage(providers[0]):undefined
-  if(!offer)return {lead:consultation,consultation}
+  const [bulletin,duplicate]=refs.filter(x=>x.id==='shRelmaIntl')
+  const current=profile.comparison&&bulletin&&!duplicate?drugFact(bulletin):undefined
+  const fact=current&&activeFact(current)
+  const funding=fact&&fact.effective&&appliesToInfusion(request,fact.effective)?
+    conditionalCost(zh,profile,fact.cny[0],fact.effective,courseFact(fact)):undefined
+  if(!offer)return {lead:consultation,consultation,funding}
   const duration=offer.reviewDays&&[...new Set(offer.reviewDays)].join('–')
   const review=zh?'上海曜影医院提供免费行前病历初评'+(duration?'，院方预计需 '+duration+' 天':'')+'。':
     'Shanghai SinoUnited Hospital offers a free remote records review'+
@@ -272,47 +274,40 @@ function visitAnswer(lang:Lang,profile:Profile,refs:Ref[],request:string){
   const waiting=zh?'若后续在该院治疗，采集后经医生同意可回家等候制备，再来回输。':
     'If treated there, you may wait at home after collection and return for infusion if the doctor clears you to travel.'
   const lead=review+(profile.strictReview?clinical:offer.journey&&asksAboutWaiting?waiting:quote)
-  const funding=profile.planning?illustrateFunding(providers[0],zh):undefined
+
   return {lead,consultation,review,quote,clinical,funding}
 }
 
-// Do not infer an indication or a drug from a cost question. These are
-// mutually exclusive outcomes at one centre, outside the visit ledger.
-function illustrateFunding(source:Ref,zh:boolean){
-  const offer=reviewedPackage(source)
-  if(!offer)return
-  const routes=new Set(['dlbcl','fl','mcl'].filter(key=>coversPathway(offer,key)))
-  if(!routes.size)return
-  const schedule=paymentExample(source)
-  const price=(...amounts:number[])=>{
-    const values=[...new Set(amounts)]
-    return zh?values.map(v=>v/10000).join(' 万至 ')+' 万元':
-      'CNY '+values.map(v=>v.toLocaleString('en-US')).join('–')
-  }
-  const month=new Date(offer.published+'-01T00:00:00Z').toLocaleDateString(zh?'zh-CN':'en-GB',
-    {year:'numeric',month:'long',timeZone:'UTC'})
-  const conditions=[
-    zh?'该院会核对病理分型和至少两线治疗的记录。':'The team checks the subtype and at least two prior lines of treatment.',
-    routes.has('fl')&&(zh?'若为滤泡性淋巴瘤，还要看是否难治或在 24 个月内复发。':
-      'For follicular lymphoma, they also check for refractory disease or relapse within 24 months.'),
-    routes.has('mcl')&&(zh?'若为套细胞淋巴瘤，还要核对是否用过 BTK 抑制剂。':
-      'For mantle cell lymphoma, they check prior use of a BTK inhibitor.'),
-  ].filter(Boolean).join(zh?'':' ')
+// Keep an unselected product explicitly conditional, outside all visit
+// totals. The notice belongs to its issuer, never the remote review centre.
+function conditionalCost(zh:boolean,profile:Profile,cny:number,effective:string,full?:Fact){
+  const amount=zh?(cny%1000===0?cny/10000+' 万元':cny.toLocaleString('en-US')+' 元'):
+    'CNY '+cny.toLocaleString('en-US')
+  const start=new Date(effective+'T00:00:00Z').toLocaleDateString(zh?'zh-CN':'en-GB',
+    {year:'numeric',month:'long',day:'numeric',timeZone:'UTC'})
+  const condition=profile.unspecified?
+    (zh?'先看病理分型。以倍诺达为例，这项药费仅供复发或难治的大 B 细胞、滤泡性或套细胞淋巴瘤成人患者在医生确认适用后参考。':
+      'First confirm the subtype. One example is Carteyva for adults with relapsed or refractory large B-cell, follicular or mantle cell lymphoma, if recommended by their specialist. '):
+    (zh?'以倍诺达为例，医生需先复核病理和既往治疗，确认是否适用。':
+      'If the team confirms that Carteyva is appropriate after reviewing your pathology and treatment history, ')
   const preview=zh?
-    '若评估后考虑治疗，上海曜影医院在'+month+'公布的方案可作参考，制剂和两次住院合计 '+price(...offer.total)+'。能否采用该方案、目前需多少钱，要等分型和制剂确认后再看该院的分项书面报价。':
-    'For treatment planning, Shanghai SinoUnited Hospital listed '+price(...offer.total)+' for the cell product and two admissions in '+month+'. Your subtype and product need to be confirmed before the hospital can give you an itemised written quote.'
-  const excluded=zh?'进入治疗后，桥接治疗、并发症处理、延长住院和后续复诊另计。':
-    'Bridging treatment, complications, extra hospital days and follow-up are separate.'
-  const terms=(schedule?(zh?'未进行采集时，曜影按规定扣除已完成的检查费后退回定金。':
-    'If collection does not go ahead, SinoUnited refunds the deposit less completed tests. '):'')+excluded
-  const caption=zh?'治疗预算示例（'+month+'）':'Treatment example, '+month
-  const breakdown=zh?
-    '若符合该院治疗条件，当时的套餐包括制剂 '+price(...offer.product)+' 和两次住院医疗服务 '+price(offer.admissions)+'，合计 '+price(...offer.total)+'。实际费用取决于分型和可选制剂。':
-    'For eligible patients, the package included the cell product at '+price(...offer.product)+' and both admissions at '+price(offer.admissions)+', totalling '+price(...offer.total)+'. Your subtype affects the choice of product and the cost.'
-  const answer=!schedule?(zh?
-    '上海曜影医院在'+month+'公布的两次住院方案可作参考。'+breakdown+'请先申请免费初评，取得分项书面报价再订票。':
-    'For example, at Shanghai SinoUnited Hospital in '+month+': '+breakdown+' Request a free assessment and an itemised quote before booking.'):zh?
-    '先申请免费初评。以上海曜影医院在'+month+'公布的两次住院方案为例，若评估通过并选择该方案，采集前付定金 '+price(offer.deposit)+'，回输入院前付余款 '+price(...schedule.balance)+'。当时合计 '+price(...offer.total)+'，已含制剂和两次住院。分型和用药尚未确定，请在订票前取得适合你的书面报价。':
-    'Start with a free records review. If eligible, one example is Shanghai SinoUnited Hospital’s two-admission programme. In '+month+', the deposit before collection was '+price(offer.deposit)+', with '+price(...schedule.balance)+' due before admission for infusion. The total of '+price(...offer.total)+' included the product and both admissions. Your subtype and product still need confirmation. Get your own quote before booking.'
-  return {conditions,preview,terms,answer,caption,breakdown}
+    condition+'上海嘉会国际医院公布，符合条件的国际患者自'+start+'起回输，仅药品一项预计约 '+amount+'。采集、回输和住院监测的开支还需向接诊医院确认。':
+    condition+'Shanghai Jiahui International Hospital estimates about '+amount+' for the medicine alone for eligible international adults receiving an infusion from '+start+'. Ask the treating hospital to include cell collection, infusion and inpatient monitoring in a full estimate.'
+  const follow=zh?'请把病理、免疫组化和历次治疗记录发给我们。我们可以协助联系同一家医院，核对适用制剂和住院天数，取得分项报价后再安排行程。':
+    'Send your pathology, marker results and treatment history. We can help request an itemised estimate from one centre covering the selected product and length of stay before you travel.'
+  const decision=profile.transformed?
+    (zh?'带上转化前后的病理报告和每线治疗的效果。':'Include pathology from before and after transformation and your response to each line of treatment. '):
+    (zh?'请先确认淋巴瘤亚型、靶点和既往治疗反应。':'Confirm the subtype, target markers and response to previous treatment first. ')
+  const answer=zh?
+    decision+'确定制剂后，请接诊医院把药品、采集、回输和住院观察列在同一份预算里。若需要桥接治疗或延长住院，再请医院列出相应开支。我们可以协助你在订票前拿到这份报价。':
+    decision+'Once a product is selected, ask one centre for a quote covering the medicine, collection, infusion and hospital monitoring. Ask how bridging therapy or a longer stay would affect that total. We can help you obtain the quote before booking.'
+  if(full){
+    const total=[...new Set(full.cny)].map(n=>n.toLocaleString('en-US')).join('–')
+    return {follow,preview:condition+(zh?
+      '上海嘉会国际医院的国际自费方案合计 '+total+' 元，含制剂、采集、回输和住院监测。':
+      'the full self-pay programme at Shanghai Jiahui International Hospital costs CNY '+total+' including the product, collection, infusion and inpatient monitoring.'),
+      answer:zh?'桥接治疗、并发症处理、延长住院和复查另计。请在订票前让接诊团队结合病历确认疗程和报价。':
+      'Bridging therapy, complications, additional days and follow-up are separate. Ask the treating team to confirm the plan and price before booking.'}
+  }
+  return {preview,answer,follow}
 }

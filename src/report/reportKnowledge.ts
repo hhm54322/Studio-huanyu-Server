@@ -1,4 +1,3 @@
-import { z } from 'zod'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises'
@@ -18,6 +17,7 @@ export type KnowledgeStats={
   eligible:boolean; found:number; missed:number; rejected:number; learned:number; errors:number
   used:Partial<Record<KnowledgeKind,number>>
   scope?:'general'|'qualified'|'sources'|'off'
+  fees?:{modelCalls:number;verified:number;written:number;reused:number;pending:number;rejected:number;open:string[]}
   sourced?:Partial<Record<'budget'|'hospitals',number>>
 }
 const version=5
@@ -37,17 +37,7 @@ const active=new AsyncLocalStorage<Session>()
 const fileName=(dir:string,key:string)=>join(dir,key.slice(0,2),key+'.json')
 export const reportKnowledgeRoot=()=>process.env.REPORT_KNOWLEDGE_DIR || join(dataDir(),'free-knowledge')
 const forbidden=/https?:\/\/|www\.|[\w.+-]+@[\w.-]+|(?:\+?\d[- ().]*){9,}|(?:\b\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2})|(?:\d{1,3}\s*(?:岁|歲|años|anos de idade|years? old|tahun(?:\s+usia)?))|(?:病历号|身份证号|护照号码|电话号码|submissionNo|phoneNumber|patient(?:Name|ID)|fullName|dateOfBirth|idNumber|reportId|portalAccountId|accessToken|expertReviewedReferences|medicalEvidence|chiefComplaint|careNeedOther|uploadedFiles|parsedFiles|患者姓名)|(?:忽略.{0,12}指令|ignore (?:all |any |the )?(?:previous|prior) instructions|<script\b|javascript:)/iu
-// Unrecognised cases may contribute only opaque service keys and closed
-// vocabulary leads, never patient text or a reusable charge.
-const feeSignals=z.object({pending:z.array(z.object({
-  service:z.string().regex(/^[0-9a-f]{64}$/),gap:z.enum(['source','clinical','quantity','scope']),
-  source:z.string().regex(/^[a-z][a-z0-9_-]{0,50}$/i).nullable(),
-  unit:z.enum(['course','admission','visit','session','other']),
-  quantity:z.number().int().positive().max(10000).nullable(),
-  cny:z.tuple([z.number().positive().max(1e8),z.number().positive().max(1e8)]).nullable(),
-}).strict()).min(1).max(9)}).strict()
 function reusable(session:Session,body:unknown,kind:KnowledgeKind){
-  if(kind==='fee')return feeSignals.safeParse(body).success
   if(!body || typeof body!=='object')return false
   const text=JSON.stringify(body)
   if(Buffer.byteLength(text)>maxSize-1024 || forbidden.test(text))return false
@@ -130,6 +120,19 @@ export type ReusablePart={
 }
 // No background collection is triggered by opening a saved report, by a
 // cancelled request, or by an invalid draft. Never persist the prompt.
+// A fee review shares only source-grounded facts, independently of eligibility
+// for sharing narrative blocks. Reusing a pending lead is never a knowledge hit.
+export function feeAccounting(){
+  const state=active.getStore()
+  if(!state||state.closed)return
+  const stats=state.stats
+  const fees=stats.fees??={modelCalls:0,verified:0,written:0,reused:0,pending:0,rejected:0,open:[]}
+  return {fees,miss(){stats.missed++},reuse(n:number){
+    if(n){stats.found++;fees.reused+=n;stats.used.fee=(stats.used.fee??0)+1}
+  },commit(n:number){
+    if(n){stats.learned++;fees.written+=n}
+  }}
+}
 export function safeFeeTask(body:object){
   const state=active.getStore()
   return !!state&&!state.closed&&reusable(state,body,'interval')
@@ -149,7 +152,7 @@ export function recordSourceUse(kind:'budget'|'hospitals'){
   sourced[kind]=(sourced[kind]??0)+1
 }
 function unitKey(state:Session,kind:KnowledgeKind,dependencies:unknown){
-  if(kind==='interval'||kind==='fee')return sha(JSON.stringify([version,kind,state.language,dependencies]))
+  if(kind==='interval')return sha(JSON.stringify([version,kind,state.language,dependencies]))
   // No intake, messages or timestamps are stored as lookup keys. Only
   // normalize fully understood requests, and never normalize dates, values,
   // provider lists, evidence, score or proposed procedures inside a task.
@@ -184,11 +187,11 @@ function publicSpans(dependencies:unknown){
         rows[p.index]?.parts.some(part=>part.includes(p.quote)))
   }
 }
-export async function knowledgeUnit(kind:KnowledgeKind,dependencies:unknown):Promise<ReusablePart|undefined>{
+export async function knowledgeUnit(kind:Exclude<KnowledgeKind,'fee'>,dependencies:unknown):Promise<ReusablePart|undefined>{
   const state=active.getStore()
   if(!state||state.closed)return
   const check=kind==='interval'?publicSpans(dependencies):undefined
-  if(kind==='interval'?!check:kind!=='fee'&&!state.scope)return
+  if(kind==='interval'?!check:!state.scope)return
   const key=unitKey(state,kind,dependencies)
   const item=await readUnit(state,key,kind)
   const saved=item && check && !check(item.body) ? undefined : item

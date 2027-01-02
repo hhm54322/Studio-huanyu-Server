@@ -673,7 +673,7 @@ const store = new SourceStore<Ref>(undefined, undefined, row => row.courseOffer?
 // international fee in visitRates. The collection timestamp is not a change.
 export function referenceVersion(v:Ref){
   if(v.id==='xhBeam')return JSON.stringify([v.id,v.url,v.digest,v.departmentProof?.url,v.departmentProof?.digest,v.summary,v.summaryEn])
-  if(v.id==='shRelmaIntl')return JSON.stringify([v.id,v.url,v.digest,v.drugNotice])
+  if(v.id==='shRelmaIntl')return JSON.stringify([v.id,v.url,v.digest,v.drugNotice,v.priceStatement])
   if(v.id==='shSinoCourse')return JSON.stringify([v.id,v.url,v.digest,v.courseOffer],
     (key,value)=>key==='checkedAt'?undefined:value)
   return JSON.stringify([v.id,v.url,v.summary,v.summaryEn,v.planningDays,v.stagingDays,
@@ -981,7 +981,7 @@ async function readFromPublisher(id: Monitor, get:typeof publicDocument, previou
   }
   const page = text.replace(/\s/g, '')
   if (!meta.verify.every((v) => page.includes(v))) return null
-  if(id==='shRelmaIntl')return readRelmaNotice(page,checkedAt)
+  if(id==='shRelmaIntl')return readRelmaNotice(page,checkedAt,text)
   if (isScheduleExample(id)) {
     const pattern = id === 'oncologyArrival'
       ? /Yourfirstin-personconsultationhappenswithin(\d{1,2})[–-](\d{1,2})daysofarrival\./i

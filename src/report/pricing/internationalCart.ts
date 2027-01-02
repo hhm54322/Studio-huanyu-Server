@@ -217,15 +217,3 @@ export function paymentProof(page:{doc:string;checkedAt:string},terms:string){
     !(Date.parse(page.checkedAt)<=Date.now()))return
   return {url:paymentPage,checkedAt:page.checkedAt,digest:paymentDigest}
 }
-
-// A payment milestone is a credit, not a second medical line. Only the
-// same institution's dated, reconciled package may support a balance.
-export function paymentExample(ref:Source) {
-  const offer=reviewedPackage(ref)
-  const proof=offer?.payment
-  if(!offer||!proof||proof.url!==paymentPage||proof.digest!==paymentDigest||
-    !(Date.parse(proof.checkedAt)<=Date.now())||
-    offer.deposit>=offer.total[0])return
-  const balance=offer.total.map(v=>v-offer.deposit) as [number,number]
-  return {offer,balance}
-}

@@ -105,7 +105,7 @@ export function noticeRequests(raw:unknown,input?:ArchiveIntake){
   const profile=profileFor(r,input)
   const source=r?.aning?.pricing?.budgetBasis?.source
   if(profile?.listing&&!input?.hasRecords)requests.push(profile.listing)
-  if(profile?.showDrug)requests.push('shRelmaIntl')
+  if(profile?.showDrug||profile?.comparison)requests.push('shRelmaIntl')
   if(profile?.listing||profile?.showOffer||source==='shSinoCourse')requests.push('shSinoCourse')
   return requests
 }

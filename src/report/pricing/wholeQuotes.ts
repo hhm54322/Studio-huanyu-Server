@@ -41,6 +41,7 @@ const approval=z.object({
 }).strict()
 const bookSchema=z.object({tariffs:z.record(word,tariff),approvals:z.array(approval)}).strict()
 type Book=z.infer<typeof bookSchema>
+export type ChargeScope=z.infer<typeof identity>
 const publicTariffs:Book['tariffs']={}
 const pkuph={
   document:wholeSources.pkuph.url, digest:'25f01d43d357159a50b41286bb9f466de9752bfee7395840df57eb12215a208d',
@@ -113,4 +114,22 @@ export function wholeQuote(b:Base,row:Line,lang:keyof Languages,need:string,book
       (row.billing==='upgrade')!==(scope.charge==='upgrade'))return
   return {id,unit:scope.unit,checkedAt:t.checked,digest:t.digest,cny:t.cny,
     url:t.kind==='published-self-pay'?t.document:'urn:sha256:'+t.digest}
+}
+
+// A provider may supply a programme quotation for a complete, de-identified
+// service scope. It needs an explicit programme binding. A patient's private
+// approval, a tariff with a similar name or approval for a different scope
+// can never qualify. Amount changes are read with the document on every use.
+export function programmeKey(scope:ChargeScope){
+  return hash(['provider-programme-v1',identity.parse(scope)])
+}
+export function programmeCharge(scope:ChargeScope,effective:string,book=current()){
+  const today=new Date(Date.now()+28800000).toISOString().slice(0,10)
+  const request=programmeKey(scope)
+  const matches=book.approvals.filter(a=>a.request===request&&a.validThrough>=today&&isDeepStrictEqual(scope,a.scope))
+  if(matches.length!==1)return
+  const t=book.tariffs[matches[0].tariff]
+  if(t?.kind!=='provider-quotation'||!isDeepStrictEqual(scope,t.scope)||!t.effective||!t.expires||
+    t.checked>today||t.effective>today||t.effective<effective||t.expires<today)return
+  return {cny:t.cny,digest:t.digest,effective:t.effective}
 }
