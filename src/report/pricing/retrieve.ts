@@ -26,6 +26,11 @@ const store = new SourceStore<RecordRow>(undefined, undefined, undefined, (id, r
     row.issuer === source.name && valid(row.id, undefined, row.validThrough) &&
     complete(row.id, row) && plausible(row)
 })
+// Reopening a report never reuses stale tariffs from its JSON snapshot.
+export function currentTariff(id:SourceId){
+  if(process.env.REPORT_PRICE_LOOKUP==='false'||!sourceIds.includes(id))return
+  return store.local(id)??undefined
+}
 const localDate = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
 // An expired offer must disappear from reports but the collector must still
 // check the official index for renewals.

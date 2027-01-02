@@ -1,3 +1,4 @@
+import { isCalculatedCopy } from '../report/pricing/estimateReview.js'
 import { reflectPaymentChoice } from '../report/paymentGuidance.js'
 import { lookupArchive } from '../report/archiveInput.js'
 import { assessmentRequest } from '../report/archiveAssessment.js'
@@ -201,6 +202,10 @@ export function freeView(
       )
         return upgrade
       if (/^https?:\/\//.test(value)) return value
+      // Two adjacent words can span a roster name in any language. Only
+      // skip an exact, independently reconstructed, non-person fee sentence.
+      // A copied or extended note with even one extra word is still masked.
+      if(data?.budget&&isCalculatedCopy(data.budget,value))return value
       // A romanized name may span two unrelated words (e.g. "ahli yang").
       // Keep masking standalone names, including those next to Chinese text.
       const masked = value.replace(mask, (match:string, offset:number) => {

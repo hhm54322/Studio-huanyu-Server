@@ -1,3 +1,4 @@
+import {processPrefix} from './pricing/legacyNotice.js'
 import { clinicalDetails, surgicalQuestion } from './clinicalDetails.js'
 import { selfPayWording } from './pricing/selfPay.js'
 import { specialtyQuestion } from './clinicalIntent.js'
@@ -13,7 +14,6 @@ import { compatibleOptions, lowerArchOnly } from './implantSite.js'
 // Keep the service, who pays, number of visits, assumptions, exclusions and
 // uncertainty. Provenance and the mechanics of building the estimate belong
 // in pricing evidence, not in the patient's plan.
-const processPrefix=/^(?:与公示单项口径或金额有差异，须核对加收与接诊渠道。|Differs from public service rates\. Confirm inclusions and payer\.|Berbeda (?:dengan|dari) tarif (?:layanan )?publik\. (?:Konfirmasi|Konfirmasikan) [^.]{1,80}\.|Berbeza (?:daripada|dengan) kadar (?:perkhidmatan )?awam\. Sahkan [^.]{1,80}\.|Difere das (?:taxas|tarifas) (?:(?:do|dos|de) )?(?:serviços? públicos?|públicas)\. Confirme [^.]{1,96}\.)\s*/i
 // The "price reminder" answers what would change this estimate. Remove a
 // complete qualification only. Matching a suffix inside a sentence used to
 // leave its subject behind, and could also erase a real provider condition.
@@ -380,7 +380,7 @@ function decisionCopy(b: Budget, locale: PatientLanguage) {
         .replace(/^以上为未确诊资料下的评估估算。?$/,'目前按初步评估估算，诊断明确后再看后续治疗费用。')
         .replace(/^估价依据当前主诉和牙科常规，资料不足时只作评估预算。?$/,'这次先按你描述的情况估算口腔评估费用。医生检查后，可以再了解修复方案和费用。')
         .replace(/^依据是([^，。；]+自费)，不能当作个人方案或承诺。?$/,'按$1估算。适合你的方案还要与医生讨论。')
-        .replace(/^(?:估算仅按自费合作机构|按自费合作机构(?:估算)?)。?$/,'这里按合作机构的自费方案估算，预约前可以请对方列明包含的服务。')
+        .replace(/^(?:估算仅按自费合作机构|按自费合作机构(?:估算)?)。?$/,'预约前可请接诊机构列明本次自费项目。')
         .replace(/^(?:本估算是自费预算|以上为估算|仅为自费预算)[，；](?=.)/,'')
         .replace(/^(?:估算仅?按|估算(?:仅)?基于)(?:合作机构)?自费(?:合作机构)?[和与]([^，。；]{2,36}?)的?假设(?=[，。；]|$)/,(_,item:string)=>item==='主诉'?'按你描述的情况估算自费支出':'按'+item+'估算自费支出')
         .replace(/^自费与([^。，；]{2,24})参考。$/,'按$1估算自费支出。')

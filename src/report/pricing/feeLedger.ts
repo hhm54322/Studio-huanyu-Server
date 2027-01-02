@@ -6,9 +6,8 @@ import {z} from 'zod'
 import {dataDir} from './refresh.js'
 import type {Evidence} from './catalog.js'
 
-// The only persistent payloads are public charge identities, independently
-// reproduced amounts and anonymous leads. A provider price and its application
-// to a particular order are separate decisions.
+// Source-backed charges and anonymous planning scenarios have different
+// schemas. An estimate has no issuer and cannot satisfy an order or tariff.
 export const feeHash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex')
 const stamp=z.string().regex(/^[a-f0-9]{64}$/)
 const code=z.string().regex(/^[a-zA-Z0-9_.:/-]{1,90}$/)
@@ -37,6 +36,15 @@ const verifiedReference=z.object({
   claim:stamp,source:stamp,digest:stamp,scope:stamp,
 }).strict()
 export type VerifiedReference=z.infer<typeof verifiedReference>
+export const illustration=z.object({
+  kind:z.enum(['conditional-self-pay','services-only']),scope:stamp,contract:stamp,response:stamp,authority:stamp,
+  currency:z.literal('CNY'),unit:z.literal('course'),quantity:z.literal(1),ward:z.enum(['standard','outpatient','dedicated']),
+  days:z.number().int().nonnegative().max(365),parts:z.array(z.object({
+    code,cny:pair,driver:code,perDay:value.optional(),quantity:count.optional(),
+  }).strict()).min(2).max(15),
+  cny:pair,
+}).strict()
+export type Illustration=z.infer<typeof illustration>
 const review=z.object({
   version:z.literal(5),key:stamp,checked:z.string().datetime(),
   leads:z.array(lead).max(9),
@@ -44,7 +52,7 @@ const review=z.object({
   rules:z.array(rule).max(24),
   candidateDigests:z.array(stamp).max(24),
   corroborated:z.array(verifiedReference).max(12),
-
+  illustration:illustration.optional(),
 }).strict()
 export type Review=z.infer<typeof review>
 export const canonicalReview=(value:Review)=>review.parse(value)

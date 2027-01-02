@@ -53,3 +53,24 @@ export function appliesToInfusion(request:string,effective:string){
   }
   return true
 }
+
+// This adapter owns only what the international notice and the labelled
+// population establish. It cannot quote an admission or assign eligibility.
+export function publishedRelmaComponent(ref:Ref,day:string){
+  const entry=relmaRate(ref)
+  if(!entry||entry.effective>day||!ref.priceStatement)return
+  const statement=ref.priceStatement
+  if(!/manufacturer.{0,140}adjusted price.{0,160}available to international patients/i.test(statement)||
+    !/autologous anti-CD19 CAR-T therapy/i.test(statement)||!/adult patients/i.test(statement)||
+    !/relapsed or refractory large B-cell lymphoma/i.test(statement))return
+  const parsed=readRelmaNotice(statement.replace(/\s+/g,''),ref.checkedAt,statement)
+  if(!parsed||parsed.digest!==ref.digest)return
+  return {id:ref.id,url:ref.url,digest:ref.digest,effective:entry.effective,cny:entry.cny,
+    centre:'Jiahui International Hospital, Shanghai',centreZh:'上海嘉会国际医院',
+    clinicalSource:'jhInpatientScope' as const,ward:'dedicated' as const,
+    facility:'Private international hospital with single-occupancy inpatient rooms and a dedicated CAR-T isolation ward equipped with laminar flow beds',
+    channel:'international self-pay',product:entry.product,productZh:'倍诺达',productEn:'Carteyva',
+    department:'International Cell Therapy Center',treatment:'CAR-T',condition:'dlbcl',
+    disease:'lymphoma',scope:'adult relapsed or refractory large B-cell lymphoma, eligibility confirmed for this CD19 product after at least two systemic lines',
+    scopeZh:'成人复发或难治性大 B 细胞淋巴瘤',scopeEn:'relapsed or refractory large B-cell lymphoma'}
+}

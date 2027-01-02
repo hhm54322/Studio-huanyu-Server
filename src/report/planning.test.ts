@@ -81,7 +81,7 @@ test('successful report learns only checked scope; evidence revision and withdra
       calls++
       const {remaining,...body}=JSON.parse(String(opts.messages[1].content))
       assert.deepEqual(body,researchTask(intent))
-      if(calls===3)assert.match(remaining,/price only/)
+      if(calls===3)assert.match(remaining,/conditional self-pay estimate/)
       await opts.feeCapture?.(JSON.stringify({messages:opts.messages}),200,proposal)
       return proposal
     })
@@ -307,8 +307,244 @@ test('non-cell requests keep relevant clinical facts and do not treat a techniqu
     assert.equal(request.treatment,'proton')
     assert.equal(request.condition,'breast_cancer')
     assert.deepEqual(request.history?.stage,['IIA'])
-    assert.doesNotMatch(JSON.stringify(request),/王先生|Jane|20万|200000|CNY/i)
+    assert.doesNotMatch(JSON.stringify(request),/王先生|Jane|20万|200000|CNY\s*[\d,]+/i)
   }
   const unknown=researchTask(planningIntent('Family history of lung cancer. How does proton therapy work?')!)
   assert.notEqual(unknown.history?.diagnosis,'lung_cancer')
 })
+
+import {courseContract,readIllustration,assessIllustration} from './pricing/courseEstimate.js'
+import {treatmentExample} from './pricing/estimateWording.js'
+import {readEpisode} from './pricing/episodeSource.js'
+
+const fullTerms=proofText+' 治疗前综合评估 T细胞分离采集 CAR-T细胞制备 清除体内原有淋巴细胞 CAR-T细胞回输与体内扩增 以CAR-T药品生产制备为目的 作为相关药品生产成本 不得按该项目重复收费'
+function bundle(i:typeof intent,scale=1) {
+  const s=courseContract(i)!
+  const fixedCny:Record<string,number>={},resources:Record<string,{low:number;high:number;driver:string}>={}
+  Object.keys(s.contract.parts).forEach((k,n)=>{
+    const resource=k==='product'?170:n+1
+    const low=resource*3500*scale
+    if(s.contract.drivers[k].length===1)fixedCny[k]=low
+    else resources[k]={low,high:resource*3800*scale,driver:s.contract.drivers[k].at(-1)!}
+  })
+  return {country:'CN',currency:'CNY',payer:'self-pay',setting:'one unnamed centre',unit:'course',quantity:1,
+    ward:s.contract.ward,duration:19,fixedCny,resources,basis:'One standard course accounts for routine testing, delivery and follow up during the specified period.'}
+}
+test('a complete conditional estimate can be learned, but never as an offer or before report success',()=>isolated(async dir=>{
+  await supply(fullTerms)
+  const sample=bundle(intent),raw=JSON.stringify({estimate:sample})
+  let calls=0
+  const logs:KnowledgeStats[]=[]
+  const run=(lang:string,cancel=false)=>withReportKnowledge(input(lang),false,async()=>{
+    const selected=planningIntent(lang==='zh'?zh:en,'1981-03-17')!
+    await planBudget(selected,async opts=>{
+      calls++
+      const query=JSON.parse(opts.messages[1].content as string)
+      assert.deepEqual(query.scenario,courseContract(selected)!.contract)
+      assert(!/China Hospital|reviewed price|Carteyva|Shanghai|quotedPrice|\b\d{5}\b/.test(JSON.stringify(query)))
+      await opts.feeCapture?.(JSON.stringify({messages:opts.messages}),200,raw)
+      return raw
+    })
+    assert(readIllustration(selected))
+    if(cancel)throw Error('cancel')
+  },v=>logs.push(v))
+  await assert.rejects(run('zh',true))
+  assert(!readIllustration(intent))
+  await run('zh')
+  const item=readIllustration(intent)!
+  assert.equal(item.kind,'conditional-self-pay')
+  assert.deepEqual(item.cny,(['low','high'] as const).map(k=>Object.values(sample.resources).reduce((v,r)=>v+r[k],0)+Object.values(sample.fixedCny).reduce((v,r)=>v+r,0)))
+  assert.equal(logs.at(-1)?.fees?.addedPrices,0)
+  assert.equal(logs.at(-1)?.fees?.estimatesAdded,1)
+  assert.equal(logs.at(-1)?.fees?.pending,0)
+  assert.deepEqual(logs.at(-1)?.fees?.resolved,['treatment-estimate'])
+  const key=courseContract(intent)!.key
+  const stored=readReview(key)!
+  assert.deepEqual(stored.illustration,item)
+  assert(!JSON.stringify(stored).includes(sample.basis))
+  assert.equal(stored.corroborated.length,0)
+  assert.equal(stored.illustration?.response,feeHash(JSON.parse(raw)))
+  const english=planningIntent(en)!
+  assert.equal(courseContract(english)?.key,key)
+  await run('en')
+  assert.equal(calls,2)
+  assert.equal(logs.at(-1)?.fees?.estimatesReused,1)
+  assert.equal(logs.at(-1)?.fees?.modelCalls,0)
+  assert.match(treatmentExample(intent,'zh')!.preview,/分型.*估算.*含制剂/)
+  assert.match(treatmentExample(english,'en')!.preview,/subtype.*CNY.*including the cell product/i)
+  for(const q of [
+    '复发淋巴瘤，打算做 CAR-T 需要多少钱？想住单间。',
+    '淋巴瘤治疗后复发，问 CAR-T 费用，在外院已完成细胞采集。',
+    '复发的淋巴瘤，想知道 CAR-T 治疗费用，只问正式报价。',
+    'My lymphoma came back after treatment. How much for CAR-T with ICU and bridging therapy?',
+    'Relapsed lymphoma. What does CAR-T cost at Stanford Hospital?',
+    'Relapsed lymphoma, CAR-T cost after insurance?',
+    'Relapsed lymphoma. CAR-T cost for my 8-year-old child?',
+    '复发淋巴瘤，医生说不适用倍诺达，我想问 CAR-T 费用。',
+    '复发淋巴瘤，医生已排除B细胞淋巴瘤，CAR-T治疗多少钱？',
+    '淋巴瘤治疗后复发，想了解CAR-T评估费用，只问初诊。',
+    'Relapsed lymphoma after two lines of therapy, which CAR-T product and how much will I pay?',
+    '复发的弥漫大B细胞淋巴瘤，想咨询CAR-T全疗程治疗预算。',
+    'Multiple myeloma, relapsed, what does a full CAR-T course cost?',
+  ]){
+    const altered=planningIntent(q)
+    if(altered)assert.equal(readIllustration(altered),undefined,q)
+  }
+  const file=join(dir,'kb','price-reviews',key+'.json')
+  const original=JSON.parse(await readFile(file,'utf8'))
+  const damaged=structuredClone(original.item)
+  damaged.illustration.parts.pop()
+  damaged.revision=feeHash(damaged.illustration)
+  await writeFile(file,JSON.stringify({item:damaged,seal:feeHash(damaged)}))
+  assert(!readIllustration(intent))
+  await writeFile(file,JSON.stringify(original))
+  await supply(fullTerms.replace('纳入价格构成','纳入价格构成。增加说明'))
+  assert(!readIllustration(intent))
+  await run('en')
+  assert.equal(calls,3)
+  await supply('withdrawn')
+  assert(!readIllustration(intent))
+}))
+test('scenario amounts must be complete, unpooled, positive and arithmetically reproducible',()=>isolated(async()=>{
+  await supply(fullTerms)
+  const draft=bundle(intent)
+  const check=(v:unknown)=>assessIllustration(v,intent,feeHash(v))
+  for(const x of [bundle(intent),bundle(intent,2)])assert(check(x))
+  const samePrice={...draft,resources:Object.fromEntries(Object.entries(draft.resources).map(([k,r])=>[k,{...r,high:r.low}]))}
+  assert(check(samePrice))
+  const {support,...without}=draft.resources
+  for(const v of [
+    {resources:without},{resources:{...draft.resources,monitoring:support}},{fixedCny:{product:draft.fixedCny.product}},
+    {resources:{...draft.resources,preparation:{...support,low:123456,high:99}}},{resources:{...draft.resources,conditioning:{...support,low:0}}},
+    {payer:'insurance'},{country:'JP'},{ward:'private'},{currency:'USD'},{quantity:2},{unit:'session'},
+    {basis:'One product, pooled across hospitals'},{basis:'Prices drawn from the NRDL reimbursement catalogue'},
+    {basis:'The range reflects centre and product variation, ward use and routine resource intensity.'},
+    {basis:'价格取决于不同医疗机构和所选制剂，常规住院费用也会变化。'},
+    {resources:{...draft.resources,support:{...support,driver:'ward-upgrade'}}},
+    {fixedCny:{...draft.fixedCny,product:[draft.fixedCny.product,draft.fixedCny.product+1]}},
+    {total:[draft.fixedCny.product,draft.fixedCny.product]},{duration:0},{issuer:'A hospital'},{setting:'two sites'},
+  ])assert(!check({...draft,...v}),JSON.stringify(v))
+  const other=planningIntent('Breast cancer stage IIA. How much does a course of proton therapy cost?')!
+  const model=bundle(other)
+  assert(!assessIllustration(draft,other,feeHash(draft)))
+  assert(assessIllustration(model,other,feeHash(model)))
+  assert(!check(model))
+  const unknown=planningIntent('淋巴瘤治疗后复发，想了解 CAR-T 费用，单人病房。')!
+  assert(!assessIllustration(draft,unknown,feeHash(draft)))
+}))
+test('an anonymous publication is a dated episode example, never a single charge',()=>{
+  const source='1 February 2024 2 min read VitalBridge China headline figure on this written quote : $132,101 for the full treatment episode. '+
+    'Line item What it covers Cell collection (leukapheresis) A single episode covering each named service. Cell manufacturing '+
+    'Lymphodepleting chemotherapy with all infusions. CAR-T infusion Inpatient stay during monitoring. Side-effect management reserve Required testing panel. The seven lines '+
+    '$132,101 does not include. The written quote Families should budget separately for: Pre-admission evaluation for eligibility. Travel and accommodation for family members. Prolonged admission Post-discharge medications Bridging therapy between visits. This is exactly '+
+    'Original written quote from a major Chinese hospital All prices shown are in US dollars'
+  const checked=new Date().toISOString()
+  assert(readEpisode(source,checked))
+  for(const invalid of [source+source,source.replace('reserve','fee'),source.replace('Bridging therapy','Other'),source.replace('132,101','132,102'),
+    source.replace('Cell manufacturing','without Cell manufacturing'),source.replace('US dollars','SGD'),source+' withdrawn',
+    source.replace('CAR-T infusion','<!--CAR-T infusion-->')])assert.equal(readEpisode(invalid,checked),null)
+})
+
+test('quantity, modality, site and ward are independent of a matching number',()=>{
+  const basic=planningIntent('I need a total knee replacement in China. How much should I plan for?')!
+  const robotic=planningIntent('How much is robotic total knee replacement?')!
+  assert.equal(basic.treatment,'knee')
+  assert.equal(robotic.treatment,'robotKnee')
+  assert.notEqual(courseContract(basic)?.key,courseContract(robotic)?.key)
+  const standard=planningIntent('单侧全髋关节置换手术总预算是多少？')!
+  assert.equal(standard.treatment,'hip')
+  assert(!courseContract(planningIntent('双侧全髋关节置换手术多少钱？')!))
+  const beam=planningIntent('What is the self-pay cost of 22 fractions of proton therapy for breast cancer?')!
+  assert.equal(beam.duration,22)
+  const draft=bundle(beam)
+  assert(!assessIllustration(draft,beam,feeHash(draft)))
+  draft.duration=22
+  assert(assessIllustration(draft,beam,feeHash(draft)))
+  const changed=planningIntent('What is the self-pay cost of 23 fractions of proton therapy for breast cancer?')!
+  assert.notEqual(courseContract(beam)?.key,courseContract(changed)?.key)
+  assert(!assessIllustration(draft,changed,feeHash(draft)))
+  assert(!courseContract(planningIntent('比较质子和重离子治疗的费用')!))
+})
+test('partial coverage rules cannot validate a whole episode',()=>isolated(async()=>{
+  await supply()
+  const draft=bundle(intent)
+  assert(!assessIllustration(draft,intent,feeHash(draft)))
+}))
+
+test('a conflicting proposal gets one blind repair and only the repaired resources are stored',()=>isolated(async()=>{
+  await supply(fullTerms)
+  const sample=bundle(intent),mixed=structuredClone(sample)
+  mixed.basis='The cost range reflects centre and product variation, ward use and routine resource intensity.'
+  mixed.fixedCny.product+=273
+  const result=JSON.stringify({estimate:sample})
+  const rejected=JSON.stringify({estimate:mixed})
+  const reports:KnowledgeStats[]=[]
+  let calls=0
+  await withReportKnowledge(input('zh'),false,()=>planBudget(intent,async opts=>{
+    calls++
+    const sent=JSON.stringify(opts.messages)
+    assert(!sent.includes(String(mixed.fixedCny.product)))
+    assert(!sent.includes('product variation'))
+    const out=calls===1?rejected:result
+    await opts.feeCapture?.(sent,200,out)
+    return out
+  }),st=>reports.push(st))
+  assert.equal(calls,2)
+  assert.equal(reports[0].fees?.estimatesAdded,1)
+  assert.equal(reports[0].fees?.rejected,1)
+  assert.equal(readIllustration(intent)?.response,feeHash(JSON.parse(result)))
+  assert.notEqual(readIllustration(intent)?.response,feeHash(JSON.parse(rejected)))
+}))
+test('persistent disagreement leaves the gap open, the rest of the report available and no new estimate',()=>isolated(async()=>{
+  await supply(fullTerms)
+  let calls=0
+  const reports:KnowledgeStats[]=[]
+  await withReportKnowledge(input('zh'),false,async()=>{
+    const sample=bundle(intent)
+    sample.basis='Prices can differ by manufacturer or hospital.'
+    await planBudget(intent,async()=>{calls++;return JSON.stringify({estimate:sample})})
+    assert(!readIllustration(intent))
+    return {completeVisit:true}
+  },st=>reports.push(st))
+  assert.equal(calls,2)
+  assert.equal(reports[0].fees?.estimatesAdded,0)
+  assert.equal(reports[0].fees?.pending,1)
+  assert(!readIllustration(intent,true))
+}))
+
+test('a service-only estimate binds the facility and ward, multiplies only bed-days and cannot price a product',()=>isolated(async()=>{
+  await supply(fullTerms)
+  const selected={...intent,programme:{
+    id:'case-example',provider:'Example care centre',department:'Cell therapy',product:'example-cell-product',
+    indication:'adult with confirmed eligibility',channel:'international self-pay',facility:'Private hospital',
+    ward:'dedicated' as const,terms:feeHash('dedicated rooms'),
+  }}
+  const request=researchTask(selected)
+  assert.equal(request.estimateFormat?.ward,'dedicated')
+  assert(request.estimateFormat?.bedDayCny)
+  assert(!Object.hasOwn(request.estimateFormat!.fixedCny,'product'))
+  const example=bundle(selected)
+  const {bed,...fixedCny}=example.fixedCny
+  const candidate={...example,bedDayCny:bed,fixedCny,setting:'one specified centre'}
+  const charge=(v:typeof candidate)=>assessIllustration(v,selected,feeHash(v))
+  const x=charge(candidate)!
+  assert.equal(x.kind,'services-only')
+  const daily=x.parts.find(p=>p.code==='bed')!
+  assert.deepEqual(daily.cny,Array(2).fill(bed*candidate.duration))
+  assert.equal(daily.quantity,candidate.duration)
+  assert(!x.parts.some(p=>p.code==='product'))
+  const longer=charge({...candidate,duration:candidate.duration+1})!
+  assert.deepEqual(longer.cny,x.cny.map(n=>n+bed))
+  assert(!charge({...candidate,bedDayCny:0}))
+  for(const extra of ['bed','product','monitoring']){
+    const order={...candidate,fixedCny:{...fixedCny,[extra]:bed}}
+    assert(!charge(order))
+  }
+  assert(!assessIllustration(candidate,intent,feeHash(candidate)))
+  assert(!charge({...candidate,setting:'one unnamed centre'}))
+  for(const change of [{terms:feeHash('new ward')},{provider:'Other centre'},{channel:'public clinic'},
+    {department:'Other department'},{product:'other product'}]){
+    const alt={...selected,programme:{...selected.programme,...change}}
+    assert.notEqual(courseContract(alt)?.key,courseContract(selected)?.key)
+  }
+}))

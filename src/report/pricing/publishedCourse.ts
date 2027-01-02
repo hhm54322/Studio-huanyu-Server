@@ -8,7 +8,7 @@ import type { Evidence } from './catalog.js'
 import { coversPathway, courseLabels, courseSource, hasCourseReceipt, reviewedPackage } from './internationalCart.js'
 import { shortVisitAllowance, standardLiving } from './living.js'
 import { cellReview } from './cellScope.js'
-import { cellConsultation, clinicLabel } from './cellVisit.js'
+import { cellConsultation, singleCellVisit } from './cellVisit.js'
 import {programmeExample} from './planningSources.js'
 import { cart } from './projects.js'
 import { storedCourse,storedCellReferences } from './references.js'
@@ -145,7 +145,7 @@ export function restoreCourseQuote(report:GeneratedReport,lang:string,extra:Ref[
   const profile=cellReview(request,input?.dateOfBirth)
   const receipt=e?.budgetBasis
   const previousVisit=!!receipt?.source&&['imsBlood','imsLymphoma'].includes(receipt.source)&&
-    (b.standard===clinicLabel(lang)||receipt.kind==='posted'&&profile?.listing===receipt.source&&
+    (singleCellVisit(report)||receipt.kind==='posted'&&profile?.listing===receipt.source&&
       b.singlePlan&&b.schedule?.reviewOnly&&b.medical.length===1&&
       e?.references?.some(ref=>ref.id===receipt.source&&ref.digest===receipt.digest))
   const previousPackage=b.standard===courseLabels(lang).service && e?.budgetBasis?.source===courseSource

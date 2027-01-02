@@ -113,3 +113,11 @@ test('study selection uses the chosen arch protocol, not the department or alter
       .some(s => s.country === 'US'), false)
   }
 })
+
+test('saved flags, labels and monetary text cannot exempt a clinician name from masking',()=>{
+  const raw={aning:{budget:{planComparison:'请找程合医生咨询疗程费用',costAdvice:'Ask Dr. Ann Lin about the visit.',
+    medical:[]},pricing:{assessment:{planning:{role:'conditional-self-pay'}}}}}
+  const view=freeView(raw,'zh',['程合','Ann Lin'])
+  assert.doesNotMatch(JSON.stringify(view),/程合|Ann Lin/)
+  assert.match(JSON.stringify(view),/专科医生/)
+})

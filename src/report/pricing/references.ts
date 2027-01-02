@@ -1,4 +1,4 @@
-import {readRelmaNotice,relmaPage,relmaRate} from './relmaNotice.js'
+import {readRelmaNotice,relmaPage,relmaRate,publishedRelmaComponent} from './relmaNotice.js'
 import { oropharyngealCancer, paediatricRequest } from './serviceTopics.js'
 import { metabolicReferral, specialtySubject } from '../clinicalIntent.js'
 import { evidence } from './catalog.js'
@@ -142,6 +142,7 @@ const monitors = {
     en: 'China 2015–19 trial with free CAR-T product, 34 non-Hodgkin lymphoma patients. Median inpatient cost USD 5,707. Never use as a full quote or add to a commercial product price',
   },
   shRelmaIntl: {
+    component:publishedRelmaComponent,
     facts:['delivery', 'contact'] as const,
     url: relmaPage,
     // A drug bulletin may be requested by the verified patient intake.
@@ -688,6 +689,20 @@ export function referenceVersion(v:Ref){
 export function storedComparison(id:ComparisonSource){
   if(process.env.REPORT_PRICE_LOOKUP==='false')return
   return store.local(id)??undefined
+}
+// Only a registered source with an active, international self-pay
+// component can initiate a separate, conditional cost example. Never
+// infer a published charge from a recommendation or a search result.
+export function publishedComponents(){
+  if(process.env.REPORT_PRICE_LOOKUP==='false')return []
+  const day=new Date(Date.now()+28800000).toISOString().slice(0,10)
+  return monitorIds.flatMap(id=>{
+    const adapter=monitors[id]
+    if(!('component' in adapter))return []
+    const local=store.local(id)
+    const value=local&&adapter.component(local,day)
+    return value?[value]:[]
+  })
 }
 export function storedCellReferences(id:'imsBlood'|'imsLymphoma',withProduct=false){
   if(process.env.REPORT_PRICE_LOOKUP==='false')return []

@@ -729,9 +729,12 @@ export async function auditGuide(
       (zh
         ? '账单和行程表负责金额和时长。不要把表中数值写入其他段落。各条答复、图注和步骤各有用途，不要用同一句替换多项。'
         : 'Keep amounts and durations in the bill and itinerary. Do not copy figures into prose or reuse one sentence for different answers, captions or steps.'),
-      task==='retry' && (zh
-        ? '上次回复格式有误。只复核当前小组，直接给出改文。仅在能定位问题却完全无法提供改文时，改用 {"flagged":[有疑问的原编号]}。'
-        : 'The previous response was unusable. Review this smaller group directly. Only if you find an error but cannot supply any correction, return {"flagged":[original IDs needing review]} instead.'),
+      task==='retry' ? (zh
+        ? '只定位错误，不改写。逐行核对后只返回 {"flagged":[需要更正的原始整数编号]}。每个问题编号只列一次。全部正确时返回 {"flagged":[]}。不得返回说明、正文或其他键。'
+        : 'Identify errors only. Do not rewrite. After checking every line return a single JSON object with only the key "flagged". Its value must be an array of original integer IDs that need correction. If every line is correct return {"flagged":[]}. No prose, reasons or extra keys.') :
+      task==='screen' ? (zh
+        ? '逐行明确表决。仅返回 {"confirmed":[准确的原始整数编号],"flagged":[需更正的原始整数编号]}。每个原始编号必须出现且只能出现一次。不改写，不输出原因。'
+        : 'Check each ID explicitly. Return only {"confirmed":[IDs accurate as written],"flagged":[IDs requiring changes]}. Include every original integer ID exactly once across the two arrays. No prose or edits.') :
       task==='replace' ? (zh
           ? '只返回 {"edits":[{"id":整数,"text":"更正后正文"}],"confirmed":[复查后确认原文准确的整数编号]}。每个待复核编号必须且只能出现在一个数组中一次。不得省略，不写原因，不抄原句。'
           : 'Return only {"edits":[{"id":integer,"text":"corrected sentence"}],"confirmed":[integer IDs verified accurate as written]}. Include every required ID exactly once, in one array only. No missing IDs, echoes, explanations or prefixes.')
@@ -804,7 +807,7 @@ export async function auditGuide(
                           }
                         : facts,
                 reviewLines: batch,
-                requiredDecisionIds:task==='replace'?batch.map(([id])=>id):undefined,
+                requiredDecisionIds:task==='replace'||task==='screen'?batch.map(([id])=>id):undefined,
                 previous: previous.length ? previous.filter(([i])=>batch.some(([id])=>id===i)) : undefined,
                 keep: keep.length ? keep.filter(relevant) : undefined,
                 errors:errors.filter(relevant),

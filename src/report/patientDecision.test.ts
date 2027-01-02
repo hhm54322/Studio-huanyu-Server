@@ -598,6 +598,8 @@ test('remove author-only instructions while keeping clinical limits and useful r
     ['Describe the alternative according to actual billing scope: No follow-up visits are included.','No follow-up visits are included.'],
     ['如有影像可提供，便于比较变化；未上传时不得声称已读取。','如有影像可提供，便于比较变化。'],
     ['单凭影像不能排除转移，不推断国籍收入。','单凭影像不能排除转移。'],
+    ['The specialist reviews the scans. Keep reported symptoms separate from confirmed findings, and do not infer a stage from the information provided.','The specialist reviews the scans.'],
+    ['Ask about the options. Do not infer a diagnosis from the input.','Ask about the options.'],
     ['Bring prior films if available. Do not claim to have read the upload.','Bring prior films if available.'],
     ['Traga o último laudo, se tiver; não inferimos nacionalidade, renda ou seguro.','Traga o último laudo, se tiver.'],
     ['Jika ada, bawa hasil rontgen; jangan menyimpulkan pendapatan pasien.','Jika ada, bawa hasil rontgen.'],

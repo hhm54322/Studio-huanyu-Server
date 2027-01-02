@@ -110,6 +110,30 @@ export const tariff = z.object({
 })
 export type Tariff = z.infer<typeof tariff>
 export const evidence = z.object({
+  // Computed from the final bill only. Public projections, model prompts
+  // and reusable narrative drafts never contain this private ledger.
+  assessment:z.object({
+    version:z.literal(1),basis:z.enum(['order','schedule','tariff','ceiling','published-reference','observed','illustration','mixed','subtotal']),
+    fingerprint:z.string().regex(/^[0-9a-f]{64}$/),service:z.enum(['visit','assessment','treatment','unspecified']),
+    channel:z.enum(['ordinary','premium','insurance','unspecified']),
+    planning:z.object({
+      role:z.enum(['conditional-self-pay','historical-example']),scope:z.string(),record:z.string(),
+      currency:z.enum(['CNY','USD']),amount:z.tuple([z.number().positive(),z.number().positive()]),
+      unit:z.literal('course'),quantity:z.literal(1),source:z.string(),authority:z.string(),duration:z.number().int().positive().optional(),
+      conditional:z.object({source:z.string(),digest:z.string(),terms:z.string(),scope:z.string(),receipt:z.string(),
+        product:z.number().positive(),services:z.tuple([z.number(),z.number()]),duration:z.number().int().positive(),
+        amount:z.tuple([z.number(),z.number()])}).optional(),
+    }).optional(),
+    rows:z.array(z.object({
+      index:z.number().int().nonnegative(),identity:z.string(),role:z.enum(['order','schedule','tariff','ceiling','published-reference','observed','illustration','unpriced']),
+      source:z.string().optional(),digest:z.string().optional(),
+    })),
+    checks:z.array(z.object({
+      index:z.number().int(),source:z.string(),method:z.string(),unit:z.string(),reason:z.string(),
+      count:z.number().optional(),finding:z.string().optional(),digest:z.string().optional(),
+    })),
+    historic:z.array(z.object({kind:z.string(),sources:z.array(z.string()),resolution:z.string(),candidates:z.array(z.string()).optional()})),
+  }).optional(),
   exchange: exchangeSchema.optional(),
   primaryReceipts:z.array(z.object({
     index:z.number().int().nonnegative(),item:z.string(),id:z.string(),unit:z.string(),

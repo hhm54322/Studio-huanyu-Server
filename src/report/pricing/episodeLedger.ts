@@ -41,7 +41,14 @@ export function beamCharges(match:Match,zh:boolean):Care|undefined {
   const [position,plan,supplement,verification,delivery]=sheet.amounts
   const irradiation=extendedCharge([delivery,delivery],quantity)
   if(!irradiation)return
-  basis.lines=radiationRows.map(([code],i)=>({code,rate:sheet.amounts[i],quantity:i===4?quantity:[1,1]}))
+  // The base planning code and its IMRT supplement form one patient line.
+  const simulation=zh?'放疗模拟定位':'CT simulation'
+  const planning=zh?'调强放疗计划制定':'IMRT planning'
+  const quality=zh?'放疗计划验证':'Plan verification'
+  const treatment=zh?'光子调强放疗照射':'IMRT delivery'
+  const items=[simulation,planning,planning,quality,treatment]
+  basis.lines=radiationRows.map(([code,,unit],i)=>({code,item:items[i],unit,url:sheet.url,
+    checkedAt:sheet.checkedAt,digest:sheet.digest,rate:sheet.amounts[i],quantity:i===4?quantity:[1,1]}))
   const n=[...new Set(quantity)].join('–')
   const priced=(item:string,value:number|Pair,note:string):Line=>({item,note,billing:'separate',
     cny:typeof value==='number'?[value,value]:value})
@@ -53,10 +60,10 @@ export function beamCharges(match:Match,zh:boolean):Care|undefined {
     standardNote:zh?'以上海新华医院普通部为例，计入一次模拟定位、一套调强计划、一次验证和'+n+'次基础照射。':
       'At the standard rates of Xinhua Hospital in Shanghai, this includes one simulation, one IMRT plan, one verification and '+n+' radiation sessions.',
     medical:[
-      priced(zh?'放疗模拟定位':'CT simulation',position,zh?'一次常规定位，含体位固定。':'One standard simulation, including positioning.'),
-      priced(zh?'调强放疗计划制定':'IMRT planning',design,zh?'一套计划，已含调强计划加收。':'One treatment plan, including the IMRT supplement.'),
-      priced(zh?'放疗计划验证':'Plan verification',verification,zh?'按一次计划验证计算。':'One check of the treatment plan.'),
-      priced(zh?'光子调强放疗照射':'IMRT delivery',irradiation,zh?'按'+n+'次照射估算，实际次数由放疗科医生确定。':
+      priced(simulation,position,zh?'一次常规定位，含体位固定。':'One standard simulation, including positioning.'),
+      priced(planning,design,zh?'一套计划，已含调强计划加收。':'One treatment plan, including the IMRT supplement.'),
+      priced(quality,verification,zh?'按一次计划验证计算。':'One check of the treatment plan.'),
+      priced(treatment,irradiation,zh?'按'+n+'次照射估算，实际次数由放疗科医生确定。':
         'Based on '+n+' sessions. Your radiation oncologist will confirm your schedule.'),
     ],
     limits:zh?'门诊、分期检查、影像引导等加收项目、治疗期间的支持和住院费另计。':

@@ -20,6 +20,8 @@ import { orderKind } from '../report/pricing/orderMatch.js'
 import { reportedRate } from '../report/pricing/visitProof.js'
 import { storedComparison } from '../report/pricing/references.js'
 import { hasVisitMarket, visitMarkets, visitOffer } from '../report/pricing/overseasVisits.js'
+import { planningIntent } from '../report/pricing/planScope.js'
+import { treatmentExample } from '../report/pricing/estimateWording.js'
 import { matchedSelfPay } from '../report/routeReview.js'
 
 const id = z.string().min(1)
@@ -29,7 +31,7 @@ const line = z.object({item:id,cny:pair.nullable()}).passthrough()
 const valid = z.object({aning:z.object({budget:z.object({
   standard:id,medical:z.array(line).nonempty(),living:z.array(line).length(4),extras:z.array(line).optional(),
 })})})
-const rows = z.array(z.object({id,locale:lang,report:z.custom<GeneratedReport>(x=>valid.safeParse(x).success)})).nonempty()
+const rows = z.array(z.object({id,locale:lang,request:z.string().optional(),report:z.custom<GeneratedReport>(x=>valid.safeParse(x).success)})).nonempty()
 const load = (name:string)=>JSON.parse(readFileSync(name,'utf8'))
 const inputs = rows.parse(load(process.argv[2]))
 const publicRows = rows.parse(load(process.argv[3]))
@@ -60,7 +62,7 @@ function matchesIssuer(route:Row,locale:Locale){
 }
 // Only exact reproductions of a bill or of an independently linked,
 // non-billed line are allowed. Blank the price text before reconstruction.
-function narrativePrices(internal:GeneratedReport,visible:GeneratedReport['aning'],locale:Locale){
+function narrativePrices(request:string|undefined,internal:GeneratedReport,visible:GeneratedReport['aning'],locale:Locale){
   const raw=internal.aning,b=visible.budget
   const bad:string[]=[]
   const fields=[b.standardNote,visible.world.warning,...visible.world.interpretation.slice(1),
@@ -84,7 +86,13 @@ function narrativePrices(internal:GeneratedReport,visible:GeneratedReport['aning
         !same(raw.world.routes.map(r=>[r.local,r.usd,r.currency,r.visitQuote]),
           visible.world.routes.map(r=>[r.local,r.usd,r.currency,r.visitQuote])))bad.push('unreconciled comparison price')
   }
-  if(b.costAdvice&&hasInlineAmount(b.costAdvice)){
+  const proof=raw.pricing?.assessment?.planning
+  if(proof){
+    const intent=planningIntent(request||internal.need||'')
+    const text=intent&&(locale==='en'||locale==='zh')&&treatmentExample(intent,locale,b.medical.length===1)
+    if(!text||!same(proof,text.proof)||b.planComparison!==text.preview||b.costAdvice!==text.coverage||
+       b.alternativeCny||!(b.schedule?.reviewOnly||raw.pricing?.assessment?.service==='visit'))bad.push('unreconciled conditional estimate')
+  }else if(b.costAdvice&&hasInlineAmount(b.costAdvice)){
     const basis=raw.pricing?.budgetBasis
     const kind=orderKind(basis?.source)
     const order=kind&&clinicOrder({kind},locale==='zh')
@@ -95,7 +103,7 @@ function narrativePrices(internal:GeneratedReport,visible:GeneratedReport['aning
   return bad
 }
 const summary = {reports:inputs.length,complete:0,partial:0,confirmed:0,conditional:0,outsideStage:0,disclosed:0,foreign:0,targets:targets.length,errors:0}
-for (const {id,locale,report} of inputs) {
+for (const {id,locale,report,request} of inputs) {
   const result=views.get(id)
   if(!result || result.locale!==locale)throw Error('Language or case mismatch')
   const errors = new Set<string>()
@@ -114,7 +122,7 @@ for (const {id,locale,report} of inputs) {
   }
   const narrative=[b.costAdvice,b.standardNote,a.world?.warning,...(a.world?.interpretation??[]),
     ...(a.team?.hospitals??[]).map(h=>h.profile)]
-  for(const label of narrativePrices(report,a,locale))errors.add(label)
+  for(const label of narrativePrices(request,report,a,locale))errors.add(label)
   if([...narrative,...(b.reminders??[]),a.team?.quoteNote,a.team?.costFactors,b.next,...(b.guide?.faq??[]).map(pair=>pair[1])]
     .some(s=>s && (precisionClaim.test(s) || unprovenPriceBasis.test(s))))errors.add('unsupported price claim')
   const receipts=report.aning.pricing?.optionalPrices ?? []
@@ -124,7 +132,7 @@ for (const {id,locale,report} of inputs) {
      !same(internal.alternativeCny,b.alternativeCny))errors.add('altered ledger')
   if(!b.schedule?.dailyLiving || b.living.some(r=>!r.cny))errors.add('incomplete daily costs')
   if(b.patientReminders?.length!==3 || !same(b.reminders,b.patientReminders))errors.add('notes')
-  if(a.pricing?.records || a.pricing?.optionalPrices || a.pricing?.scenarios)errors.add('private ledger exposed')
+  if(a.pricing?.assessment || a.pricing?.records || a.pricing?.optionalPrices || a.pricing?.scenarios)errors.add('private ledger exposed')
   if(!total(b.medical)){
     summary.partial++
     if(!b.medical.some(r=>r.cny) || report.aning.pricing?.budgetBasis?.kind!=='partial' ||

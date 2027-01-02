@@ -457,3 +457,46 @@ test('an explicit successful envelope may wrap a verdict, ambiguity cannot becom
     assert.equal(draft.opening,unchanged)
   }
 })
+
+test('format-only echoes require the exact position, original text and unique matching ID',async()=>{
+  const rows=[[4,'faq.1.0','When?'],[5,'faq.1.1','Come back.']] as const
+  for(const candidate of [
+    {result:{corrections:[{lineId:5,position:'faq.1.1',original:'Come back.',newText:'Ask about return dates.'}]}},
+    {edits:[[5,'faq.1.1','Ask about return dates.']]},
+    {status:'success',edits:{5:{replacement:'Ask about return dates.'}}},
+    {edits:{id:5,corrected_text:'Ask about return dates.'}},
+  ]){
+    const pass=new ReviewPass([...rows],false)
+    assert.deepEqual(await pass.collect(async()=>JSON.stringify(candidate)),[{id:5,text:'Ask about return dates.'}])
+  }
+  for(const wrong of [
+    {edits:[[5,'faq.1.0','Wrong field']]},{edits:[],flagged:[4]},
+    {edits:[{id:5,originalText:'Changed.',text:'Wrong field'}]},
+    {success:false,edits:[]},{edits:{5:{id:4,text:'Unclear.'}}},
+    {corrections:[],edits:[{id:4,text:'Unclear.'}]},{error:'refused',edits:[]},
+  ]){
+    const pass=new ReviewPass([...rows],false)
+    await assert.rejects(pass.collect(async()=>JSON.stringify(wrong)),/shape/)
+  }
+})
+test('after two malformed envelopes switch tasks, require all decisions and retain the successful batches',async()=>{
+  for(const lang of ['en','zh'] as const){
+    const rows=Array.from({length:128},(_,i)=>[i,'group.'+i,lang==='en'?'Check the dates.':'请确认就诊时间。'] as const)
+    const pass=new ReviewPass(rows,true)
+    const tasks:string[]=[]
+    const run=()=>pass.collect(async (batch,task)=>{
+      tasks.push(task)
+      if(tasks.length<=2)return '{"status":"bad response"}'
+      if(task==='screen')return JSON.stringify({confirmed:batch.map(v=>v[0]),flagged:[]})
+      if(task==='retry')return '{"flagged":[]}'
+      return '{"edits":[]}'
+    })
+    await assert.rejects(run(),/shape/)
+    await assert.rejects(run(),/shape/)
+    assert.deepEqual(await run(),[])
+    assert.deepEqual(tasks,['review','retry','screen','screen','retry','review'])
+  }
+  const pass=new ReviewPass([[0,'a','x'],[1,'b','y']],false)
+  for(const bad of ['{}','{"status":"ok"}','{"confirmed":[0],"flagged":[]}'])
+    await assert.rejects(pass.collect(async()=>bad),/shape/)
+})

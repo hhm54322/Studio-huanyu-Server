@@ -1,3 +1,4 @@
+import {alignEstimateNarrative} from './pricing/estimateNarrative.js'
 import {renderSeparateQuote} from './pricing/planView.js'
 import {explainCellVisit} from './pricing/cellVisit.js'
 import {alignBillNarrative,alignTreatmentCharges,alignMedicationWindow} from './treatmentCharges.js'
@@ -78,6 +79,7 @@ export function applyPatientContent(report: GeneratedReport, locale: string, vol
     if(locale==='zh'||locale==='en'){
       alignTravelParty(b,locale,request)
       alignBillNarrative(b,locale)
+      alignEstimateNarrative(b,locale,report.aning.pricing)
       alignMedicationWindow(b,locale)
     }
     showStudyPhase(report,locale,references,request,input?.dateOfBirth,input?.gender)
@@ -96,7 +98,7 @@ export function applyPatientContent(report: GeneratedReport, locale: string, vol
       alignOrderGuidance(report,locale,request||'')
       particleQuestion(report.aning,locale,request||'')
       if(!input?.hasRecords&&!report.aning.alert&&visitStage(b)==='consultation')
-        renderSeparateQuote(b,locale,request||'')
+        renderSeparateQuote(b,locale,request||'',input?.dateOfBirth)
       compactPlanExplanation(b)
       if(edentulousSite(request||'',b.standard)){
         for(const role of report.aning.team.roles??[]){

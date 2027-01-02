@@ -1,3 +1,4 @@
+import {episodeId,collectEpisode} from './episodeSource.js'
 import {createHash} from 'node:crypto'
 import {collectSchedules,scheduleIds} from './publicTariffs.js'
 import {wholeSources} from './wholeSources.js'
@@ -34,6 +35,15 @@ const sources={
     markers:['复旦大学附属中山医院','财务接受说明','国际医疗部'],
     passages:{billing:['财务人员在治疗方案确立后将为您估算费用','费用类型','医院费用是指','医生费用是指','初步评估后']},
   },
+  jhInpatientScope:{
+    url:'https://www.jiahui.com/en/service/19',
+    markers:['Jiahui International Cancer Center','Jiahui International Hospital'],
+    passages:{
+      billing:['a dedicated CAR-T ward','drug expenses and non-drug expenses',
+        'Payment for the CAR-T therapy program at Jiahui International Cancer Center','commercial insurance or self-pay'],
+      inpatient:['Inpatient ward (all single rooms)','a dedicated isolation ward for CAR-T therapy (equipped with laminar flow beds)'],
+    },
+  },
   internationalEstimate:{
     url:'https://www.jiahui.com/en/service/36',
     markers:['Jiahui International Hospital','International Office','Cancer Center (including CAR-T)'],
@@ -41,7 +51,7 @@ const sources={
   },
 } as const
 const termsIds=Object.keys(sources)
-export const researchIds=[...termsIds,...scheduleIds]
+export const researchIds=[...termsIds,...scheduleIds,episodeId]
 type Source=keyof typeof sources
 export type Publication={id:Source;url:string;digest:string;checkedAt:string;sections:Record<string,string>}
 function digestOf(id:Source,sections:Record<string,string>){
@@ -70,6 +80,10 @@ export function readTerms(id:Source,doc:string,checkedAt:string):Publication|nul
   const record={id,url:source.url,digest:digestOf(id,sections),checkedAt,sections}
   return valid(id,record)?record:null
 }
+export function serviceTerms(id:Source){
+  if(process.env.REPORT_PRICE_LOOKUP==='false')return
+  return store.local(id)??undefined
+}
 export function termsFor(intent:Intent){
   if(process.env.REPORT_PRICE_LOOKUP==='false'||intent.treatment!=='CAR-T'||intent.context.historical)return []
   return termsIds.flatMap(id=>{
@@ -80,6 +94,7 @@ export function termsFor(intent:Intent){
 export async function collectResearch(ids:readonly string[]=researchIds,get=publicDocument){
   const updated:string[]=[]
   const local=collectSchedules(ids,get)
+  const cases=ids.includes(episodeId)?collectEpisode(get):[]
   for(const name of termsIds.filter(v=>ids.includes(v))){
     const id=name as Source
     const result=await store.refresh(id,async()=>{
@@ -88,7 +103,7 @@ export async function collectResearch(ids:readonly string[]=researchIds,get=publ
     },v=>v.digest)
     if(result)updated.push(id)
   }
-  return updated.concat(await local)
+  return updated.concat(await local,await cases)
 }
 
 // A dated programme example is not a current quote. Its price table does

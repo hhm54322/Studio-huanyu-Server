@@ -1,7 +1,7 @@
 import { clinicalResource } from './clinicalResources.js'
 import { clinicalService } from './serviceEvidence.js'
 import {serviceInquiry} from '../briefCatalogue.js'
-import { outsideGeneralClinic } from './selfPay.js'
+import {chargeBoundary,compareTariff,type Plan} from './estimateScope.js'
 import { consultationTopic } from '../consultationTopics.js'
 import { scoringService } from '../comparisonScope.js'
 import { isConsultationDepartment, isVisitListing } from './internationalVisits.js'
@@ -28,34 +28,18 @@ export function charge(t: Tariff, count: number) {
     ? t.amount
     : Math.min(t.cap ?? Infinity, t.amount + (units - 1) * (t.next ?? t.amount))
 }
-// No pooling different payers or regions. Compare the model's isolated beam line
-// against each independent schedule; never compare a full invoice to a unit tariff.
-export function checkLine(row: PriceRow, count: number | undefined, e: Evidence) {
-  if (
-    !imrt.test(row.item) ||
-    /计划|定位|化疗|套餐|含加收|图像引导|planning|simulation|chemo|bundle|IGRT/i.test(row.item) ||
-    !row.cny
-  )
-    return []
-  const amount = row.cny
-  const results = e.records
-    .flatMap((r) =>
-      r.items
-        .filter((i) => i.method === 'imrt')
-        .map((i) => {
-          if (!count && !i.maxUnits) return null
-          const value = charge(i, count ?? i.maxUnits!)
-          return {
-            id: r.id,
-            value,
-            above: amount[0] > value,
-            below: !!count && amount[1] < value,
-          }
-        }),
-    )
-    .filter((r) => r !== null)
-  return results
+// Comparisons require the scope of the order as well as a quantity.
+// Returning an empty list does not mean that the amount was validated.
+export function checkLine(row:PriceRow,count:number|undefined,e:Evidence,plan:Plan={standard:''}){
+  return e.records.flatMap(r=>r.items.flatMap(t=>{
+    if(r.id!==t.source||t.method!=='imrt')return []
+    const comparison=compareTariff(t,{...plan,imrtSessions:count},row)
+    if(!comparison.value||!row.cny)return []
+    return [{id:r.id,value:comparison.value,above:row.cny[1]>comparison.value,
+      below:!t.maxUnits&&!t.cap&&row.cny[0]<comparison.value}]
+  }))
 }
+
 // Evidence and data-quality flags stay structured. Never append a second
 // set of instructions, URLs or historical tariffs to the patient's reminders.
 export function attachEvidence(report: Report, raw: Evidence, request = '', disease = '') {
@@ -162,11 +146,10 @@ export function attachEvidence(report: Report, raw: Evidence, request = '', dise
   }
   report.pricing = e
   for (const row of b.medical) {
-    const refs = checkLine(row, b.imrtSessions ?? undefined, e)
+    const refs = checkLine(row, b.imrtSessions ?? undefined, e,b)
     if (!refs.length) continue
     const diff = refs.filter((x) => x.above || x.below)
-    if (diff.length || (!b.imrtSessions && row.cny && refs.some((x) => row.cny![1] > x.value)))
-      e.flags.push('imrt_difference:' + (diff.length ? diff : refs).map((x) => x.id).join(','))
+    if(diff.length)e.flags.push('scoped_price_change:imrt:'+diff.map(x=>x.id).join(','))
   }
   const drugRecords = records.filter((r) =>
     r.items.some((i) => i.method === 'axi' || i.method === 'relma'),
@@ -175,31 +158,15 @@ export function attachEvidence(report: Report, raw: Evidence, request = '', dise
   return report
 }
 
-function sameService(t:Tariff, scope:string, item:string) {
-  if (!Object.hasOwn(serviceMethods,t.method)) return true
-  const active=scope.replace(/(?:排除|不含|不包括|excludes?|excluding|não inclui|tidak termasuk)[^。；;.]*|非(?:常规)?(?:特需|国际部)/gi,'')
-  if (outsideGeneralClinic(active, item)) return false
-  if (/[+＋、]|联合|含其他|连同|组合|套餐|多学科|方案讨论|病理|第二意见|(?:\band\b|\bor\b|\bou\b|\bdan\b|\batau\b|\bcom\b)|combined|multidisciplin|second opinion|pendapat kedua|opini kedua|segunda opinião/i.test(item)) return false
-  switch (t.source) {
-    case 'bjVisit':
-      return /北京|Beijing/i.test(active) &&
-        /普通门诊|普通部|general outpatient|ordinary department|consulta geral|rawat jalan umum|pesakit luar biasa/i.test(active) &&
-        !/专家|主任|知名|specialist|especialista|pakar/i.test(item)
-    case 'linshu': return /临沭县人民医院|Linshu County People/i.test(active)
-    case 'nkOps': return /在昌省直|南昌省直|Nanchang.{0,30}provincial/i.test(active)
-    default: return false
-  }
-}
-
 // A package estimate can exceed a component. Compare only detached service
 // lines and label the scope difference, never substitute the public amount.
 export function auditComponents(
-  b: Pick<Report['budget'], 'medical' | 'standard'> & Partial<Pick<Report['budget'],'standardNote'>>,
+  b: Pick<Report['budget'], 'medical' | 'standard'> & Partial<Pick<Report['budget'],'standardNote'|'imrtSessions'>>,
   e: Evidence,
   locale: string,
 ) {
   const zh = locale === 'zh'
-  const charges = e.records.flatMap((r) => r.items.filter((i) => i.currency === 'CNY'))
+  const charges = e.records.flatMap((r) => r.items.filter((i) => i.source===r.id && i.currency === 'CNY'))
   for (const row of b.medical) {
     // Planning, workup and consultations cannot be checked against a treatment tariff.
     if (
@@ -208,12 +175,14 @@ export function auditComponents(
       )
     )
       continue
-    const basis = [b.standard,b.standardNote,row.item,row.note].join(' ')
     if (
       b.medical.length === 1 &&
       row.cny &&
       charges.some((i) => {
-        if (!sameService(i,basis,row.item) || (i.method==='visit' && eligible('visit',row.item))) return false
+        if (i.method==='visit'||i.method==='imrt')return false
+        // A single fee purporting to cover an entire episode is screened
+        // even when it is NOT eligible for a rate comparison.
+        if(Object.hasOwn(serviceMethods,i.method)&&!eligible(i.method as keyof typeof serviceMethods,row.item))return false
         const matches =
           i.method in methods
             ? applies(i.method as keyof typeof methods, b.standard + ' ' + row.item)
@@ -236,61 +205,12 @@ export function auditComponents(
       /住院|打包|套餐|含麻醉|综合|全程|材料|耗材|implant|package|bundle|admission/i.test(row.item)
     )
       continue
-    const line = row.item
-    const beam = proton.test(line) || carbon.test(line)
-    const refs = charges.filter((i) => {
-      if (beam)
-        return (
-          !/含.{0,18}(定位|计划|复查|住院)|includes?.{0,35}(planning|admission|follow-up)/i.test(row.note) &&
-          i.cap &&
-          (i.method === 'proton' ? proton.test(line) : i.method === 'carbon' && carbon.test(line))
-        )
-      if (i.method === 'fusion' || i.method === 'decompression') {
-        if (!/在昌省直|南昌省直|Nanchang.{0,30}provincial/i.test(basis) ||
-            !/手术费|手术$|surgery|operation/i.test(line)) return false
-        if (i.method === 'decompression' && /融合|fusion/i.test(line)) return false
-        return applies(i.method, b.standard + ' ' + line) && methods[i.method][2].test(line)
-      }
-      if (i.method === 'axi' || i.method === 'relma') {
-        if (
-          !/药品|产品费|制剂|药费|阿基仑赛|瑞基奥仑赛|drug|product|axicabtagene|relmacabtagene/i.test(
-            line,
-          )
-        )
-          return false
-        return applies(i.method, line + ' ' + b.standard)
-      }
-      if (i.method === 'archPlacement' || i.method === 'fixedReconstruction') {
-        if (!/公立|public hospital|hospital público|hospital awam|rumah sakit umum/i.test(basis)) return false
-        if (!/半口|全颌|全牙弓|单颌|全弓|all[ -]?on|full[ -]arch/i.test(b.standard + ' ' + line))
-          return false
-        return i.method === 'archPlacement'
-          ? /植入手术费|种植手术费|placement fee/i.test(line)
-          : /固定咬合重建费|fixed reconstruction fee/i.test(line)
-      }
-      if (Object.hasOwn(serviceMethods, i.method))
-        return (
-          eligible(i.method as keyof typeof serviceMethods, line) &&
-          sameService(i,basis,line)
-        )
-      if (i.method === 'largeJoint')
-        return /在昌省直|南昌省直|Nanchang.{0,30}provincial/i.test(basis) && /手术费|surgery fee/i.test(line) && applies('largeJoint', line)
-      return false
-    })
-    if (refs.length)
-      e.flags.push(
-        'public_component_compared:' +
-          b.medical.indexOf(row) +
-          ':' +
-          refs.map((i) => i.source + '.' + i.code).join(','),
-      )
-    const outside = refs.filter(
-      (i) => row.cny![0] > (i.cap ?? i.amount) || (!i.cap && row.cny![1] < i.amount),
-    )
-    if (!outside.length) continue
-    e.flags.push('component_difference:' + outside.map((i) => i.source + '.' + i.code).join(','))
-    // A comparison flag is for internal review. It cannot establish
-    // either a patient-specific surcharge or a replacement quote.
+    for(const charge of charges){
+      if(charge.method==='imrt'||chargeBoundary(charge,b,row)!=='compatible')continue
+      const result=compareTariff(charge,b,row)
+      if(!result.finding)continue
+      e.flags.push('scoped_component:'+b.medical.indexOf(row)+':'+charge.source+'.'+charge.code+':'+result.finding)
+    }
   }
   if (!hasCourseReceipt(b,e,locale) && ensureCellProduct(b,locale) && !e.flags.includes('drug_cost_unconfirmed'))
     e.flags.push('drug_cost_unconfirmed')
@@ -337,7 +257,9 @@ export function guardTotals(b: Report['budget'], w: Report['world'], e: Evidence
       : applies(item.method as keyof typeof methods, plan)
   const promoted = (range: number[], currency: string, plan: string) => {
     const amounts = components
-      .filter((i) => i.currency === currency && matches(i, plan) && i.method!=='visit' && sameService(i,plan,plan))
+      .filter((i) => i.currency === currency && matches(i, plan) && i.method!=='visit' && (
+        !Object.hasOwn(serviceMethods,i.method)||chargeBoundary(i,{standard:plan},
+          {item:plan,note:'',cny:[range[0],range[1]]})==='compatible'))
       .flatMap((i) => [i.amount, i.cap])
     return range.every((v) => amounts.includes(v))
   }

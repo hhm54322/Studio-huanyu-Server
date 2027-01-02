@@ -1,3 +1,4 @@
+import {reviewEstimate} from './pricing/estimateReview.js'
 import { completeTreatmentPlanning } from './pricing/feeCompletion.js'
 import { standardLiving } from './pricing/living.js'
 import { withoutGenericRequest } from './archiveStage.js'
@@ -900,6 +901,7 @@ export async function generateAning(
   describeItinerary(localized, input.locale)
   reconcileBillingNotes(localized.aning, input.locale)
   applyPatientContent(localized,input.locale,undefined,request,{...input.basicInfo,hasRecords:!!(input.parsedFiles.length || input.uploadedFiles.length)},prices.references)
+  if(localized.aning.pricing)reviewEstimate(localized.aning.budget,localized.aning.pricing,undefined,{request,locale:input.locale,birth:input.basicInfo.dateOfBirth})
   const previewPeople = (await partners).flatMap(m => {
     const hospitalIndex = h.hospitals.findIndex(row => row.name === m.hospital.name && row.city === m.hospital.city)
     return hospitalIndex < 0 ? [] : [{person:m.personId, hospitalIndex}]

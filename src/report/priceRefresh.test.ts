@@ -447,7 +447,7 @@ test('new sources must retain scope, dates, units and identity', () => {
   const budget = { standard: 'CAR-T 治疗', medical: [line('阿基仑赛药品费'), line('回输')] }
   const prices = evidence(row('whAxi', found))
   auditComponents(budget, prices, 'zh')
-  assert.ok(prices.flags.some((x) => x.includes('component_difference:whAxi')))
+  assert.ok(!prices.flags.some(x=>/component_difference|scoped_component/.test(x)))
   assert.equal(total(budget.medical), null)
   assert.ok(
     sectionConflict(
@@ -640,7 +640,8 @@ test('never compare evaluation or treatment planning against irradiation fees', 
     ].map(line),
   }
   auditComponents(b, e, 'zh')
-  assert.deepEqual(e.flags, ['public_component_compared:3:bj.fixture'])
+  assert.deepEqual(e.flags,[])
+  assert.deepEqual(b.medical.map(v=>v.cny),b.medical.map(()=>line('').cny))
 })
 
 test('study cohorts and non-comparable modalities remain distinct', () => {

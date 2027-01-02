@@ -119,6 +119,15 @@ export const visitAmount=(e?:EpisodeEvidence)=>{
     row.method==='visit' && row.unit==='case' && row.currency==='CNY' ? ref : undefined
 }
 export const routineVisitCopy=(lang:Language)=>instructions[lang]
+// The public maximum belongs to this one line, even when the rest of an
+// assessment consists of self-pay estimates without a named institution.
+export function publicVisitLine(e:EpisodeEvidence,line:{item:string;note:string;cny?:number[]|null;billing?:string}){
+  if(line.billing&&line.billing!=='separate')return
+  const tariff=visitAmount(e)
+  if(!tariff||!line.cny||line.cny.length!==2||
+     !Object.values(instructions).some(words=>line.item===words.visit&&line.note===words.fee))return
+  return line.cny.every(n=>n===tariff.items[0].amount)?tariff:undefined
+}
 function beijing(b:Pick<Episode,'medical'|'standard'|'standardNote'>) {
   const rows=b.medical?.filter(r=>visitTitle.test(r.item.trim()))
   return rows?.length===1 && routine.test([b.standard,b.standardNote,rows[0].item,rows[0].note].join(' ')) ? rows[0] : undefined

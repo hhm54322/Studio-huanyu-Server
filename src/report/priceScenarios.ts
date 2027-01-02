@@ -1,3 +1,4 @@
+import {separateVisit} from './pricing/separateVisit.js'
 import { applyVerifiedCharges } from './pricing/verifiedCharge.js'
 import { splitVisitTreatment } from './pricing/visitTreatment.js'
 import { separatePathCharges, separateDeclaredAlternative } from './pricing/exclusivePaths.js'
@@ -141,6 +142,7 @@ export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evi
   const labels = copy[locale as keyof typeof copy]
   const terms = billing[locale as keyof typeof billing]
   const records = evidence?.records ?? []
+  const limited=!evidence?.budgetBasis?.source&&separateVisit(b,locale)
   const notices = chargeCopy[locale as keyof typeof chargeCopy]
   const verified=evidence&&(locale==='zh'||locale==='en')&&applyVerifiedCharges(b,locale,need,evidence)
   const duplicateChoice = separateDeclaredAlternative(b)
@@ -260,7 +262,7 @@ export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evi
   const pack=evidence && pharmacyBill(b,evidence,need,locale)
   const stages=reconcileStages(b,lang,evidence,need)
   const consultation=priceConsultationBeforeSurgery(b,lang,need)
-  return !!(verified || incompatible || pack || quantityChanged || duplicateChoice || phasesSeparated || separatedPaths || zeroBased || consultation || inclusionsChanged || office || particles || stages || retired || course || joint || posted || repriced || before !== b.medical.length || changed || revised)
+  return !!(limited || verified || incompatible || pack || quantityChanged || duplicateChoice || phasesSeparated || separatedPaths || zeroBased || consultation || inclusionsChanged || office || particles || stages || retired || course || joint || posted || repriced || before !== b.medical.length || changed || revised)
 }
 
 export function describeDual(b: Quote, locale: string) {

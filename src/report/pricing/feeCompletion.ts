@@ -1,3 +1,4 @@
+import {publishedScenario} from './publishedExample.js'
 import { z } from 'zod'
 import { requestMedicalChatCompletion } from '../medicalLlmProvider.js'
 import { feeAccounting, onSuccessfulReport, recordSourceUse, safeFeeTask } from '../reportKnowledge.js'
@@ -210,6 +211,8 @@ export async function completeTreatmentPlanning(b:Base&{alternativeCny?:unknown}
     // updated publication reopens the correct gap without seeding the model.
     const observed=cell?.listing?storedCellReferences(cell.listing,cell.showDrug):e.references
     await planBudget(intent,chat,observed)
+    const example=publishedScenario(intent)
+    if(example)await planBudget(example.request,chat,[example.component])
   }
   // No special branch is allowed to skip the other missing lines.
   await completeFees(b,lang,need,e,chat,wholeQuote,later&&!receipt&&!research?b.disease:undefined)

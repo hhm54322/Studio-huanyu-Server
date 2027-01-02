@@ -787,7 +787,7 @@ export async function writePatientGuide(
       briefSafety(input.locale, context.urgent),
       outputLanguage(input.locale),
       ...(zh ? [
-        'caseFacts 仅为患者自述，区分分期与病理分级、已做与拟做、否认和家族史。遇到矛盾不新增结论。',
+        'caseFacts 仅为患者自述，区分分期与病理分级、已做与拟做、否认和家族史。遇到矛盾不新增结论。直接回答患者，不复述写作要求，不让患者执行推断或审稿指令。',
         history.noSpecimen && '未取得组织，切片复阅或病理会诊不适用于当前就诊。只讨论当前可用资料或以后取材的条件。',
         '按requiredJSON的键、结构和条数返回完整对象。将省略号替换成短句。涉及原有医学编号、病变节段或病理评分时，保留原有字母、数字、符号和顺序，不猜分期。不添加数值、价格、日期、时长、百分比或链接，不给出行或返程许可。',
         safety
@@ -798,10 +798,10 @@ export async function writePatientGuide(
         round && '只修复本次请求的字段，不返回其他段落。',
       ] : [
         'Respect the reported stage, prior and proposed care, comorbidities and explicit negatives in caseFacts. Explain each clinical decision using its own criteria. Do not resolve contradictions by guessing.',
-        'Return one JSON object following requiredJSON exactly. Use each requested key and array size. Write a short string for each scalar. Preserve the letters, digits, separators and order of clinical identifiers, anatomical levels and pathology grades as reported. Do not infer a stage or add figures, durations, dates, percentages or links. Do not give travel clearance.',
+        'Return one JSON object following requiredJSON exactly. Use each requested key and array size. Write a short string for each scalar. Preserve the letters, digits, separators and order of clinical identifiers, anatomical levels and pathology grades as reported. Leave unreported clinical stages unspecified. Omit new figures, durations, dates, percentages and links. Travel decisions stay with the doctor. Speak to the patient. Never repeat writing rules, tell the reader how to interpret the input or instruct them to infer a diagnosis.',
         safety
           ? 'Explain how to find the appropriate specialty for the complaint. No promotion.'
-          : 'An initial enquiry does not require records or tests. An assessment of existing records excludes repeat tests unless listed. Describe interpreter and booking support as help to request, never a hospital guarantee.',
+          : 'An initial enquiry does not require records or tests. An assessment of existing records excludes repeat tests unless listed. Patients can ask us for help with interpretation and booking. Only the hospital can confirm the appointment.',
         needs('opening') && 'Write opening as one short string under 300 characters. Answer the main decision in one or two sentences, using only the relevant findings. Put timing or budget details in priority. Omit ratings and scores.',
         needs('priority') && 'Address the particular concern. Give one practical next step and why it matters.',
         needs('next') && instructions.next,

@@ -125,15 +125,18 @@ test('only compare standalone beam charges and do not overwrite estimates', () =
     row = r.budget.medical[0]
   assert.deepEqual(checkLine({ ...row, item: 'IMRT定位与计划' }, 30, e), [])
   assert.deepEqual(checkLine({ ...row, cny: null }, 30, e), [])
-  assert.deepEqual(checkLine(row, 30, e), [
-    { id: 'bj', value: 45600, above: true, below: false },
+  assert.deepEqual(checkLine(row,30,e),[])
+  r.budget.standard='北京公立医院普通部常规 IMRT'
+  r.budget.imrtSessions=30
+  assert.deepEqual(checkLine(row,30,e,r.budget),[
+    {id:imrt.source,value:charge(imrt,30),above:true,below:false},
   ])
   const questions=['本次费用包括哪些服务？','价格会受哪些因素影响？','还有哪些费用？']
   r.budget.reminders=[...questions]
   const result = attachEvidence(r, e)
   assert.deepEqual(row.cny, [90000, 110000])
   assert.equal(row.note, 'test')
-  assert.equal(result.pricing?.flags[0], 'imrt_difference:bj')
+  assert.equal(result.pricing?.flags[0], 'scoped_price_change:imrt:bj')
   assert.deepEqual(result.budget.reminders,questions)
   assert.equal(result.pricing?.records[0].url,sources.bj.url)
 })
@@ -264,7 +267,35 @@ test('one local outpatient tariff cannot price a second opinion, a package or an
     e.records=[{...record,id:'bjVisit',items:[{source:'bjVisit',code:'AAAA0005',currency:'CNY',unit:'case',method:'visit',amount:50}]}]
     const row={item:name,note:'',cny:[50,50] as [number,number]}
     auditComponents({medical:[row],standard:plan},e,'zh')
-    assert.equal(e.flags.some(x=>x.startsWith('public_component_compared:')),compared)
+    assert.equal(e.flags.some(x=>x.startsWith('scoped_component:')),compared)
     assert.deepEqual(row.cny,[50,50])
+  }
+})
+
+test('an assessment, an excluded procedure and an independent treatment have separate totals in either language',async()=>{
+  const {separateVisit}=await import('./pricing/separateVisit.js')
+  const {alignEstimateNarrative}=await import('./pricing/estimateNarrative.js')
+  for(const lang of ['zh','en']){
+    const zh=lang==='zh'
+    const assessment={item:zh?'门诊评估':'Outpatient assessment',note:'',cny:[230,430] as [number,number]}
+    const intervention={item:zh?'放疗实施费':'Radiotherapy delivery',note:'',cny:[8500,12900] as [number,number]}
+    const b={standard:assessment.item,standardNote:zh?'只做评估，不含治疗。':'Assessment only. Treatment is separate.',
+      medical:[assessment,intervention],alternative:intervention.item,alternativeNote:zh?'单独疗程':'Separate course',
+      alternativeCny:intervention.cny,planComparison:'',costAdvice:''}
+    assert(separateVisit(b,lang))
+    assert.deepEqual(b.medical,[assessment])
+    assert.deepEqual(b.alternativeCny,intervention.cny)
+    assert(!separateVisit(b,lang))
+    const symptom={item:zh?'对症用药':'Routine supportive medicines',note:'',cny:[99,205]}
+    const draft={...b,medical:[assessment,symptom],standardNote:zh?'按合作机构自费估算，含评估和支持，不含药费。':
+      'A partner clinic estimate. Excludes medication costs.'} as unknown as Parameters<typeof alignEstimateNarrative>[0]
+    alignEstimateNarrative(draft,lang)
+    assert.doesNotMatch(draft.standardNote,/合作机构|partner clinic|不含药费/i)
+    assert.match(draft.standardNote,/明细以外的药费|medicines beyond those itemised/)
+    assert.deepEqual(draft.medical.map(r=>r.cny),[assessment.cny,symptom.cny])
+    draft.standardNote=zh?'不含出院后用药。':'Excludes targeted treatment after discharge.'
+    const kept=draft.standardNote
+    alignEstimateNarrative(draft,lang)
+    assert.equal(draft.standardNote,kept)
   }
 })

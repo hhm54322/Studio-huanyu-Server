@@ -1,3 +1,4 @@
+import {treatmentExample} from './estimateWording.js'
 import {separateTreatment,type Base} from './wholeQuotes.js'
 import {reusableRules} from './planning.js'
 import {planningIntent,type Stage} from './planScope.js'
@@ -97,12 +98,23 @@ export function courseAdvice(request:string,lang:Language,birth?:string|null){
   const product=cell.namedProduct&&restrictions?
     (zh?'已排除的制剂不计入治疗预算。请与血液科讨论其他选择。':'Leave out the product you ruled out and discuss other options with the haematologist. '):
     cell.namedProduct&&!restrictions?(zh?'你提到的制剂需先由血液科确认适用条件。':'Ask the team to check eligibility for the specific product you mentioned. '):''
-  return {preview:product+preview,coverage,follow,question,answer}
+  const example=treatmentExample(intent,lang)
+  return {preview:example?.preview??product+preview,coverage:example?.coverage??coverage,follow,question,answer}
 }
 
-export function renderSeparateQuote(b:Base&{planComparison?:string},lang:'en'|'zh',need:string){
+export function renderSeparateQuote(b:Base&{planComparison?:string;costAdvice?:string;alternativeCny?:unknown},lang:'en'|'zh',need:string,birth?:string|null){
   const price=separateTreatment(b,lang,need)
-  if(!price)return
+  if(!price){
+    if(b.alternativeCny)return
+    const intent=planningIntent(need,birth)
+    if(!intent)return
+    const example=treatmentExample(intent,lang,b.medical.length===1)
+    if(example){
+      b.planComparison=example.preview
+      b.costAdvice=example.coverage
+    }
+    return
+  }
   const total=[...new Set(price.cny)].map(n=>n.toLocaleString('en-US')).join('–')
   b.planComparison=lang==='zh'?
     '如果评估后采用这项治疗，一次完整疗程的自费报价为 '+total+' 元。下表单列本次评估费用。':

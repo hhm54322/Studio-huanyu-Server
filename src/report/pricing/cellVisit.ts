@@ -17,6 +17,20 @@ type Lang='zh'|'en'
 export function clinicLabel(lang:Lang){
   return lang==='zh'?'北京协和医院国际门诊血液科初诊':'First haematology visit at PUMCH International Clinic'
 }
+// Projection may append an assessment label or localise punctuation. The
+// service receipt and the actual appointment, never title equality alone,
+// determine whether this is the single international haematology visit.
+export function singleCellVisit(report:GeneratedReport){
+  const {budget:b,pricing}=report.aning
+  if(b.alternativeCny||b.medical?.length!==1||!b.medical[0].cny||b.schedule?.planningOnly)return false
+  const item=b.medical[0].item
+  if(!/血液(?:内)?科|ha?ematology/i.test(item)||!/门诊|诊查|初诊|consultation|\bvisit\b/i.test(item)||
+    /住院|回输|治疗费|inpatient|infusion|therapy fee/i.test(item))return false
+  const owner=pricing?.budgetBasis?.source
+  if(owner)return ['imsBlood','imsLymphoma'].includes(owner)&&!!b.schedule?.reviewOnly
+  return /北京协和医院|\bPUMCH\b|Peking Union Medical College Hospital/i.test(b.standard)&&
+    /国际门诊|international/i.test(b.standard+' '+item)
+}
 export function cellConsultation(lang:Lang,request:string,profile:Profile,refs:Ref[]){
   const id=profile.listing
   if(!id)return
@@ -84,7 +98,7 @@ export function cellConsultation(lang:Lang,request:string,profile:Profile,refs:R
 }
 export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string,refs:Ref[],birth?:string|null){
   const {budget:b,team:t,world:w}=report.aning
-  if(b.standard!==clinicLabel(lang))return
+  if(!singleCellVisit(report))return
   const info=cellReview(request,birth)
   if(!info?.listing)return
   const zh=lang==='zh'

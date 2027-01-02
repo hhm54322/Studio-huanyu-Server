@@ -1,3 +1,5 @@
+import {processPrefix} from './pricing/legacyNotice.js'
+import {olderComparisons,reviewEstimate} from './pricing/estimateReview.js'
 import { invalidAlternative } from './clinicalIntent.js'
 import { screeningByIntake } from './screening.js'
 import { discardHospitalQuotes } from './hospitalCosts.js'
@@ -86,7 +88,7 @@ function reconcileCharges(report: GeneratedReport, excluded: string, locale: Pat
   // Remove only the retired system-generated comparison prefix. Preserve
   // the actual service definition, pricing assumptions and exclusions.
   for (const r of b.medical) {
-    const note=r.note?.replace(/^(?:与公示单项口径或金额有差异，须核对加收与接诊渠道。|Differs from public service rates\. Confirm inclusions and payer\.|Berbeda dari tarif publik\. Konfirmasikan cakupan dan pihak pembayar\.|Berbeza daripada kadar awam\. Sahkan skop dan pihak pembayar\.|Difere das tarifas públicas\. Confirme os itens incluídos e o responsável pelo pagamento\.)\s*/,'')
+    const note=r.note?.replace(processPrefix,'')
     if (note) r.note = note
   }
   const restricted = excludesIntervention(b.standardNote)
@@ -265,6 +267,7 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
       !Array.isArray(a.team?.hospitals) || !a.team.timeline) return
   if (!patientLanguage(locale)) return
   const excluded = copy[locale]
+  const inherited=a.pricing?olderComparisons(a.pricing,a.budget):[]
   const b = a.budget
   if ('score' in b) report.score = b.score
   // Early saved submissions may predate the pricing envelope.
@@ -373,6 +376,7 @@ export function normalizeSavedReport(report: GeneratedReport, locale: string, ex
   }
   addComparisonVisit(report,locale,extra,input)
   finishComparison(report.aning,locale)
+  if(report.aning.pricing)reviewEstimate(report.aning.budget,report.aning.pricing,inherited,{request,locale,birth:input?.dateOfBirth})
   syncBillingSummary(report)
   return report
 }

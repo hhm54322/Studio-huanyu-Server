@@ -1,6 +1,6 @@
 import {approvedReference} from './references.js'
 import {cellReview} from './cellScope.js'
-import {clinicLabel} from './cellVisit.js'
+import {singleCellVisit} from './cellVisit.js'
 import {relmaRate,appliesToInfusion} from './relmaNotice.js'
 export {requestedInternationalCourse} from './cellScope.js'
 import { shanghaiCentre } from './centreIdentity.js'
@@ -116,7 +116,7 @@ function attachProduct(r:GeneratedReport,lang:PatientLanguage,refs:Source[],inpu
   if(!profile?.showDrug)return
   const id='shRelmaIntl'
   const b=r.aning.budget
-  const visit=(lang==='zh'||lang==='en')&&b.standard===clinicLabel(lang)
+  const visit=(lang==='zh'||lang==='en')&&singleCellVisit(r)
   if(!visit&&b.medical?.some(m=>m.cny&&cart.test(m.item)))return
   if(!visit&&!b.medical?.some(x=>cart.test(x.item)&&!x.cny&&/制剂|产品|药品|药费|制备|product|preparat|preparação|produto|produk|pembuatan|pengeluaran|ubat|obat/i.test(x.item)))return
   const [record,duplicate]=refs.filter(x=>x.id===id)
@@ -171,7 +171,7 @@ function courseAmounts(lang:PatientLanguage,offer:CourseOffer){
 function attachCourse(r:GeneratedReport,lang:PatientLanguage,refs:Source[],input?:ArchiveIntake){
   const profile=profileFor(r,input)
   if(!profile?.showOffer)return
-  const visit=(lang==='zh'||lang==='en')&&r.aning.budget.standard===clinicLabel(lang)
+  const visit=(lang==='zh'||lang==='en')&&singleCellVisit(r)
   if(!visit && (r.aning.budget.schedule?.reviewOnly||r.aning.budget.schedule?.planningOnly||
     !cart.test(r.aning.budget.standard)||!r.aning.budget.medical.some(courseLine)))return
   const [source,duplicate]=refs.filter(x=>x.id==='shSinoCourse')

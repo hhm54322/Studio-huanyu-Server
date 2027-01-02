@@ -4,7 +4,7 @@ import { sectionObject, unwrapSection } from './sectionRecovery.js'
 // A slot is addressed by its original zero-based id throughout this
 // review. Batch boundaries must never re-number the lines.
 type Line=readonly [number,string,unknown]
-export type ReviewTask='review'|'retry'|'replace'
+export type ReviewTask='review'|'retry'|'screen'|'replace'
 export type ReviewReason='incomplete'|'json'|'shape'|'missing-replacement'|'identified'
 type Batch={lines:Line[];task:ReviewTask}
 const id=z.union([z.number().int().nonnegative(),z.string().regex(/^(?:0|[1-9]\d{0,5})$/).transform(Number)])
@@ -17,7 +17,7 @@ type Edit=z.infer<typeof edit>
 function editFields(value:unknown){
   if(Array.isArray(value)&&value.length===2)return {id:value[0],text:value[1]}
   if(!value||typeof value!=='object'||Array.isArray(value))return value
-  const keys=new Map([['id','id'],['lineid','id'],['text','text'],['replacement','text'],['newtext','text'],['reason','reason']])
+  const keys=new Map([['id','id'],['lineid','id'],['text','text'],['replacement','text'],['newtext','text'],['correctedtext','text'],['replacementtext','text'],['reason','reason']])
   const row:Record<string,unknown>={}
   for(const [key,v] of Object.entries(value)){
     const target=keys.get(key.replace(/[-_\s]/g,'').toLowerCase())
@@ -46,6 +46,50 @@ export const verdict=z.preprocess(body,z.object({edits:z.array(edit)}).strict())
 // approval. Retain these IDs and get an explicit disposition for each one.
 const locations=z.object({flagged:z.array(id)}).strict()
 const decisions=z.object({edits:z.unknown(),confirmed:z.array(id)}).strict()
+// A retry that identifies disputed lines is a separate task from writing
+// corrections. Never turn an empty/ambiguous envelope into a clean verdict.
+const screening=z.object({confirmed:z.array(id),flagged:z.array(id)}).strict()
+function canonicalPacket(content:Record<string,unknown>,lines:Line[]){
+  const fields=new Map<string,unknown>()
+  for(const [raw,v] of Object.entries(content)){
+    const name=raw.toLowerCase().replace(/[\s_-]/g,'')
+    if((name==='success'&&v===true)||(name==='code'&&(v===200||v===0))||
+       (name==='status'&&typeof v==='string'&&/^(ok|success)$/i.test(v)))continue
+    const key=name==='corrections'||name==='replacements'?'edits':name==='flaggedids'?'flagged':
+      name==='confirmedids'?'confirmed':name
+    if(!['edits','flagged','confirmed'].includes(key)||fields.has(key))return
+    fields.set(key,v)
+  }
+  const packet=Object.fromEntries(fields)
+  if(!fields.has('edits'))return packet
+  let raw=packet.edits
+  if(raw&&typeof raw==='object'&&!Array.isArray(raw)){
+    const keys=Object.keys(raw)
+    if(keys.some(k=>/^(?:line_?)?id$/i.test(k)))raw=[raw]
+    else if(keys.length)raw=Object.entries(raw).map(([k,v])=>
+      v&&typeof v==='object'&&!Array.isArray(v)?
+        Object.keys(v).some(n=>/^(?:line[_ -]?)?id$/i.test(n))?null:{id:k,...v}:[k,v])
+  }
+  if(!Array.isArray(raw))return
+  const slots=new Map(lines.map(v=>[v[0],v]))
+  const edits=[]
+  for(let change of raw){
+    if(Array.isArray(change)&&change.length===3){
+      change={id:change[0],position:change[1],text:change[2]}
+    }
+    if(change&&typeof change==='object'&&!Array.isArray(change)){
+      const metadata=Object.entries(change).filter(([field])=>/^(?:position|path|original|originalText)$/i.test(field))
+      if(metadata.length){
+        change=Object.fromEntries(Object.entries(change).filter(([field])=>!metadata.some(([k])=>k===field)))
+        const parsed=edit.safeParse(editFields(change))
+        const slot=parsed.success?slots.get(parsed.data.id):undefined
+        if(!slot||metadata.some(([k,v])=>v!==slot[/^original/i.test(k)?2:1]))return
+      }
+    }
+    edits.push(editFields(change))
+  }
+  return {...packet,edits}
+}
 export class ReviewRetry extends Error{
   constructor(readonly reason:ReviewReason,readonly lines:number,readonly groupsDone:number,readonly resolved=0){
     super(reason)
@@ -78,7 +122,7 @@ export class ReviewPass {
 
   private retry(reason:ReviewReason,resolved=0):never{
     const batch=this.queue[0],{lines,task}=batch
-    const next=task==='replace'?'replace':'retry'
+    const next=task==='replace'?'replace':reason==='shape'&&(task==='retry'||task==='screen')?'screen':'retry'
     if(lines.length>(task==='review'?48:task==='replace'?6:24))
       this.queue.splice(0,1,...halves(lines,next))
     else batch.task=next
@@ -97,14 +141,19 @@ export class ReviewPass {
       }
       const answer=sectionObject(raw)
       if(!answer)this.retry('json')
-      const content=unwrapSection(answer,['data','result'])
+      const content=canonicalPacket(unwrapSection(answer,['data','result']),lines)
+      if(!content)this.retry('shape')
+      const screened=task==='screen'?screening.safeParse(content):undefined
       const explicit=task==='replace'?decisions.safeParse(content):undefined
+      const flaggedOnly=task!=='replace'&&task!=='screen'&&Object.hasOwn(content,'flagged')
+      const found=flaggedOnly?locations.safeParse(content):undefined
       const result=verdict.safeParse(explicit?.success?{edits:explicit.data.edits}:content)
-      const found=task==='retry'?locations.safeParse(content):undefined
-      if(!result.success&&!found?.success)this.retry('shape')
+      if(!result.success&&!found?.success&&!screened?.success)this.retry('shape')
       const updates=result.success?result.data.edits:[]
-      const confirmed=explicit?.success?explicit.data.confirmed:[]
-      const ids=found?.success?found.data.flagged:[...updates.map(e=>e.id),...confirmed]
+      const confirmed=explicit?.success?explicit.data.confirmed:screened?.success?screened.data.confirmed:[]
+      const disputed=found?.success?found.data.flagged:screened?.success?screened.data.flagged:[]
+      const ids=[...updates.map(e=>e.id),...confirmed,...disputed]
+      if(screened?.success&&ids.length!==lines.length)this.retry('shape')
       const distinct=new Set(ids),allowed=new Map(lines.map(line=>[line[0],line[2]]))
       if(distinct.size!==ids.length||ids.some(slot=>!allowed.has(slot)))
         throw Error('invalid edit outside reviewed group or duplicate id')
@@ -122,8 +171,8 @@ export class ReviewPass {
         }
       }
       this.queue.shift()
-      if(found?.success&&distinct.size){
-        const affected=lines.filter(([slot])=>distinct.has(slot))
+      if(disputed.length){
+        const affected=lines.filter(([slot])=>disputed.includes(slot))
         this.queue.unshift({lines:affected,task:'replace'})
         throw new ReviewRetry('identified',affected.length,this.done)
       }
