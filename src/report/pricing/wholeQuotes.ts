@@ -87,7 +87,10 @@ function loadBook(){
     return {tariffs:{},approvals:[]} as Book
   }
 }
-const current=loadBook()
+const empty=parseBook({tariffs:{},approvals:[]})
+// A published replacement (including withdrawal) applies to the next read.
+// Never keep an approved price alive just because the worker has not restarted.
+function current(){return process.env.REPORT_WHOLE_QUOTES_FILE ? loadBook() : empty}
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
 // A reviewer binds the ORIGINAL clinical request plus the actual treatment,
 // package and line to a provider. The digest is not itself proof of a quote.
@@ -95,7 +98,7 @@ export function requestKey(b:Base,row:Line,lang:keyof Languages,need:string) {
   return hash([lang,need,b.disease,b.standard,b.standardNote,
     b.medical.map(m=>[m.item,m.note,m.billing,m.cny]),row.item,row.note,row.billing])
 }
-export function wholeQuote(b:Base,row:Line,lang:keyof Languages,need:string,book=current) {
+export function wholeQuote(b:Base,row:Line,lang:keyof Languages,need:string,book=current()) {
   if(!need.trim() || !b.medical.length || (row.billing && !['conditional','separate','upgrade'].includes(row.billing)))return
   const today=new Date(Date.now()+28800000).toISOString().slice(0,10)
   const key=requestKey(b,row,lang,need)

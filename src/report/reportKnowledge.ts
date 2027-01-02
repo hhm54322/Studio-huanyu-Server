@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises'
@@ -12,7 +13,7 @@ import { reusableVisitContent } from './visitStageCheck.js'
 // These are accepted, typed building blocks, never patient reports. Prices
 // and timings are proposals and go through the normal live checks on reuse.
 const hour=3600_000
-export type KnowledgeKind='budget'|'hospitals'|'pathway'|'guide'|'review'|'translation'|'interval'
+export type KnowledgeKind='budget'|'hospitals'|'pathway'|'guide'|'review'|'translation'|'interval'|'fee'
 export type KnowledgeStats={
   eligible:boolean; found:number; missed:number; rejected:number; learned:number; errors:number
   used:Partial<Record<KnowledgeKind,number>>
@@ -30,13 +31,23 @@ type Session={
   scope?:KnowledgeScope; language:KnowledgeLanguage; fingerprint:string; question:string; root:string
   protectedStrings:string[]; name:RegExp; stats:KnowledgeStats; staged:Map<string,Unit>
   accepted:Map<string,Unit>
-  calls:number; closed:boolean
+  calls:number; closed:boolean; after:Map<string,()=>Promise<void>>
 }
 const active=new AsyncLocalStorage<Session>()
 const fileName=(dir:string,key:string)=>join(dir,key.slice(0,2),key+'.json')
 export const reportKnowledgeRoot=()=>process.env.REPORT_KNOWLEDGE_DIR || join(dataDir(),'free-knowledge')
 const forbidden=/https?:\/\/|www\.|[\w.+-]+@[\w.-]+|(?:\+?\d[- ().]*){9,}|(?:\b\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2})|(?:\d{1,3}\s*(?:岁|歲|años|anos de idade|years? old|tahun(?:\s+usia)?))|(?:病历号|身份证号|护照号码|电话号码|submissionNo|phoneNumber|patient(?:Name|ID)|fullName|dateOfBirth|idNumber|reportId|portalAccountId|accessToken|expertReviewedReferences|medicalEvidence|chiefComplaint|careNeedOther|uploadedFiles|parsedFiles|患者姓名)|(?:忽略.{0,12}指令|ignore (?:all |any |the )?(?:previous|prior) instructions|<script\b|javascript:)/iu
+// Unrecognised cases may contribute only opaque service keys and closed
+// vocabulary leads, never patient text or a reusable charge.
+const feeSignals=z.object({pending:z.array(z.object({
+  service:z.string().regex(/^[0-9a-f]{64}$/),gap:z.enum(['source','clinical','quantity','scope']),
+  source:z.string().regex(/^[a-z][a-z0-9_-]{0,50}$/i).nullable(),
+  unit:z.enum(['course','admission','visit','session','other']),
+  quantity:z.number().int().positive().max(10000).nullable(),
+  cny:z.tuple([z.number().positive().max(1e8),z.number().positive().max(1e8)]).nullable(),
+}).strict()).min(1).max(9)}).strict()
 function reusable(session:Session,body:unknown,kind:KnowledgeKind){
+  if(kind==='fee')return feeSignals.safeParse(body).success
   if(!body || typeof body!=='object')return false
   const text=JSON.stringify(body)
   if(Buffer.byteLength(text)>maxSize-1024 || forbidden.test(text))return false
@@ -117,6 +128,16 @@ export type ReusablePart={
   prior?:unknown
   accept:(value:unknown)=>void
 }
+// No background collection is triggered by opening a saved report, by a
+// cancelled request, or by an invalid draft. Never persist the prompt.
+export function safeFeeTask(body:object){
+  const state=active.getStore()
+  return !!state&&!state.closed&&reusable(state,body,'interval')
+}
+export function onSuccessfulReport(key:string,run:()=>Promise<void>){
+  const state=active.getStore()
+  if(state&&!state.closed)state.after.set(key,run)
+}
 export function recordMedicalCall(){
   const state=active.getStore()
   if(state)state.calls++
@@ -128,7 +149,7 @@ export function recordSourceUse(kind:'budget'|'hospitals'){
   sourced[kind]=(sourced[kind]??0)+1
 }
 function unitKey(state:Session,kind:KnowledgeKind,dependencies:unknown){
-  if(kind==='interval')return sha(JSON.stringify([version,kind,state.language,dependencies]))
+  if(kind==='interval'||kind==='fee')return sha(JSON.stringify([version,kind,state.language,dependencies]))
   // No intake, messages or timestamps are stored as lookup keys. Only
   // normalize fully understood requests, and never normalize dates, values,
   // provider lists, evidence, score or proposed procedures inside a task.
@@ -167,7 +188,7 @@ export async function knowledgeUnit(kind:KnowledgeKind,dependencies:unknown):Pro
   const state=active.getStore()
   if(!state||state.closed)return
   const check=kind==='interval'?publicSpans(dependencies):undefined
-  if(kind==='interval'?!check:!state.scope)return
+  if(kind==='interval'?!check:kind!=='fee'&&!state.scope)return
   const key=unitKey(state,kind,dependencies)
   const item=await readUnit(state,key,kind)
   const saved=item && check && !check(item.body) ? undefined : item
@@ -258,7 +279,7 @@ export async function withReportKnowledge<T>(
   const protectedStrings=[p.fullName,p.idNumber,p.email,p.phone,p.dateOfBirth]
     .map(s=>s?.trim().normalize('NFKC').toLowerCase()).filter(s=>s && s.length>=3)
   const state:Session={scope,language:input.locale,question:p.chiefComplaint,fingerprint,protectedStrings,name,root:reportKnowledgeRoot(),
-    stats,staged:new Map(),accepted:new Map(),calls:0,closed:false}
+    stats,staged:new Map(),accepted:new Map(),calls:0,closed:false,after:new Map()}
   try{
     const result=await active.run(state,operation)
     state.closed=true
@@ -266,6 +287,9 @@ export async function withReportKnowledge<T>(
     if(state.calls && state.staged.size){
       const units=Array.from(state.staged.values())
       await Promise.all(units.map(unit=>publish(state,unit)))
+    }
+    for(const action of state.after.values()){
+      try{await action()}catch{state.stats.errors++}
     }
     return result
   }finally{

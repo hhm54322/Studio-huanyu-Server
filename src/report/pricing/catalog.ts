@@ -111,6 +111,10 @@ export const tariff = z.object({
 export type Tariff = z.infer<typeof tariff>
 export const evidence = z.object({
   exchange: exchangeSchema.optional(),
+  primaryReceipts:z.array(z.object({
+    index:z.number().int().nonnegative(),item:z.string(),id:z.string(),unit:z.string(),
+    checkedAt:z.string(),digest:z.string(),url:z.string(),cny:z.tuple([z.number().positive(),z.number().positive()]),
+  })).optional(),
   // Projected from one dated clinic roster. Never reuse this price on a later read.
   screeningExample:z.enum(['female','male']).optional(),
   visitExample:z.object({ listing:z.string(),department:z.string(),west:z.boolean(),date:z.string() }).optional(),
@@ -202,8 +206,11 @@ export const evidence = z.object({
         courseOffer: z.object({
           eligibility:z.string().optional(),
           reviewDays:z.tuple([z.number().int().positive(),z.number().int().positive()]).optional(),
+          payment:z.object({
+            url:z.string().url(),digest:z.string().regex(/^[a-f0-9]{64}$/),checkedAt:z.string().datetime(),
+          }).strict().optional(),
           pathways:z.array(z.object({
-            disease:z.enum(['ball','dlbcl','myeloma']), url:z.string().url(),
+            disease:z.enum(['ball','dlbcl','myeloma','fl','mcl']), url:z.string().url(),
             digest:z.string().regex(/^[a-f0-9]{64}$/), checkedAt:z.string().datetime(),
           }).strict()).optional(),
           published: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),

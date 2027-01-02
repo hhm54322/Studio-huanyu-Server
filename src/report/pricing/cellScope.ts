@@ -95,6 +95,11 @@ export function cellProfile(request:string,birth?:string|null){
   // Only a named provider with documented intake criteria may own a bill.
   // Product-specific enquiries always need a product-specific source.
   const requestsCycle=price&&!strictReview&&!narrow.test(q)
+  // The patient may plan for treatment before knowing whether it is
+  // possible. This authorises a conditional illustration, never a bill.
+  const planning=!!(!first&&recurrent&&!specific&&!product&&requestsCycle&&!tooFew&&!poorFit&&
+    (treatment||!/(?:初诊|评估|咨询|门诊)(?:的)?(?:费|多少钱|花费|价格)|\b(?:assessment|consultation|review|visit) (?:fees?|price|costs?)\b|\bcost of (?:the |an? )?(?:assessment|consultation|visit)\b/i.test(q.replace(/\b(?:full|complete) treatment costs?\b/gi,'')))&&
+    !/未接受过治疗|暂无治疗计划|不考虑后续治疗|没有治疗史|未经过治疗|未经治疗|疑问分型|未曾用药|无既往治疗|仅一线|只用过一线|treatment.naive|no (?:previous |prior )?(?:therapy|treatment)|without prior therapy|not yet treated|only one (?:prior )?line/i.test(q))
   const documented=eligiblePattern&&lines!==undefined
   const conditionalMyeloma=myeloma&&recurrent&&!tooFew&&!poorFit&&
     !/未用|没用|从未|未接受|不足三线|未满三线|without|never|fewer than three|no prior/i.test(q)
@@ -110,7 +115,7 @@ export function cellProfile(request:string,birth?:string|null){
   return {
     zh:converted?'滤泡性淋巴瘤转化为弥漫大 B 细胞淋巴瘤':first?.[1]??(recurrent?'复发或难治性淋巴瘤（分型待明确）':'淋巴瘤（分型待明确）'),
     en:converted?'Diffuse large B-cell lymphoma transformed from follicular lymphoma':first?.[2]??(recurrent?'Relapsed or refractory lymphoma, subtype to be confirmed':'Lymphoma, subtype to be confirmed'),
-    recurrent,transformed:converted,unspecified:!first,myeloma,disease,lines,tooFew,poorFit,extra,showOffer,canBill,showDrug,forReview,strictReview,
+    recurrent,transformed:converted,unspecified:!first,myeloma,disease,lines,tooFew,poorFit,extra,showOffer,canBill,showDrug,forReview,strictReview,planning,
     namedProduct:product,relma,
     listing:visit?(myeloma||disease==='ball'?'imsBlood' as const:'imsLymphoma' as const):undefined,
   }

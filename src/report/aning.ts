@@ -1,3 +1,4 @@
+import { completeTreatmentPlanning } from './pricing/feeCompletion.js'
 import { standardLiving } from './pricing/living.js'
 import { withoutGenericRequest } from './archiveStage.js'
 import { bindEpisode, useSelfPayEpisode } from './archiveEstimates.js'
@@ -685,6 +686,8 @@ export async function generateAningBudget(input: ReportSubmissionInput, disease:
   if(known)bindEpisode(prices,known.episode)
   auditComponents(raw, prices, input.locale)
   const b = finalizeEstimate(raw, input.locale, prices, [input.basicInfo.chiefComplaint,input.basicInfo.careNeedOther].filter(Boolean).join(' '))
+  if(unbound&&!known&&(input.locale==='zh'||input.locale==='en'))
+    await completeTreatmentPlanning(b,input.locale,request,prices,scope.treatment,scoringService(b).assessment,input.basicInfo.dateOfBirth)
   return Object.assign(b,readiness(input,prices,false,Date.now(),{standard:scoringService(b).standard,spans:await courseEvidence(prices,disease,b.standard)}))
 }
 export async function generateAning(
@@ -867,6 +870,9 @@ export async function generateAning(
       original.add(details.medical[0].note)
     }
   }
+  if(!context.mismatch&&!context.urgent&&!history.conflictingHistory&&!(await partners).length&&
+    !input.uploadedFiles.length&&!input.parsedFiles.length&&(input.locale==='zh'||input.locale==='en'))
+    await completeTreatmentPlanning(details,input.locale,request,prices,briefScope(input,disease,topic).treatment,scoringService(details).assessment,input.basicInfo.dateOfBirth)
   const basis=details.scoreBasis
   if(basis?.version===5 && !context.mismatch && basis.audit?.scope==='treatment' && basis.audit.gaps.length)
     void queueDiscovery(details.standard).catch(()=>console.warn('Literature discovery unavailable'))

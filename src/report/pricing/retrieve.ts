@@ -1,3 +1,4 @@
+import { pendingSources, collected } from './feeQueue.js'
 import { refreshClinicGuides } from './clinicPublication.js'
 import { refreshServiceGuides } from './servicePublication.js'
 import { refreshEpisodeSources } from './episodeSources.js'
@@ -10,7 +11,7 @@ import { approvedUrl, resolvePackage, validPackageTerm } from './directory.js'
 import { SourceStore, schedule, scheduleRecovery, dataDir, refreshInterval } from './refresh.js'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { refreshReferences, qdDocument } from './references.js'
+import { refreshReferences, monitorIds, qdDocument } from './references.js'
 import { annualExpiry, visible, hip, knee, spine, cart, dental, radiation } from './projects.js'
 import { refreshVolumes, centreIds } from './centres.js'
 import { publicDocument } from './publicDocument.js'
@@ -257,6 +258,19 @@ export async function refreshAll() {
 export function startPriceRefresh() {
   if (process.env.REPORT_PRICE_LOOKUP === 'false') return () => {}
   let stopped = false
+  // Poll only marked catalogue entries between regular collections. Never
+  // fetch a URL supplied by the model. A marker is consumed on success.
+  let refreshing=false
+  const stopGaps=schedule(async()=>{
+    if(refreshing || stopped)return
+    const pending=await pendingSources([...sourceIds,...monitorIds])
+    if(!pending.length||refreshing||stopped)return
+    const [fees,refs]=await Promise.all([
+      retrieve(sourceIds.filter(id=>pending.includes(id)&&canCollect(id)),refreshTariff),
+      refreshReferences(pending),
+    ])
+    await Promise.all([...fees.records,...refs.references].map(r=>collected(r.id)))
+  },5*60000)
   let cancelRecovery: (() => void) | undefined
   const processStartedAt = new Date().toISOString()
   let lastStartedAt: string | undefined
@@ -265,6 +279,7 @@ export function startPriceRefresh() {
     const startedAt = new Date().toISOString()
     const previousStartedAt = lastStartedAt
     lastStartedAt = startedAt
+    refreshing=true
     void refreshClinicGuides().catch(()=>console.warn('Clinic guide refresh unavailable'))
     void refreshServiceGuides().catch(()=>console.warn('Self-pay guide refresh unavailable'))
     void refreshDiscovery().catch(()=>console.warn('Literature discovery unavailable'))
@@ -272,7 +287,9 @@ export function startPriceRefresh() {
       refreshAll(),refreshEpisodeSources().catch(()=>['episode-sources']),
       refreshPharmacy().catch(()=>['pharmacy-sources']),
       refreshOrders().catch(()=>['order-sources']),
-    ])
+    ]).finally(()=>{refreshing=false})
+    const queued=await pendingSources([...sourceIds,...monitorIds])
+    await Promise.all([...fees.records,...refs.references].filter(r=>queued.includes(r.id)).map(r=>collected(r.id)))
     const missing = [
       ...episodeMissing,
       ...pharmacyMissing,
@@ -331,6 +348,7 @@ export function startPriceRefresh() {
   })
   return () => {
     stopped = true
+    stopGaps()
     stop()
     cancelRecovery?.()
   }

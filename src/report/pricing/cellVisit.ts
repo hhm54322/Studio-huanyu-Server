@@ -5,7 +5,7 @@ import {team} from '../aningSchema.js'
 import {datedConsultationFee} from './initialConsultation.js'
 import {shortVisitAllowance,standardLiving} from './living.js'
 import {cellProfile} from './cellScope.js'
-import {courseLabels,reviewedPackage} from './internationalCart.js'
+import {courseLabels,reviewedPackage,coversPathway,paymentExample} from './internationalCart.js'
 import {relmaRate} from './relmaNotice.js'
 
 type Ref=NonNullable<Evidence['references']>[number]
@@ -144,6 +144,15 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
       b.next=zh?'把最近的病理报告、影像和每次用药的起止时间发给我们。我们可以协助申请行前初评，再按接诊意见决定是否来华。':
         'Send us your reports, scans and treatment dates. We can help request a remote review so you can decide whether to travel.'
       if(!info.strictReview)t.quoteNote=options.quote
+      if(options.funding){
+        remote.feeLabel=options.funding.caption
+        remote.fee=options.funding.breakdown
+        remote.tech=options.funding.conditions
+        remote.reason=zh?'行前可以免费初评。符合接诊条件后，院方能在订票前列明制剂和两次住院各需多少钱，方便你决定是否来华。':
+          'A free review lets you check eligibility before travelling. If accepted, you can compare the product and hospital charges in a written quote before booking.'
+        remote.profile=options.review+options.funding.terms
+        b.planComparison=options.consultation+(zh?'':' ')+options.funding.preview
+      }
     }
   }
   const steps=zh?[
@@ -210,6 +219,9 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
     zh?'如何在出发前弄清治疗总费用？':'How can I find out the full cost before travelling?',
     options.clinical+(zh?'如适合治疗，请曜影列出制剂和两次住院费用，核对采集、回输、住院监测各含几天。桥接治疗、额外住院和并发症处理需另计。':
       ' If eligible, ask SinoUnited to itemise the product and both admissions, including collection, infusion and monitoring. Bridging therapy, extra days and care for complications cost extra.')]
+  if(remote&&options?.funding){
+    faq[2]=[zh?'如果能做 CAR-T，治疗费要准备多少？':'If CAR-T is an option, how should I budget for treatment?',options.funding.answer]
+  }
   for(const pair of faq)if(/回家|回国等待|返家|中途|一直|回输前|return home during|continuous stay|between visits|until infusion/i.test(pair.join(' '))){
     pair[0]=zh?'采集后可以回家等待吗？':'May I go home after collection?'
     pair[1]=travel
@@ -260,5 +272,47 @@ function visitAnswer(lang:Lang,profile:Profile,refs:Ref[],request:string){
   const waiting=zh?'若后续在该院治疗，采集后经医生同意可回家等候制备，再来回输。':
     'If treated there, you may wait at home after collection and return for infusion if the doctor clears you to travel.'
   const lead=review+(profile.strictReview?clinical:offer.journey&&asksAboutWaiting?waiting:quote)
-  return {lead,consultation,review,quote,clinical}
+  const funding=profile.planning?illustrateFunding(providers[0],zh):undefined
+  return {lead,consultation,review,quote,clinical,funding}
+}
+
+// Do not infer an indication or a drug from a cost question. These are
+// mutually exclusive outcomes at one centre, outside the visit ledger.
+function illustrateFunding(source:Ref,zh:boolean){
+  const offer=reviewedPackage(source)
+  if(!offer)return
+  const routes=new Set(['dlbcl','fl','mcl'].filter(key=>coversPathway(offer,key)))
+  if(!routes.size)return
+  const schedule=paymentExample(source)
+  const price=(...amounts:number[])=>{
+    const values=[...new Set(amounts)]
+    return zh?values.map(v=>v/10000).join(' 万至 ')+' 万元':
+      'CNY '+values.map(v=>v.toLocaleString('en-US')).join('–')
+  }
+  const month=new Date(offer.published+'-01T00:00:00Z').toLocaleDateString(zh?'zh-CN':'en-GB',
+    {year:'numeric',month:'long',timeZone:'UTC'})
+  const conditions=[
+    zh?'该院会核对病理分型和至少两线治疗的记录。':'The team checks the subtype and at least two prior lines of treatment.',
+    routes.has('fl')&&(zh?'若为滤泡性淋巴瘤，还要看是否难治或在 24 个月内复发。':
+      'For follicular lymphoma, they also check for refractory disease or relapse within 24 months.'),
+    routes.has('mcl')&&(zh?'若为套细胞淋巴瘤，还要核对是否用过 BTK 抑制剂。':
+      'For mantle cell lymphoma, they check prior use of a BTK inhibitor.'),
+  ].filter(Boolean).join(zh?'':' ')
+  const preview=zh?
+    '若评估后考虑治疗，上海曜影医院在'+month+'公布的方案可作参考，制剂和两次住院合计 '+price(...offer.total)+'。能否采用该方案、目前需多少钱，要等分型和制剂确认后再看该院的分项书面报价。':
+    'For treatment planning, Shanghai SinoUnited Hospital listed '+price(...offer.total)+' for the cell product and two admissions in '+month+'. Your subtype and product need to be confirmed before the hospital can give you an itemised written quote.'
+  const excluded=zh?'进入治疗后，桥接治疗、并发症处理、延长住院和后续复诊另计。':
+    'Bridging treatment, complications, extra hospital days and follow-up are separate.'
+  const terms=(schedule?(zh?'未进行采集时，曜影按规定扣除已完成的检查费后退回定金。':
+    'If collection does not go ahead, SinoUnited refunds the deposit less completed tests. '):'')+excluded
+  const caption=zh?'治疗预算示例（'+month+'）':'Treatment example, '+month
+  const breakdown=zh?
+    '若符合该院治疗条件，当时的套餐包括制剂 '+price(...offer.product)+' 和两次住院医疗服务 '+price(offer.admissions)+'，合计 '+price(...offer.total)+'。实际费用取决于分型和可选制剂。':
+    'For eligible patients, the package included the cell product at '+price(...offer.product)+' and both admissions at '+price(offer.admissions)+', totalling '+price(...offer.total)+'. Your subtype affects the choice of product and the cost.'
+  const answer=!schedule?(zh?
+    '上海曜影医院在'+month+'公布的两次住院方案可作参考。'+breakdown+'请先申请免费初评，取得分项书面报价再订票。':
+    'For example, at Shanghai SinoUnited Hospital in '+month+': '+breakdown+' Request a free assessment and an itemised quote before booking.'):zh?
+    '先申请免费初评。以上海曜影医院在'+month+'公布的两次住院方案为例，若评估通过并选择该方案，采集前付定金 '+price(offer.deposit)+'，回输入院前付余款 '+price(...schedule.balance)+'。当时合计 '+price(...offer.total)+'，已含制剂和两次住院。分型和用药尚未确定，请在订票前取得适合你的书面报价。':
+    'Start with a free records review. If eligible, one example is Shanghai SinoUnited Hospital’s two-admission programme. In '+month+', the deposit before collection was '+price(offer.deposit)+', with '+price(...schedule.balance)+' due before admission for infusion. The total of '+price(...offer.total)+' included the product and both admissions. Your subtype and product still need confirmation. Get your own quote before booking.'
+  return {conditions,preview,terms,answer,caption,breakdown}
 }

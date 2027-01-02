@@ -44,6 +44,10 @@ const routes={
   ball:['b-all','TherapieshereCNCT19·Puzo-cel','foradultswithrelapsedorrefractoryB-cellacutelymphoblasticleukemia.'],
   dlbcl:['dlbcl','TherapieshereFourCD19CAR-T','ConfirmedrelapsedorrefractorylargeB-celllymphoma,includingDLBCL.',
     'Atleasttwopriorlinesofsystemictherapy.'],
+  fl:['follicular-lymphoma','Confirmedrelapsedorrefractoryfollicularlymphoma.',
+    'Refractoryfollicularlymphoma,orfollicularlymphomathathasrelapsedwithin24months,afteratleasttwopriorlinesofsystemictherapy.'],
+  mcl:['mantle-cell-lymphoma','Confirmedrelapsedorrefractorymantlecelllymphoma.',
+    "Atleasttwopriorlinesofsystemictherapy,includingaBruton'styrosinekinase(BTK)inhibitor."],
   myeloma:['multiple-myeloma','TherapieshereEqu-cel·Zevor-cel','Confirmedrelapsedorrefractorymultiplemyeloma.'],
 } as const
 type Route=keyof typeof routes
@@ -57,7 +61,7 @@ export const criteriaVersion=sha(JSON.stringify([criteriaPage,...criteria,quoteT
 const routeDigest=(k:Route)=>sha(JSON.stringify([criteriaVersion,routeUrl(k),routes[k],internationalCourse.url]))
 export function validatePathway(k:Route,doc:string,checkedAt:string):Proof|undefined{
   const html=doc.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi,' ')
-  const text=visible(html).replace(/\s/g,'')
+  const text=visible(html).replace(/\s/g,'').replaceAll('’',"'")
   if(![...routes[k].slice(1),stages,priceLink].every(s=>text.includes(s))||
     /(?:nolonger(?:available|applies|offered)|withdrawn|package(?:is)?suspended)/i.test(text))return
   const link=[...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].some(([,attrs,body])=>
@@ -81,7 +85,7 @@ export function verifiedCriteria(doc:string){
 export function offerDigest(o:CourseOffer){
   return sha(JSON.stringify([referringPage,internationalCourse.url,review.scope,o.eligibility,
     o.reviewDays,o.pathways?.map(p=>[p.disease,p.url,p.digest]),o.published,o.total,o.product,o.admissions,o.deposit,
-    o.journey ? [centre+'journey',review.itinerary] : null]))
+    o.journey ? [centre+'journey',review.itinerary] : null,...(o.payment?[[o.payment.url,o.payment.digest]]:[])]))
 }
 function validOffer(o:CourseOffer,checkedAt:string){
   const checked=Date.parse(checkedAt)
@@ -172,8 +176,9 @@ export function linkedByHospital(doc:string){
 }
 export async function readInternationalCourse(get=publicDocument):Promise<Source|null>{
   const {url,zh,en}=internationalCourse
-  const [hospital,price,eligibility,journey,paths]=await Promise.all([
+  const [hospital,price,eligibility,journey,payment,paths]=await Promise.all([
     get(referringPage),get(url),get(criteriaPage),get(centre+'journey').catch(()=>null),
+    get(paymentPage).catch(()=>null),
     Promise.all(conditions.map(async k=>{
       const row=await get(routeUrl(k)).catch(()=>null)
       return row&&validatePathway(k,row.doc,row.checkedAt)
@@ -188,9 +193,39 @@ export async function readInternationalCourse(get=publicDocument):Promise<Source
   const checkedAt=dates.sort()[0],fields=courseFields(terms,checkedAt,matches)
   if(!fields || fields.scope!==review.scope)return null
   fields.offer.eligibility=criteriaVersion
+  if(payment)fields.offer.payment=paymentProof(payment,terms)
   fields.offer.pathways=paths.filter((row):row is Proof=>!!row)
   const timing=/Recordsreviewtakes(\d+)[–-](\d+)days\.Remote·free/i.exec(visible(eligibility.doc).replace(/\s/g,''))
   if(timing&&Number(timing[1])>0&&Number(timing[2])>=Number(timing[1]))
     fields.offer.reviewDays=[Number(timing[1]),Number(timing[2])]
   return {id:'shSinoCourse',url,checkedAt,digest:offerDigest(fields.offer),courseOffer:fields.offer,summary:zh,summaryEn:en}
+}
+
+const paymentPage=centre+'refund-policy'
+const installments=[
+  'ThispolicyappliestoCART-celltherapyatSinoUnitedHealth.',
+  'Paymentismadeintwoinstallments,',
+  'DepositReceivedinfullbeforecellcollection.',
+  'RemainingbalanceSettledbeforeadmissionforcellinfusion.',
+  'Ifcellcollectiondoesnotproceed,yourdepositisfullyrefundable—lessthecostofanytestsalreadycompleted',
+]
+const paymentDigest=sha(JSON.stringify([paymentPage,installments,review.scope]))
+export function paymentProof(page:{doc:string;checkedAt:string},terms:string){
+  const text=visible(page.doc).replace(/\s/g,'')
+  if(!installments.every(s=>text.includes(s))||/withdrawn|superseded|nonrefundable|non-refundable/i.test(text)||
+    !terms.includes('Itcountstowardyourpackagetotal.')||
+    !(Date.parse(page.checkedAt)<=Date.now()))return
+  return {url:paymentPage,checkedAt:page.checkedAt,digest:paymentDigest}
+}
+
+// A payment milestone is a credit, not a second medical line. Only the
+// same institution's dated, reconciled package may support a balance.
+export function paymentExample(ref:Source) {
+  const offer=reviewedPackage(ref)
+  const proof=offer?.payment
+  if(!offer||!proof||proof.url!==paymentPage||proof.digest!==paymentDigest||
+    !(Date.parse(proof.checkedAt)<=Date.now())||
+    offer.deposit>=offer.total[0])return
+  const balance=offer.total.map(v=>v-offer.deposit) as [number,number]
+  return {offer,balance}
 }

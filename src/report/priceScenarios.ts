@@ -1,3 +1,4 @@
+import { applyVerifiedCharges } from './pricing/verifiedCharge.js'
 import { splitVisitTreatment } from './pricing/visitTreatment.js'
 import { separatePathCharges, separateDeclaredAlternative } from './pricing/exclusivePaths.js'
 import { priceConsultationBeforeSurgery } from './pricing/initialConsultation.js'
@@ -135,12 +136,13 @@ export function separateVisitOptions(b:Quote,locale:string) {
   return changed || separated
 }
 
-export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evidence, 'records'|'scenarios'|'optionalPrices'|'budgetBasis'|'references'>, need='') {
+export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evidence, 'records'|'scenarios'|'primaryReceipts'|'optionalPrices'|'budgetBasis'|'references'>, need='') {
   if (!Object.hasOwn(copy, locale)) return false
   const labels = copy[locale as keyof typeof copy]
   const terms = billing[locale as keyof typeof billing]
   const records = evidence?.records ?? []
   const notices = chargeCopy[locale as keyof typeof chargeCopy]
+  const verified=evidence&&(locale==='zh'||locale==='en')&&applyVerifiedCharges(b,locale,need,evidence)
   const duplicateChoice = separateDeclaredAlternative(b)
   const phasesSeparated = !evidence?.budgetBasis?.source && splitVisitTreatment(b,locale,need)
   const separatedPaths = separatePathCharges(b,locale)
@@ -258,7 +260,7 @@ export function reconcileScenarios(b: Quote, locale: string, evidence?: Pick<Evi
   const pack=evidence && pharmacyBill(b,evidence,need,locale)
   const stages=reconcileStages(b,lang,evidence,need)
   const consultation=priceConsultationBeforeSurgery(b,lang,need)
-  return !!(incompatible || pack || quantityChanged || duplicateChoice || phasesSeparated || separatedPaths || zeroBased || consultation || inclusionsChanged || office || particles || stages || retired || course || joint || posted || repriced || before !== b.medical.length || changed || revised)
+  return !!(verified || incompatible || pack || quantityChanged || duplicateChoice || phasesSeparated || separatedPaths || zeroBased || consultation || inclusionsChanged || office || particles || stages || retired || course || joint || posted || repriced || before !== b.medical.length || changed || revised)
 }
 
 export function describeDual(b: Quote, locale: string) {
