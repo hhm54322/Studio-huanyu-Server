@@ -1,3 +1,4 @@
+import {cycleGuide,readCycleGuide,verifiedCycle} from './cellCycle.js'
 import {readRelmaNotice,relmaPage,relmaRate} from './relmaNotice.js'
 import { oropharyngealCancer, paediatricRequest } from './serviceTopics.js'
 import { metabolicReferral, specialtySubject } from '../clinicalIntent.js'
@@ -52,6 +53,7 @@ const monitors = {
   ...comparisonSources,
   btScreen:screeningMenu,
   shSinoCourse:internationalCourse,
+  relmaCycle:cycleGuide,
   // Published international patient itineraries, never booked dates or population statistics.
   oncologyArrival: {
     url: 'https://chinamedservices.com/cancer-treatment-wait-times-china/',
@@ -666,15 +668,16 @@ export function benchmarkInDate(row:Pick<Ref,'id'|'checkedAt'|'summary'|'summary
   if(!en||zh!==en)return false
   return withinPeriod(row.id, Number(en), checked) && withinPeriod(row.id, Number(en), year)
 }
-const store = new SourceStore<Ref>(undefined, undefined, row => row.courseOffer?.published,
+const store = new SourceStore<Ref>(undefined, undefined, row => row.courseOffer?.published??row.cycleEstimate?.published,
   (id, row) => row.id === id && monitorIds.includes(id as Monitor) &&
     evidence.shape.references.unwrap().element.safeParse(row).success &&
-    approvedReference(id as Monitor, row.url) && (id!=='shRelmaIntl'||!!relmaRate(row)) && !!row.summary && !!row.summaryEn && benchmarkInDate(row))
+    approvedReference(id as Monitor, row.url) && (id!=='shRelmaIntl'||!!relmaRate(row)) && (id!=='relmaCycle'||!!verifiedCycle(row)) && !!row.summary && !!row.summaryEn && benchmarkInDate(row))
 // Compare the billed facts for both first visits and saved reports. In
 // particular, a standard-clinic fee can change without a change to the
 // international fee in visitRates. The collection timestamp is not a change.
 export function referenceVersion(v:Ref){
   if(v.id==='xhBeam')return JSON.stringify([v.id,v.url,v.digest,v.departmentProof?.url,v.departmentProof?.digest,v.summary,v.summaryEn])
+  if(v.id==='relmaCycle'||v.id==='shRelmaIntl')return JSON.stringify([v.id,v.url,v.digest,v.cycleEstimate,v.drugNotice])
   if(v.id==='shSinoCourse')return JSON.stringify([v.id,v.url,v.digest,v.courseOffer])
   return JSON.stringify([v.id,v.url,v.summary,v.summaryEn,v.planningDays,v.stagingDays,
     v.id==='xhVision'?v.digest:undefined,v.visitRates,v.visitPairs,
@@ -683,7 +686,7 @@ export function referenceVersion(v:Ref){
 
 export function storedCellReferences(id:'imsBlood'|'imsLymphoma'){
   if(process.env.REPORT_PRICE_LOOKUP==='false')return []
-  return [id,'shSinoCourse','shRelmaIntl'].map(key=>store.local(key)).filter((v):v is Ref=>!!v)
+  return [id,'shSinoCourse','shRelmaIntl','relmaCycle'].map(key=>store.local(key)).filter((v):v is Ref=>!!v)
 }
 export async function storedCourse(){
   if(process.env.REPORT_PRICE_LOOKUP==='false')return
@@ -879,6 +882,10 @@ async function readFromPublisher(id: Monitor, get:typeof publicDocument, previou
     const {doc,checkedAt,digest}=await get(url)
     if(!verifyComparisonSource(id,doc))return null
     return {id,url,checkedAt,digest,summary:zh,summaryEn:en}
+  }
+  if(id==='relmaCycle'){
+    const {doc,checkedAt}=await get(cycleGuide.url,undefined,'utf8',undefined,0,25000)
+    return readCycleGuide(doc,checkedAt)
   }
   if (id === 'shSinoCourse') return readInternationalCourse(get)
   if (id === 'btScreen') return readScreeningMenu(get)
@@ -1200,7 +1207,7 @@ export async function archivedVisitReferences(
   score?: { intent: string; standard: string; migrate?:boolean; disease?:string }, includePlanning = true, office = false, courses: CourseSource[] = [],
   consultation?: keyof typeof internationalVisits,
   screening = false,
-  providerNotices: ('imsBlood'|'imsLymphoma'|'shRelmaIntl'|'shSinoCourse'|'shJiahui'|'nkHeme')[] = [],
+  providerNotices: ('imsBlood'|'imsLymphoma'|'relmaCycle'|'shRelmaIntl'|'shSinoCourse'|'shJiahui'|'nkHeme')[] = [],
   comparisons: (ComparisonSource|Guide)[] = [],
   clinicAccess: GuideKey[] = [],
 ) {
@@ -1210,7 +1217,7 @@ export async function archivedVisitReferences(
   if (consultation && isVisitListing(consultation)) ids.add(consultation)
   if (screening) ids.add('btScreen')
   for (const id of providerNotices)
-    if (id==='imsBlood'||id==='imsLymphoma'||id==='shSinoCourse' || id==='shRelmaIntl' || id==='shJiahui' || id==='nkHeme') ids.add(id)
+    if (id==='imsBlood'||id==='imsLymphoma'||id==='shSinoCourse' || id==='relmaCycle'|| id==='shRelmaIntl' || id==='shJiahui' || id==='nkHeme') ids.add(id)
   for (const id of clinicAccess) if (isDentalGuide(id)) ids.add(id)
   for(const id of comparisons) if(comparisonSource(id))ids.add(id)
   for(const id of courses) ids.add(id)

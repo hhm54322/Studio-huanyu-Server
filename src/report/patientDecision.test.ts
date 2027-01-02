@@ -975,7 +975,7 @@ test('a complete provider receipt supplies both sections and never discounts a p
   const get=t.mock.method(SourceStore.prototype,'get',async(id:string)=>id==='shSinoCourse'?courseRecord():null)
   for(const [lang,q] of [
     ['zh','多发性骨髓瘤三线治疗后复发，用过蛋白酶体抑制剂及免疫调节剂。来中国做CAR-T，从采集到住院观察一共要多少治疗费？'],
-    ['en','Relapsed diffuse large B-cell lymphoma after two lines of therapy. How much is CAR-T including the hospital stays?'],
+    ['en','Relapsed multiple myeloma after three prior lines including a proteasome inhibitor and an immunomodulatory drug. How much is CAR-T including the hospital stays?'],
     ['en','My B-ALL has relapsed after two lines of therapy. What does a full CAR-T course cost in China?'],
   ] as const) {
     const result=await publishedCourse(q,lang)
@@ -1081,7 +1081,7 @@ test('localize verified facility aliases without changing the intake, identities
 test('only a matching provider can present a separate, conditional course, using current source amounts',()=>{
   for(const [lang,name,city,q] of [
     ['en','Shanghai SinoUnited International CAR-T Center','Shanghai','Relapsed B-ALL. What does a CAR-T course including hospital charges cost?'],
-    ['zh',oldName,'上海','弥漫大B细胞淋巴瘤复发，想了解 CAR-T 疗程费用。'],
+    ['zh',oldName,'上海','B细胞急性淋巴细胞白血病复发，想了解 CAR-T 疗程费用。'],
   ] as const){
     const r=cellReview(q,provider(name,city)),a=r.aning
     const h=a.team.hospitals[1]
@@ -1111,7 +1111,7 @@ test('only a matching provider can present a separate, conditional course, using
   }
 })
 test('neither an untyped lymphoma nor a different centre can inherit a course price',()=>{
-  const q='弥漫大B细胞淋巴瘤复发后能做CAR-T吗？一个疗程要多少钱？'
+  const q='B细胞急性淋巴细胞白血病复发后能做CAR-T吗？一个疗程要多少钱？'
   const report=()=>cellReview(q,provider(newName,'上海'))
   const m=courseRecord()
   for(const refs of [[],[notice()],[m,m],[{...m,url:'https://other.example'}],[{...m,digest:'b'.repeat(64)}],

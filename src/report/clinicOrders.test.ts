@@ -16,7 +16,7 @@ import { capture, publishCopies } from './pricing/regionalCollection.js'
 import { PublicSourceError, curlFailure } from './pricing/publicDocument.js'
 import { knownRecordsVisit } from './pricing/episodeBudget.js'
 import type { Episode } from './pricing/episode.js'
-import { requestedInternationalCourse } from './pricing/providerNotice.js'
+import { cellProfile,requestedInternationalCourse } from './pricing/cellScope.js'
 import { courseBoundElsewhere } from './pricing/publishedCourse.js'
 import type { GeneratedReport } from './types.js'
 import { providerBoundDraft } from './pricing/rangeBasis.js'
@@ -221,7 +221,11 @@ test('CAR-T requests distinguish an assessment, a conditional package, transform
   const match=requestedInternationalCourse
   const q='My follicular lymphoma transformed into DLBCL and relapsed. What would one full CAR-T course including the product and hospital stays cost?'
   assert.equal(match(q),undefined)
-  assert.equal(match(q.replace('relapsed','relapsed after two lines of treatment'))?.transformed,true)
+  const transformed=q.replace('relapsed','relapsed after two lines of treatment')
+  assert.equal(match(transformed),undefined)
+  assert.equal(cellProfile(transformed)?.transformed,true)
+  assert.equal(cellProfile(transformed)?.showCycle,true)
+  assert.equal(cellProfile(transformed)?.showOffer,false)
   assert.equal(match('淋巴瘤复发，想在上海做 CAR-T，费用怎么样？'),undefined)
   assert.equal(match('淋巴瘤复发后，想了解来华做 CAR-T 的评估和费用。'),undefined)
   for(const s of [q.replace('transformed into','or'),q.replace('transformed into','has not transformed into'),

@@ -38,7 +38,10 @@ const criteria=[
   "MantlecelllymphomaAtleasttwopriorlinesofsystemictherapy,includingaBruton'styrosinekinase(BTK)inhibitor",
   'DLBCL','B-ALL','PMBCL','Freeremoteassessment',
 ]
-export const criteriaVersion=sha(JSON.stringify([criteriaPage,...criteria]))
+const ballPage=centre+'conditions/b-all'
+const ballTerms=['CNCT19','foradultswithrelapsedorrefractoryB-cellacutelymphoblasticleukemia.',
+  'SinoUnitedoffersCAR-Tasanall-inclusive“2+21”package','pricing,livesonthecostspageasasinglesourceoftruth.']
+export const criteriaVersion=sha(JSON.stringify([criteriaPage,...criteria,ballPage,...ballTerms]))
 export function verifiedCriteria(doc:string){
   const page=visible(doc).replace(/\s/g,'').replaceAll('’',"'")
   return criteria.every(s=>page.includes(s))
@@ -134,12 +137,14 @@ export function linkedByHospital(doc:string){
 }
 export async function readInternationalCourse(get=publicDocument):Promise<Source|null>{
   const {url,zh,en}=internationalCourse
-  const [hospital,price,eligibility,journey]=await Promise.all([get(referringPage),get(url),get(criteriaPage),get(centre+'journey').catch(()=>null)])
+  const [hospital,price,eligibility,ball,journey]=await Promise.all([get(referringPage),get(url),get(criteriaPage),get(ballPage),get(centre+'journey').catch(()=>null)])
   if(!linkedByHospital(hospital.doc)||!verifiedCriteria(eligibility.doc))return null
+  const pathway=visible(ball.doc).replace(/\s/g,'').toLowerCase()
+  if(!ballTerms.every(s=>pathway.includes(s.toLowerCase())))return null
   const terms=visible(price.doc).replace(/\s/g,'')
   if(!internationalCourse.verify.every(term=>terms.includes(term)))return null
   const matches=!!journey && sha(visible(journey.doc).replace(/\s/g,''))===review.itinerary
-  const dates=[hospital.checkedAt,price.checkedAt,eligibility.checkedAt,...(matches?[journey.checkedAt]:[])]
+  const dates=[hospital.checkedAt,price.checkedAt,eligibility.checkedAt,ball.checkedAt,...(matches?[journey.checkedAt]:[])]
   if(dates.some(t=>!Number.isFinite(Date.parse(t)) || Date.parse(t)>Date.now()))return null
   const checkedAt=dates.sort()[0],fields=courseFields(terms,checkedAt,matches)
   if(!fields || fields.scope!==review.scope)return null

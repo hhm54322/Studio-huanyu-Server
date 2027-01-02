@@ -6,6 +6,7 @@ import {consultationFee} from './initialConsultation.js'
 import {shortVisitAllowance,standardLiving} from './living.js'
 import {cellProfile} from './cellScope.js'
 import {courseLabels,reviewedPackage} from './internationalCart.js'
+import {internationalCycle} from './cellCycle.js'
 import {relmaRate} from './relmaNotice.js'
 
 type Ref=NonNullable<Evidence['references']>[number]
@@ -53,6 +54,8 @@ export function cellConsultation(lang:Lang,request:string,profile:Profile,refs:R
     medical:[{item:zh?'血液科国际门诊诊查费（一次）':'International haematology consultation (one visit)',note:scope,cny:price.cny,billing:'separate'}],
     living:standardLiving(lang,request)??shortVisitAllowance(lang),extras:[],costAdvice:advice,reminders:[scope,advice,timing],
   })
+  const scenario=cycleAnswer(lang,profile,request,refs)
+  if(scenario)Object.assign(budget,{uncertainty:scenario.lead,planComparison:scenario.summary})
   const site={
     name,city:zh?'北京':'Beijing',level:department,profile:scope,tech:focus,international:timing,reason:advice,
     fit:zh?'希望先由血液科评估下一步治疗选择的患者。':'People seeking a specialist review of their next treatment options.',
@@ -68,7 +71,7 @@ export function cellConsultation(lang:Lang,request:string,profile:Profile,refs:R
       wait:zh?'先远程评估，获接诊确认后再安排行程。':'Request a remote review before arranging travel.'})
   }
   const drugs=refs.filter(v=>v.id==='shRelmaIntl')
-  if(profile.showDrug&&drugs.length===1&&relmaRate(drugs[0])){
+  if(profile.showDrug&&!(profile.showCycle&&internationalCycle(refs,request))&&drugs.length===1&&relmaRate(drugs[0])){
     const confirm=zh?'请血液科确认是否符合倍诺达的适用条件，并分别列出药费和住院服务费。':
       'Ask the team to check eligibility for Carteyva and quote the medicine and hospital services separately.'
     hospitals.push({...site,name:zh?'上海嘉会国际医院':'Jiahui International Hospital',city:zh?'上海':'Shanghai',
@@ -131,6 +134,12 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
     'If the centre has not priced the product or one of the admissions, ask for both in writing before setting a full treatment budget.'):b.standardNote
   t.costFactors=b.costAdvice
   if(report.plan)report.plan.duration=duration
+  const scenario=cycleAnswer(lang,info,request,refs)
+  if(scenario){
+    b.uncertainty=scenario.lead
+    b.planComparison=scenario.summary
+    t.quoteNote=scenario.ask
+  }
   const steps=zh?[
     ['预约前','整理病历','准备病理、近期检查和历次用药记录，注明停药或换药原因。'],
     ['行前','确认门诊','核对所需资料、接诊时间、语言和当日诊查费。'],
@@ -189,6 +198,7 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
   faq[2]=[zh?'后续治疗费用主要取决于什么？':'What determines the treatment budget?',
     zh?'先确认病理亚型和靶点是否适合现有制剂。请接诊医院按选定制剂、采集、回输和住院监测分项报价。若需要桥接治疗或延长住院，还要预留相应费用。':
     'The subtype and target markers help determine which product, if any, is appropriate. Ask one centre to price that product, collection, infusion and inpatient monitoring. Bridging therapy or extra hospital days can increase the cost.']
+  if(scenario)faq[2]=[scenario.title,scenario.answer]
   for(const pair of faq)if(/回家|回国等待|返家|中途|一直|回输前|return home during|continuous stay|between visits|until infusion/i.test(pair.join(' '))){
     pair[0]=zh?'采集后可以回家等待吗？':'May I go home after collection?'
     pair[1]=travel
@@ -198,4 +208,52 @@ export function explainCellVisit(report:GeneratedReport,lang:Lang,request:string
     if(ind>=0&&ind!==6)faq[ind]=[zh?'谁来判断是否适合治疗？':'Who decides whether treatment is appropriate?',criteria]
     faq[6]=[zh?'需要在中国一直等到回输吗？':'Must I stay in China until infusion?',travel]
   }
+}
+
+// The guide publishes one intact medical-cycle estimate. The remainder
+// below describes what is left within that same budget after the listed
+// product, never a separate hospital tariff or a billable line.
+function cycleAnswer(lang:Lang,profile:Profile,request:string,refs:Ref[]){
+  if(!profile.showCycle)return
+  const cycle=internationalCycle(refs,request)
+  if(!cycle)return
+  const zh=lang==='zh'
+  const amounts=(from:number,to:number)=>{
+    const vals=from===to?[from]:[from,to]
+    return zh?vals.map(v=>v/10000).join(' 万至 ')+' 万元':
+      'CNY '+vals.map(v=>v.toLocaleString('en-US')).join('–')
+  }
+  const range=amounts(...cycle.total)
+  const dose=amounts(cycle.listedCny,cycle.listedCny)
+  const effective=new Date(cycle.effective+'T00:00:00Z').toLocaleDateString(zh?'zh':'en-GB',
+    {year:'numeric',month:'short',day:'numeric',timeZone:'UTC'})
+  const rest=(total:number)=>Math.round((total-cycle.listedCny)/10000)*10000
+  const care=amounts(rest(cycle.total[0]),rest(cycle.total[1]))
+  const subtype=profile.unspecified
+    ?(zh?'以成人大 B 细胞淋巴瘤为例，需先确认病理分型和至少两线全身治疗后的复发或难治情况':
+      'If pathology confirms large B-cell lymphoma in an adult with relapsed or refractory disease after at least two lines of systemic treatment')
+    :profile.disease==='fl'?(zh?'需确认成人患者经至少两线治疗后仍属难治或在 24 个月内复发':
+      'If an adult has refractory disease or relapse within 24 months after at least two lines of therapy')
+    :profile.disease==='mcl'?(zh?'需确认成人患者接受过含 BTK 抑制剂的至少两线治疗后复发或难治':
+      'If an adult has relapsed or refractory disease after at least two lines including a BTK inhibitor')
+    :(zh?'需确认成人患者经至少两线全身治疗后复发或难治':
+      'If the team confirms relapsed or refractory disease in an adult after at least two lines of systemic treatment')
+  const lead=zh?
+    (profile.unspecified?'以符合条件的成人大 B 细胞淋巴瘤为例，':'')+
+      '若医生选用倍诺达，一次疗程的自费医疗预算约 '+range+'，已含制剂。':
+    (profile.unspecified?'The subtype matters. For example, in eligible adults with large B-cell lymphoma, a':'If your team selects Carteyva, a')+
+      ' self-pay course '+(profile.unspecified?'with Carteyva ':'')+'may cost about '+range+', including the product.'
+  const summary=zh?
+    '下表只算一次初诊。'+subtype+'。若适合用倍诺达，一次疗程医疗费约 '+range+'。病房类型和不良反应处理会影响总额，差旅生活费另计。':
+    'The table covers one visit only. '+subtype+' and the team selects Carteyva, allow about '+range+
+      ' for one treatment course in China. Ward type and side-effect care affect the total. Travel and living costs are separate.'
+  const title=zh?'如果选用倍诺达，整疗程费用包括什么？':'What would a course with Carteyva include?'
+  const answer=zh?
+    '以 '+effective+'起回输为例，一次疗程约 '+range+'，其中制剂按 '+dose+'估算，其余医疗开支约 '+care+
+      '，包括检查、采集、清淋、回输和住院监测。若需重症监护，费用可能更高。换用其他制剂需重新估价。':
+    'For infusions from '+effective+', the estimated '+range+' includes the listed product price of '+dose+'. The remaining '+care+
+      ' or so covers tests, cell collection, conditioning chemotherapy, infusion and inpatient monitoring. Intensive care can raise the total. A different product needs a new estimate.'
+  const ask=zh?'把病理、免疫组化和历次治疗记录发给我们，可先请接诊团队确认适用制剂，再核对含采集、回输和住院的整疗程报价。':
+    'Send us the pathology, marker results and treatment history. We can check eligibility and request a quote covering the product, collection, infusion and inpatient monitoring.'
+  return {lead,summary,title,answer,ask}
 }

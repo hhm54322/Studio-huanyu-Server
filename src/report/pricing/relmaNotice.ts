@@ -36,14 +36,14 @@ export function appliesToInfusion(request:string,effective:string){
   const event=/(?:回输|输注|\binfus(?:ion|ed)\b)/i
   for(const sentence of text.split(/[。;；!?\n]/)){
     if(!event.test(sentence))continue
-    const dates=sentence.matchAll(/20\d\d(?:年|[-/.])\d{1,2}(?:(?:月|[-/.])\d{1,2}日?)?|\b(?:[a-z]{3,9} \d{1,2},? 20\d\d|\d{1,2} [a-z]{3,9} 20\d\d)\b/ig)
+    const dates=sentence.matchAll(/20\d\d(?:年|[-/.])\d{1,2}(?:(?:月|[-/.])\d{1,2}日?)?|\b(?:[a-z]{3,9} \d{1,2},? 20\d\d|(?:\d{1,2} )?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* 20\d\d)\b/ig)
     for(const m of dates){
       const local=sentence.slice(Math.max(0,m.index!-22),m.index!+m[0].length+22)
       if(!event.test(local))continue
       const nums=m[0].match(/\d+/g)!
-      if(nums[0].length===4){
+      if(/^20/.test(m[0])&&nums[0].length===4){
         const date=nums[0]+'-'+nums[1].padStart(2,'0')+'-'+(nums[2]??'01').padStart(2,'0')
-        if(date<effective||!Number.isFinite(Date.parse(date)))return false
+        if(date<effective||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)return false
       }else if(Date.parse(m[0]+' UTC')<Date.parse(effective))return false
     }
   }
